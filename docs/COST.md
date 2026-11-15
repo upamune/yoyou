@@ -100,7 +100,7 @@ DO は Durable Object の呼び出し。
 
 | 置き場所 | 増え方 | 上限・片付け |
 | --- | --- | --- |
-| R2 `sites/<site>/revisions/` | デプロイのたびにサイト全体の複製が 1 つ増える（差分を取らない） | **`REVISION_RETENTION` で新しい ready を N 件だけ残せる**（既定 0 = 無制限） |
+| R2 `sites/<site>/revisions/` | デプロイのたびにサイト全体の複製が 1 つ増える（差分を取らない） | **`REVISION_RETENTION` で新しい ready を N 件だけ残せる**（既定 30、0 で無制限） |
 | R2 `uploads/<site>/` | File uploads の本体 | 1 サイト 1 GiB（1 ファイル 25 MiB） |
 | D1 `db_documents` | 文書 1 件 1 行 | 1 サイト 2 万件、1 件 64 KiB |
 | D1 `audit_log` | 管理 API の変更 1 回につき 1 行（数百バイト） | 片付けない（監査のため） |
