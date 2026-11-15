@@ -178,7 +178,7 @@ const res = await quick.ai.chat([
    - 他人が自分の Cloudflare アカウント＋自分のドメインでそのまま立てられること：
      セットアップ手順（R2/D1 作成、マイグレーション、Access 設定、デプロイ）を用意（[SETUP.md](SETUP.md)。README から辿れる）
    - 秘密情報は Secrets／環境変数のみ。サンプル設定（ダミー値）を同梱する
-   - ライセンスは未決（agentpost と同じ MIT が想定線）
+   - ライセンスは **MIT**（決定済み。リポジトリ直下の [LICENSE](../LICENSE)）
 
 逆に、本家の哲学から **そのまま採用するもの**：
 
@@ -190,11 +190,13 @@ const res = await quick.ai.chat([
 
 ## 4. 未決事項
 
-- DB API の互換度：本家の `quick.db` 互換 API をそのまま名乗るか、自前命名にするか
+- ~~DB API の互換度：本家の `quick.db` 互換 API をそのまま名乗るか、自前命名にするか~~ → **自前命名で決定**。
+  HTTP API（`/_yoyou/api/db/...`、[PLATFORM.md](PLATFORM.md)）と同梱クライアント（`yoyou.db.collection(...)`）が
+  自前の命名で固まっており、本家の API は公開記事の断片しか分からず互換を名乗っても保証できないため
 - ~~Warehouse 対応の要否（初期スコープから外すか）~~ → Durable Object のストレージをサイトごとのキー・バリューとして提供する（外部接続は無し。[PLATFORM.md](PLATFORM.md)）
 - ~~エージェント向け IF の主系統：CLI / MCP / 両方~~ → 両方を同じパッケージで提供（`yoyou` CLI と `yoyou mcp`。[CLI.md](CLI.md)）
 
 ## 5. 決定済みリソース
 
-- プロジェクト名：**yoyou**（2026-11-15 決定）。リポジトリは `upamune/yoyou`、CLI は npm `@upamune/yoyou` を想定（いずれも作成はこれから）
+- プロジェクト名：**yoyou**（2026-11-15 決定）。リポジトリは `upamune/yoyou`、CLI は npm `@upamune/yoyou`（リポジトリは作成済み。npm は公開の準備まで済んでいて未公開。手順は [RELEASE.md](RELEASE.md)）
 - ドメイン：**yoyou.win**（2026-11-15、ユーザーが Cloudflare Registrar で取得）。サイトは `*.yoyou.win` のサブドメインで配信する
