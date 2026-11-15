@@ -107,9 +107,11 @@ img.src = file.url; // そのまま <img src> に使える
 
 ## AI（LLM）
 
-`POST /ai/chat` `{ messages: [{ role, content }], maxTokens?, temperature?, stream? }` → `{ message: { role: "assistant", content }, model, usage }`
+`POST /ai/chat` `{ messages: [{ role, content }], provider?, model?, maxTokens?, temperature?, stream? }` → `{ message: { role: "assistant", content }, model, usage }`
 
-- `role` は `system` / `user` / `assistant`。モデルは選べない（プラットフォームが決める）
+- `role` は `system` / `user` / `assistant`。`provider`（中継先）は `"workers-ai"`（省略時）か `"ollama"`（Ollama Cloud）。`model` を省略すると中継先の既定
+- 使えるモデルはプラットフォームの許可リストだけ。載っていないと 400 `BadRequest`、Ollama が未設定なら 503 `NotConfigured`。
+  Ollama 側の上限を超えると 429（`Retry-After`）。応答の `model` は実際に使ったモデル。画像生成（`/ai/image`）は Workers AI のみ
 - ログインしている人だけ（匿名は 401）。回数の上限を超えると 429（`Retry-After` 秒待つ）
 - `stream: true` なら SSE: `data: {"delta":"..."}` が続き、最後に `data: [DONE]`。
   途中で失敗すると `event: error` と `data: {"error":"UpstreamError",...}` が来て、`[DONE]` は来ない

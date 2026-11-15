@@ -72,6 +72,57 @@ describe("chat", () => {
   });
 });
 
+describe("provider と model", () => {
+  const result = {
+    message: { content: "ok", role: "assistant" },
+    model: "gpt-oss:120b",
+    usage: null,
+  };
+
+  it("chat は provider と model を送る", async () => {
+    const { client, fetch } = createTestClient();
+
+    fetch.respond(jsonResponse(result));
+    await client.ai.chat("やあ", { model: "gpt-oss:120b", provider: "ollama" });
+
+    expect(bodyJson(fetch.last())).toStrictEqual({
+      messages: [{ content: "やあ", role: "user" }],
+      model: "gpt-oss:120b",
+      provider: "ollama",
+      stream: false,
+    });
+  });
+
+  it("stream は provider と model を送る", async () => {
+    const { client, fetch } = createTestClient();
+
+    fetch.respond(sseResponse(['data: {"delta":"a"}\n\n', "data: [DONE]\n\n"]));
+
+    const drained = await drain(
+      client.ai.stream("やあ", { model: "m", provider: "workers-ai" })
+    );
+
+    expect(drained.deltas).toStrictEqual(["a"]);
+    expect(bodyJson(fetch.last())).toMatchObject({
+      model: "m",
+      provider: "workers-ai",
+      stream: true,
+    });
+  });
+
+  it("省略したらどちらのキーも送らない", async () => {
+    const { client, fetch } = createTestClient();
+
+    fetch.respond(jsonResponse(result));
+    await client.ai.chat("やあ");
+
+    const body = bodyJson(fetch.last());
+
+    expect(body).not.toHaveProperty("provider");
+    expect(body).not.toHaveProperty("model");
+  });
+});
+
 describe("stream", () => {
   it("チャンクの境目が event や文字の途中でも、差分を順に返し usage を知らせる", async () => {
     const { client, fetch } = createTestClient();

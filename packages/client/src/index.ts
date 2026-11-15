@@ -22,6 +22,7 @@ export { YoyouError } from "./errors";
 
 export type {
   Ai,
+  AiProvider,
   ChatInput,
   ChatMessage,
   ChatOptions,

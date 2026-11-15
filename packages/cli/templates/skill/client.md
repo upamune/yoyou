@@ -147,6 +147,12 @@ await yoyou.ai.chat(
   { maxTokens: 300, temperature: 0.7 }
 );
 
+// 中継先とモデルを選ぶ（chat / stream 共通。省略すると Workers AI の既定モデル。モデル名は運用者が許可したもの）
+await yoyou.ai.chat("要約して: ...", {
+  provider: "ollama",
+  model: "gpt-oss:120b",
+});
+
 // ストリーム: 差分の文字列が順に届く
 for await (const delta of yoyou.ai.stream("自己紹介して", {
   onUsage: (usage) => console.log(usage), // { promptTokens, completionTokens }（モデルが返すときだけ）
@@ -158,6 +164,9 @@ const image = await yoyou.ai.image("お弁当のイラスト", { seed: 42 }); //
 img.src = URL.createObjectURL(image);
 ```
 
+- `provider`（`"workers-ai"` | `"ollama"`）と `model` で選べる。使えるモデルはプラットフォームの許可リストで決まり、
+  載っていないと 400、Ollama が未設定なら 503。キーはサーバー側にあり、サイトには出ない。
+  `chat` の結果の `model` は実際に使ったモデル。画像生成は Workers AI のみ（`provider` / `model` は取らない）
 - ログインしている人だけ（匿名は 401）。回数の上限を超えると 429
 - ストリームが途中で失敗したら `for await` が `YoyouError` を投げる（上流の失敗は 502、途中で切れたら `StreamInterrupted`）
 - `break` で抜けると接続を切る。`signal`（AbortController）も渡せる
