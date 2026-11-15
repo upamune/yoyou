@@ -62,8 +62,15 @@ export const contentTypeFor = (path: string): string => {
 /** 制御文字（Unicode の Cc: C0・DEL・C1）。 */
 const CONTROL_CHARACTER = /\p{Cc}/u;
 
-/** 旧リビジョンのプレビュー（/rev/<n>/）に使うため、サイト直下の rev/ は予約する。 */
-const RESERVED_TOP_DIRECTORY = "rev";
+/**
+ * 配信 Worker が使うため、サイト直下の次のディレクトリは予約する。
+ * rev/: 旧リビジョンのプレビュー（/rev/<n>/）、_yoyou/: ログイン導線（/_yoyou/login）。
+ * 同名のファイル（子を持たない "rev" など）は置ける。
+ */
+const RESERVED_TOP_DIRECTORIES: ReadonlySet<string> = new Set([
+  "rev",
+  "_yoyou",
+]);
 
 const isUnsafeSegment = (segment: string): boolean =>
   segment === "" || segment === "." || segment === "..";
@@ -87,7 +94,7 @@ export const normalizePath = (raw: string): string | null => {
 
   const segments = trimmed.split("/");
 
-  if (segments[0] === RESERVED_TOP_DIRECTORY && segments.length > 1) {
+  if (segments.length > 1 && RESERVED_TOP_DIRECTORIES.has(segments[0] ?? "")) {
     return null;
   }
 

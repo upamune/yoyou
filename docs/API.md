@@ -3,6 +3,7 @@
 管理 API Worker（`workers/api`）のエンドポイント。サイトの作成・デプロイ・ロールバック、
 公開範囲と招待、トークン、監査ログを扱う。サイト内から使うプラットフォーム API
 （DB / File / AI / Warehouse / WebSocket / Identity）は別節で扱う。
+公開範囲と招待が配信でどう効くかは [DELIVERY.md](DELIVERY.md)。
 
 ## 認証
 
@@ -65,7 +66,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 - 既定で現行ポインタ（D1 の `sites.current_revision` と R2 の `sites/<site>/current.json`）を切り替える。
   `?activate=false` ならアップロードだけ行い、`/rev/<n>/` でプレビューできる
 - Content-Type は拡張子から決める。`..`・空セグメント・制御文字を含むパスは 400
-- サイト直下の `rev/` 以下はプレビュー用に予約しているため置けない（400）
+- サイト直下の `rev/`（プレビュー）と `_yoyou/`（ログイン導線）以下は配信 Worker が使うため置けない（400）
 - 上限: 1 回 900 ファイル、1 ファイル 25MiB（Workers の 1 リクエストの上限による）
 
 応答例:
@@ -88,7 +89,8 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 ファイルは動かさない。`revision` を省略すると現行の 1 つ前。指定すれば前進にも使える。
 本文は空か JSON（壊れた JSON は 400）。
 
-現行ポインタは D1 が正で、R2 の `current.json` は D1 を読み直して書き出す。
+現行ポインタは D1 が正で、配信 Worker も D1 を読む（公開範囲の判定で D1 を引くため）。
+R2 の `current.json` は D1 を読み直して書き出す控え。
 R2 への書き出しに失敗した（500 が返った）ときは、現行と同じリビジョンを指定して
 ロールバックすれば揃え直せる。
 

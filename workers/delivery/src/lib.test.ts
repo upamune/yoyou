@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSiteSubdomain, toObjectKey } from "./lib";
+import { parseSiteSubdomain } from "./lib";
 
 describe(parseSiteSubdomain, () => {
   it("サイトのサブドメインを取り出す", () => {
@@ -28,22 +28,5 @@ describe(parseSiteSubdomain, () => {
 
   it("別ドメインは null", () => {
     expect(parseSiteSubdomain("demo.other.example", "example.com")).toBeNull();
-  });
-});
-
-describe(toObjectKey, () => {
-  it("通常パスをキーへ変換する", () => {
-    expect(toObjectKey("demo", 3, "/assets/app.js")).toBe(
-      "sites/demo/revisions/3/assets/app.js"
-    );
-  });
-
-  it("ディレクトリは index.html を補う", () => {
-    expect(toObjectKey("demo", 3, "/")).toBe(
-      "sites/demo/revisions/3/index.html"
-    );
-    expect(toObjectKey("demo", 3, "/docs/")).toBe(
-      "sites/demo/revisions/3/docs/index.html"
-    );
   });
 });

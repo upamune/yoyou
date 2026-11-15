@@ -638,10 +638,18 @@ describe("yoyou-api", () => {
           method: "PUT",
           token,
         }),
+        ...["/a//b/", "/./x", "/a/.", "/a\u0000b"].map(
+          async (path) =>
+            await call("/v1/sites/lunch/path-rules", {
+              json: { path, visibility: "public" },
+              method: "PUT",
+              token,
+            })
+        ),
       ]);
 
       expect(responses.map((res) => res.status)).toStrictEqual([
-        400, 400, 400, 400,
+        400, 400, 400, 400, 400, 400, 400, 400,
       ]);
     });
   });

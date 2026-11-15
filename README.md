@@ -15,7 +15,7 @@ Shopify の社内基盤 Quick の体験（デプロイの手軽さと、サイ�
 
 | パッケージ | 役割 |
 | --- | --- |
-| `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決する |
+| `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決し、公開範囲を判定する（[docs/DELIVERY.md](docs/DELIVERY.md)） |
 | `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API |
 | `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` など） |
 
@@ -32,7 +32,9 @@ bun install
 ```
 
 Cloudflare 側に R2 バケット（`yoyou-sites`）と D1 データベース（`yoyou`）を作り、
-`workers/api/wrangler.jsonc` の `database_id` を自分の ID に差し替える。
+`workers/api/wrangler.jsonc` と `workers/delivery/wrangler.jsonc` の `database_id` を自分の ID に差し替える。
+配信 Worker には Cloudflare Access のチームドメインと AUD（`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`）も与える
+（Access の設定は [docs/DELIVERY.md](docs/DELIVERY.md)）。
 ドメインやアカウント ID などの個人値はコードに書かず、wrangler の設定と
 環境変数（`.env.example` 参照）で与える。シークレットは `wrangler secret` で入れ、
 リポジトリには絶対にコミットしない。

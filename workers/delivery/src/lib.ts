@@ -28,14 +28,3 @@ export const parseSiteSubdomain = (
 
   return subdomain;
 };
-
-/** リクエストパスを R2 のオブジェクトキーへ変換する（ディレクトリは index.html）。 */
-export const toObjectKey = (
-  site: string,
-  revision: number,
-  pathname: string
-): string => {
-  const path = pathname.endsWith("/") ? `${pathname}index.html` : pathname;
-
-  return `sites/${site}/revisions/${revision}${path}`;
-};

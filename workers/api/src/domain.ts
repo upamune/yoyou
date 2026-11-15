@@ -9,6 +9,9 @@ const NAMESPACE_PATTERN = /^(?:\*|@invited|[a-z0-9-]{1,63}\*?)$/u;
 const TOKEN_ID_PATTERN = /^tok_[0-9a-f]{16}$/u;
 const PATH_PREFIX_PATTERN = /^\/[^\s\\]{0,511}$/u;
 
+/** 配信 Worker で当たらなくなる形（途中の空セグメント・"."・".."・制御文字）。 */
+const AMBIGUOUS_PATH_PATTERN = /\/\/|\/\.{1,2}(?:\/|$)|\p{Cc}/u;
+
 /** サイト名 = DNS ラベル 1 個（小文字英数とハイフン、63 文字まで）。 */
 export const SiteName = Schema.String.pipe(
   Schema.check(
@@ -55,7 +58,9 @@ const PathPrefix = Schema.String.pipe(
       message: "パスは / で始まる 512 文字以内",
     }),
     Schema.makeFilter((path: string) =>
-      path.split("/").includes("..") ? "パスに .. は使えない" : true
+      AMBIGUOUS_PATH_PATTERN.test(path)
+        ? "パスに空のセグメント・.・..・制御文字は使えない"
+        : true
     )
   )
 );
