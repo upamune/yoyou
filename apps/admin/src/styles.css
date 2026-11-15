@@ -1,0 +1,251 @@
+@import "tailwindcss";
+
+/*
+ * デザイントークン（Linear 風: ダーク基調、OKLCH のグレー階調、細いボーダー、アクセント 1 色）。
+ * 色は OKLCH で、グレーはわずかに青へ寄せる（色相 275）。アクセントは --color-accent の 1 色だけ。
+ * 公開範囲などの状態色は点やテキストの小さい面にだけ使う。
+ */
+@theme {
+  --color-canvas: oklch(0.145 0.004 275);
+  --color-surface: oklch(0.175 0.005 275);
+  --color-raised: oklch(0.205 0.006 275);
+  --color-overlay: oklch(0.225 0.007 275);
+  --color-hover: oklch(0.245 0.008 275);
+  --color-line: oklch(0.26 0.007 275);
+  --color-line-strong: oklch(0.33 0.009 275);
+  --color-fg: oklch(0.955 0.003 275);
+  --color-fg-muted: oklch(0.74 0.008 275);
+  --color-fg-subtle: oklch(0.6 0.01 275);
+  --color-accent: oklch(0.62 0.17 277);
+  --color-accent-hover: oklch(0.67 0.17 277);
+  --color-accent-fg: oklch(0.99 0 0);
+  --color-accent-soft: oklch(0.62 0.17 277 / 0.16);
+  --color-ok: oklch(0.76 0.14 158);
+  --color-warn: oklch(0.82 0.13 78);
+  --color-danger: oklch(0.68 0.19 25);
+  --color-danger-soft: oklch(0.68 0.19 25 / 0.14);
+
+  --font-sans:
+    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas,
+    monospace;
+
+  --text-xs: 0.6875rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  /* 動き: 強い ease-out を基本に、150〜250ms。 */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --shadow-popover:
+    0 0 0 1px oklch(0.3 0.008 275), 0 8px 24px -4px oklch(0 0 0 / 0.5),
+    0 2px 6px -2px oklch(0 0 0 / 0.4);
+}
+
+:root {
+  color-scheme: dark;
+
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 250ms;
+  /* 閉じるときは開くときより速く（システムの応答はすぐ引く）。 */
+  --duration-exit: 120ms;
+  --press-scale: 0.97;
+  /* 出入りの動きの量。reduced-motion では 0 にしてフェードだけ残す。 */
+  --pop-scale: 0.96;
+  --modal-scale: 0.97;
+  --sheet-shift: 2.5rem;
+
+  /* 密度（comfortable / compact）。行の高さと余白だけを変える。 */
+  --row-h: 2.5rem;
+  --control-h: 2rem;
+  --cell-px: 0.75rem;
+  --page-px: 1.5rem;
+}
+
+:root[data-density="compact"] {
+  --row-h: 2rem;
+  --control-h: 1.75rem;
+  --cell-px: 0.5rem;
+  --page-px: 1rem;
+}
+
+/* 動きを減らす設定では、位置と大きさの変化をやめ、短いフェードと色の変化だけを残す。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-scale: 1;
+    --pop-scale: 1;
+    --modal-scale: 1;
+    --sheet-shift: 0;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  [role="tab"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: var(--color-accent-soft);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  code,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+
+  /* 数字は桁を揃える（表・時刻・件数）。 */
+  table,
+  time,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* 押せるものは押した瞬間にわずかに縮む（キーボード操作では縮まない :active のみ）。 */
+@utility press {
+  transition-property: scale, background-color, color, border-color, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+
+  &:active:not(:disabled, [data-disabled]) {
+    scale: var(--press-scale);
+  }
+}
+
+/* ポップアップ（メニュー・セレクト・ポップオーバー・ツールチップ）: トリガーの位置から出る。 */
+@utility pop {
+  transform-origin: var(--transform-origin);
+  transition-property: opacity, scale;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    scale: var(--pop-scale);
+  }
+
+  &[data-ending-style] {
+    transition-duration: var(--duration-exit);
+  }
+
+  &[data-instant] {
+    transition-duration: 0ms;
+  }
+}
+
+/* 右から出るパネル（共有パネル）。 */
+@utility sheet {
+  transition-property: translate, opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-drawer);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: var(--sheet-shift) 0;
+    opacity: 0;
+  }
+
+  &[data-ending-style] {
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out);
+  }
+}
+
+/* 中央のダイアログ（モーダルは中心から）。 */
+@utility modal {
+  transition-property: opacity, scale;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    scale: var(--modal-scale);
+  }
+
+  &[data-ending-style] {
+    transition-duration: var(--duration-exit);
+  }
+}
+
+@utility backdrop {
+  transition-property: opacity;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+
+  &[data-ending-style] {
+    transition-duration: var(--duration-exit);
+  }
+}
+
+/* キーボードで開くもの（? のショートカット一覧）は動かさない。 */
+@utility instant {
+  transition-duration: 0ms !important;
+}
+
+/* cmdk: ⌘K は 1 日に何度も開くので開閉は動かさない（emil-design-eng）。項目の強調だけ色を変える。 */
+[cmdk-item][data-selected="true"] {
+  background: var(--color-hover);
+  color: var(--color-fg);
+}
+
+[cmdk-group-heading] {
+  padding: 0.5rem 0.75rem 0.25rem;
+  color: var(--color-fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}

@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "workspaces": [
+    "apps/*",
     "workers/*",
     "packages/*"
   ],
   "type": "module",
   "scripts": {
-    "build": "npm run build -w @yoyou/delivery-worker -w @yoyou/api-worker -w @upamune/yoyou",
+    "build": "npm run build -w @yoyou/delivery-worker -w @yoyou/api-worker -w @yoyou/admin -w @upamune/yoyou",
     "check": "ultracite check --type-aware",
     "configure": "node --env-file-if-exists=.env workers/api/scripts/configure.ts",
     "dev": "npm run dev -w @yoyou/api-worker",

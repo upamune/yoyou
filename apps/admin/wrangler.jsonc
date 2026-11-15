@@ -1,0 +1,21 @@
+{
+  // 管理 Web UI の配信 Worker（admin.<BASE_DOMAIN>）。
+  // SPA（vite build の dist/）を静的アセットとして配り、/api/* だけをこの Worker が受けて
+  // 管理 API Worker（yoyou-api）へサービスバインディングで中継する（同じオリジンなので CORS は要らない）。
+  // ホスト全体を管理用の Cloudflare Access アプリで守る（docs/SETUP.md の手順 9）。
+  // ルートは自分のドメインに合わせて npm run configure が wrangler.local.jsonc に書く:
+  // "routes": [{ "pattern": "admin.example.com/*", "zone_name": "example.com" }]
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "compatibility_date": "2026-11-01",
+  "main": "worker/index.ts",
+  "name": "yoyou-admin",
+  // 管理 API Worker（workers/api の name）。中継はこのバインディングだけを通す。
+  "services": [{ "binding": "API", "service": "yoyou-api" }],
+  // workers.dev には出さない（Access の外に管理画面の中継を置かない）。手元の wrangler dev には影響しない。
+  "workers_dev": false,
+}

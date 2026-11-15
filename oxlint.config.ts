@@ -1,6 +1,7 @@
 import { defineConfig } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
+import react from "ultracite/oxlint/react";
 import vitest from "ultracite/oxlint/vitest";
 
 export default defineConfig({
@@ -19,6 +20,21 @@ export default defineConfig({
     "unicorn/no-array-method-this-argument": "off",
   },
   overrides: [
+    {
+      // 管理 Web UI（React の SPA）。React・hooks・アクセシビリティの規則を足す。
+      env: { browser: true },
+      files: ["apps/admin/src/**/*.{ts,tsx}"],
+      plugins: react.plugins,
+      rules: {
+        ...react.rules,
+        // onClick={() => setOpen(true)} のような 1 行のイベントハンドラを許す（JSX で最も普通の書き方）。
+        // 矢印関数の省略形以外で void の値を使うものは、これまでどおり弾く。
+        "typescript/no-confusing-void-expression": [
+          "error",
+          { ignoreArrowShorthand: true },
+        ],
+      },
+    },
     {
       files: ["workers/api/src/app.ts", "workers/api/src/platform/routes.ts"],
       rules: {
