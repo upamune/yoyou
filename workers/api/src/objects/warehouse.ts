@@ -66,7 +66,7 @@ const SCHEMA = [
 ];
 
 /** 削除済みのサイト（古い代）からの呼び出し。 */
-export const STALE_INCARNATION = "StaleIncarnation";
+const STALE_INCARNATION = "StaleIncarnation";
 
 /** 値が数値の JSON か（加算できるか）。 */
 const decodeNumber = Schema.decodeUnknownOption(

@@ -72,6 +72,14 @@ const toView = (row: DocumentRow) =>
     }),
   });
 
+/** D1 に入っている文書の本体（JSON の文字列）を読む。 */
+const decodeStoredData = (json: string) =>
+  Schema.decodeUnknownEffect(Schema.fromJsonString(DocumentData))(json).pipe(
+    Effect.mapError(
+      (cause) => new StorageError({ cause, operation: "documents.parse" })
+    )
+  );
+
 const serialize = (data: Data) => {
   const json = JSON.stringify(data);
 
@@ -269,11 +277,7 @@ export const deleteDocument = (
       return yield* documentNotFound(collection, id);
     }
 
-    const data = yield* Effect.try({
-      catch: (cause) =>
-        new StorageError({ cause, operation: "documents.parse" }),
-      try: (): unknown => JSON.parse(row.data),
-    });
+    const data = yield* decodeStoredData(row.data);
 
     return { data, id };
   });

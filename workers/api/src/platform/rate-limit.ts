@@ -208,13 +208,12 @@ export const checkPlatformRate = (
         .get(namespace.idFromName(`limit:${ctx.access.site}`))
         .hit(rules, Date.now())
   ).pipe(
-    Effect.catch((cause) =>
-      Effect.sync((): RateDecision => {
-        console.error("rate limiter failed; allowing request", cause);
-
-        return { ok: true };
+    Effect.tapError((failure) =>
+      Effect.sync(() => {
+        console.error("rate limiter failed; allowing request", failure);
       })
     ),
+    Effect.orElseSucceed((): RateDecision => ({ ok: true })),
     Effect.flatMap((decision) =>
       decision.ok ? Effect.void : Effect.fail(tooMany(api, decision.retryAfter))
     )

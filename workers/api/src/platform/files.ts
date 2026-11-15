@@ -399,6 +399,7 @@ const rangeNotSatisfiable = (
     Effect.map((head) => {
       const headers = fileHeaders(row, head.httpEtag);
 
+      headers.set("accept-ranges", "bytes");
       headers.set("content-range", `bytes */${row.size}`);
 
       return new Response(null, { headers, status: 416 });
@@ -461,8 +462,21 @@ const readObject = (
   );
 
 /**
+ * 条件付きの要求で、範囲が満たせなければ Range を無視する（RFC 9110 は無視を許す）。
+ * If-None-Match の判定（304）を Range より先にするため。
+ */
+const deferToCondition = (
+  range: RangeResult,
+  ifNoneMatch: string | undefined
+): RangeResult =>
+  range.kind === "unsatisfiable" && ifNoneMatch !== undefined
+    ? NO_RANGE
+    : range;
+
+/**
  * ファイル本体を返す。If-None-Match が一致すれば本体を読まずに 304、
- * 単一のバイト範囲の Range なら 206（満たせなければ 416）。範囲は D1 の size で評価する。
+ * 単一のバイト範囲の Range なら 206（満たせなければ 416）。範囲は D1 の size で評価し、
+ * If-Range が今の ETag と違えば Range を無視して 200 にする。
  */
 export const serveFile = (
   ctx: PlatformContext,
@@ -474,11 +488,14 @@ export const serveFile = (
     const key = objectKey(ctx.access.site, id);
     const parsed = parseRange(request.range, row.size);
 
-    if (parsed.kind === "unsatisfiable") {
+    const range = deferToCondition(
+      yield* applyIfRange(ctx, key, request.ifRange, parsed),
+      request.ifNoneMatch
+    );
+
+    if (range.kind === "unsatisfiable") {
       return yield* rangeNotSatisfiable(ctx, row, key, id);
     }
-
-    const range = yield* applyIfRange(ctx, key, request.ifRange, parsed);
 
     const object = yield* readObject(
       ctx,

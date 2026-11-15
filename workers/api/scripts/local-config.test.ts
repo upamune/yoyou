@@ -97,6 +97,8 @@ describe(parseSetupEnv, () => {
       { ACCESS_TEAM_DOMAIN: "not a host" },
     ],
     ["AI_MAX_TOKENS が数でない", { AI_MAX_TOKENS: "many" }],
+    ["RATE_LIMIT_DB_SITE が負", { RATE_LIMIT_DB_SITE: "-1" }],
+    ["RATE_LIMIT_FILES_VIEWER が数でない", { RATE_LIMIT_FILES_VIEWER: "10/m" }],
   ])("%s なら失敗する", async (_label, override) => {
     const exit = await parse({ ...ENV, ...override });
 
@@ -181,6 +183,22 @@ describe(buildLocalConfigs, () => {
       AI_MAX_TOKENS: "1024",
       AI_MODEL: "",
     });
+  });
+
+  it("回数の上限は指定したものだけ API Worker に上書きし、空は既定値のまま、0 は数えない", async () => {
+    const { api, delivery } = await build(BASE, {
+      ...ENV,
+      RATE_LIMIT_DB_SITE: "0",
+      RATE_LIMIT_DB_VIEWER: " ",
+      RATE_LIMIT_WAREHOUSE_VIEWER: "50",
+    });
+
+    expect(api.vars).toMatchObject({
+      RATE_LIMIT_DB_SITE: "0",
+      RATE_LIMIT_WAREHOUSE_VIEWER: "50",
+    });
+    expect(api.vars).not.toHaveProperty("RATE_LIMIT_DB_VIEWER");
+    expect(delivery.vars).not.toHaveProperty("RATE_LIMIT_DB_SITE");
   });
 
   it("元の設定（ダミー値）は書き換えない", async () => {

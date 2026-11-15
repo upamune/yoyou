@@ -358,16 +358,25 @@ export const rejectPayload = (
 export const newestIncarnation = (
   attachments: readonly AttachmentValue[],
   extra?: string
-): string | null =>
-  [...attachments.map((attachment) => attachment.incarnation), extra].reduce<
-    string | null
-  >(
-    (newest, incarnation) =>
-      incarnation !== undefined && (newest === null || incarnation > newest)
-        ? incarnation
-        : newest,
-    null
-  );
+): string | null => {
+  const candidates = [
+    ...attachments.map((attachment) => attachment.incarnation),
+    extra,
+  ];
+
+  let newest: string | null = null;
+
+  for (const incarnation of candidates) {
+    if (
+      incarnation !== undefined &&
+      (newest === null || incarnation > newest)
+    ) {
+      newest = incarnation;
+    }
+  }
+
+  return newest;
+};
 
 /**
  * 削除済みのサイト（古い代）の接続か。閉じて再接続させる（再接続では閲覧者を確かめ直すので、
@@ -383,24 +392,32 @@ export const isStaleConnection = (
 
 // --- 購読の絞り込み ----------------------------------------------------------------
 
-const isPlainObject = (
-  value: unknown
-): value is Readonly<Record<string, unknown>> =>
+/** JSON の値（文書の本体とそのフィールド）。 */
+type JsonValue = typeof Schema.Json.Type;
+
+type JsonObject = Readonly<Record<string, JsonValue>>;
+
+const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** "a.b.c" のフィールドの値。途中がオブジェクトでなければ undefined（無い）。 */
-const fieldValue = (data: unknown, path: string): unknown =>
-  path
-    .split(".")
-    .reduce<unknown>(
-      (value, segment) =>
-        isPlainObject(value) && Object.hasOwn(value, segment)
-          ? value[segment]
-          : undefined,
-      data
-    );
+const fieldValue = (data: JsonValue, path: string): JsonValue | undefined => {
+  let value: JsonValue | undefined = data;
 
-const scalarEquals = (actual: unknown, expected: ScalarValue): boolean =>
+  for (const segment of path.split(".")) {
+    value =
+      isJsonObject(value) && Object.hasOwn(value, segment)
+        ? value[segment]
+        : undefined;
+  }
+
+  return value;
+};
+
+const scalarEquals = (
+  actual: JsonValue | undefined,
+  expected: ScalarValue
+): boolean =>
   expected === null
     ? actual === undefined || actual === null
     : actual === expected;
@@ -408,7 +425,7 @@ const scalarEquals = (actual: unknown, expected: ScalarValue): boolean =>
 /** 文書の本体（data）が絞り込みの条件にすべて当たるか。 */
 export const matchesFilter = (
   filter: SubscriptionFilterValue,
-  data: unknown
+  data: JsonValue
 ): boolean =>
   filter.every((condition) => {
     const actual = fieldValue(data, condition.field);
@@ -424,7 +441,7 @@ export const matchesFilter = (
  */
 export const wantsNotice = (
   attachment: AttachmentValue,
-  data: unknown
+  data: JsonValue | undefined
 ): boolean =>
   attachment.filter === undefined ||
   (data !== undefined && matchesFilter(attachment.filter, data));

@@ -179,19 +179,20 @@ const loadSite = (ctx: RequestContext, name: string) =>
   );
 
 /** 削除中のサイトへの変更（デプロイ・ロールバック・共有設定）は 409。 */
-export const siteBeingDeleted = (site: string) =>
+const siteBeingDeleted = (site: string) =>
   new Conflict({
     message: `site ${site} は削除中です（DELETE /v1/sites/${site} をやり直すと削除を完了します）`,
   });
 
+/** 削除中のサイトなら 409。 */
+const requireActive = (site: SiteRow) =>
+  site.deletingAt === null
+    ? Effect.void
+    : Effect.fail(siteBeingDeleted(site.name));
+
 /** 変更の対象にできるサイト（存在して、削除中でない）。 */
 const loadActiveSite = (ctx: RequestContext, name: string) =>
-  loadSite(ctx, name).pipe(
-    Effect.filterOrFail(
-      (site) => site.deletingAt === null,
-      () => siteBeingDeleted(name)
-    )
-  );
+  loadSite(ctx, name).pipe(Effect.tap(requireActive));
 
 const outsideNamespace = (site: string) =>
   new Forbidden({ message: `このトークンは ${site} に書き込めません` });
@@ -348,10 +349,7 @@ const ensureDeployableSite = (ctx: RequestContext, name: string) =>
       yield* createSiteRecord(ctx, name, DEFAULT_VISIBILITY);
     } else {
       yield* requireDeploy(ctx, name);
-
-      if (existing.deletingAt !== null) {
-        return yield* siteBeingDeleted(name);
-      }
+      yield* requireActive(existing);
     }
   });
 

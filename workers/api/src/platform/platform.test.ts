@@ -275,6 +275,47 @@ describe("プラットフォーム API", () => {
       expect(statuses).toStrictEqual([200, 404]);
     });
 
+    it("Access のヘッダを Cookie より優先し、ヘッダと Cookie が別人なら匿名として扱う", async () => {
+      await seedSite("blog", "public");
+
+      const viaHeader = await call("blog", "/identity", {
+        headers: { "Cf-Access-Jwt-Assertion": await jwtFor(VIEWER) },
+      });
+
+      expect(viaHeader).toMatchObject({ body: { email: VIEWER }, status: 200 });
+
+      // Cookie（STRANGER）とヘッダ（VIEWER）が食い違う: どちらの身元も採らない。
+      const conflicting = await call("blog", "/identity", {
+        as: STRANGER,
+        headers: { "Cf-Access-Jwt-Assertion": await jwtFor(VIEWER) },
+      });
+
+      expect(conflicting).toMatchObject({
+        body: { canWrite: false, email: null },
+        status: 200,
+      });
+    });
+
+    it("別オリジンのページが Access のヘッダを付けて送れるようにはしない（プリフライトを許可しない）", async () => {
+      await seedSite("blog", "public");
+
+      const preflight = await app.request(
+        "https://blog.example.test/_yoyou/api/identity",
+        {
+          headers: {
+            "Access-Control-Request-Headers": "cf-access-jwt-assertion",
+            "Access-Control-Request-Method": "GET",
+            Origin: "https://evil.example.test",
+          },
+          method: "OPTIONS",
+        },
+        t.env
+      );
+
+      expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
+      expect(preflight.headers.get("access-control-allow-headers")).toBeNull();
+    });
+
     it("無いサイト・サイトでないホストは 404", async () => {
       const res = await app.request(
         "https://api.example.test/_yoyou/api/identity",
@@ -943,6 +984,28 @@ describe("プラットフォーム API", () => {
             },
           })
         ).resolves.toBe(304);
+      });
+
+      it("条件付きの要求なら、満たせない範囲より条件を先に判定する", async () => {
+        const { id, served } = await ranged("bytes=0-1");
+
+        // If-None-Match が一致: 範囲が満たせなくても 304。
+        await expect(
+          statusOf("lunch", `/files/${id}`, {
+            as: VIEWER,
+            headers: {
+              "If-None-Match": served.headers.get("etag") ?? "",
+              Range: "bytes=7-9",
+            },
+          })
+        ).resolves.toBe(304);
+        // If-Range が古い: Range を無視して 200 で全体。
+        await expect(
+          call("lunch", `/files/${id}`, {
+            as: VIEWER,
+            headers: { "If-Range": '"stale"', Range: "bytes=7-9" },
+          })
+        ).resolves.toMatchObject({ body: "PNGDATA", status: 200 });
       });
     });
 

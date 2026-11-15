@@ -1,7 +1,7 @@
 /**
  * Database の購読の絞り込みと、作り直したサイトの接続の見分け（room-protocol.ts の純粋な関数）。
  */
-import { Schema } from "effect";
+import { Exit, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -31,7 +31,7 @@ const eq = (field: string, value: string | number | boolean | null) =>
   decodeFilter([{ field, op: "eq", value }]);
 
 describe("購読の絞り込み", () => {
-  it.each<[string, SubscriptionFilterValue, unknown, boolean]>([
+  it.each<[string, SubscriptionFilterValue, Schema.Json, boolean]>([
     [
       "一致する文字列",
       eq("status", "published"),
@@ -82,11 +82,13 @@ describe("購読の絞り込み", () => {
   it("絞り込みの無い購読には常に届け、ある購読には条件に当たるときだけ届ける", () => {
     const filtered = subscriber({ filter: eq("status", "published") });
 
-    expect(wantsNotice(subscriber(), undefined)).toBe(true);
-    expect(wantsNotice(filtered, { status: "published" })).toBe(true);
-    expect(wantsNotice(filtered, { status: "draft" })).toBe(false);
-    // 判定に使う文書が無ければ、絞り込みのある購読には届けない。
-    expect(wantsNotice(filtered, undefined)).toBe(false);
+    expect([
+      wantsNotice(subscriber(), undefined),
+      wantsNotice(filtered, { status: "published" }),
+      wantsNotice(filtered, { status: "draft" }),
+      // 判定に使う文書が無ければ、絞り込みのある購読には届けない。
+      wantsNotice(filtered, undefined),
+    ]).toStrictEqual([true, true, false, false]);
   });
 
   it.each([
@@ -100,7 +102,9 @@ describe("購読の絞り込み", () => {
     ["in の空の配列", [{ field: "a", op: "in", value: [] }]],
     ["eq にオブジェクト", [{ field: "a", op: "eq", value: { b: 1 } }]],
   ])("不正な条件（%s）は検証で弾く", (_label, raw) => {
-    expect(() => decodeFilter(raw)).toThrow();
+    expect(
+      Exit.isFailure(Schema.decodeUnknownExit(SubscriptionFilter)(raw))
+    ).toBeTruthy();
   });
 });
 
@@ -123,13 +127,11 @@ describe("サイトの代（消して作り直したサイトの接続の見分�
   });
 
   it("新しい代がいれば古い代の接続は外す。代を持たない接続は残す", () => {
-    expect(isStaleConnection(subscriber({ incarnation: OLD }), NEW)).toBe(true);
-    expect(isStaleConnection(subscriber({ incarnation: NEW }), NEW)).toBe(
-      false
-    );
-    expect(isStaleConnection(subscriber(), NEW)).toBe(false);
-    expect(isStaleConnection(subscriber({ incarnation: OLD }), null)).toBe(
-      false
-    );
+    expect([
+      isStaleConnection(subscriber({ incarnation: OLD }), NEW),
+      isStaleConnection(subscriber({ incarnation: NEW }), NEW),
+      isStaleConnection(subscriber(), NEW),
+      isStaleConnection(subscriber({ incarnation: OLD }), null),
+    ]).toStrictEqual([true, false, false, false]);
   });
 });

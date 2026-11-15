@@ -403,6 +403,13 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
   );
 };
 
+/** 本文をテキストで読む（大きさと形は呼び出し側で確かめる）。 */
+const readText = (c: PlatformAppContext) =>
+  Effect.tryPromise({
+    catch: () => new BadRequest({ message: "本文を読めません" }),
+    try: async () => await c.req.text(),
+  });
+
 const registerAiRoutes = (app: Hono<PlatformEnv>) => {
   // 本文は { messages, maxTokens?, temperature?, stream? }。
   // 匿名なら本文を読む前に 401 にする（読むだけでも Worker のメモリを使わせない）。
@@ -413,12 +420,7 @@ const registerAiRoutes = (app: Hono<PlatformEnv>) => {
         c,
         requireWrite(ctxOf(c).access).pipe(
           Effect.andThen(checkChatLength(c.req.header("Content-Length"))),
-          Effect.andThen(
-            Effect.tryPromise({
-              catch: () => new BadRequest({ message: "本文を読めません" }),
-              try: async () => await c.req.text(),
-            })
-          ),
+          Effect.andThen(readText(c)),
           Effect.flatMap(parseChat),
           Effect.flatMap((body) => chat(ctxOf(c), body))
         )
@@ -433,12 +435,7 @@ const registerAiRoutes = (app: Hono<PlatformEnv>) => {
         c,
         requireWrite(ctxOf(c).access).pipe(
           Effect.andThen(checkImageLength(c.req.header("Content-Length"))),
-          Effect.andThen(
-            Effect.tryPromise({
-              catch: () => new BadRequest({ message: "本文を読めません" }),
-              try: async () => await c.req.text(),
-            })
-          ),
+          Effect.andThen(readText(c)),
           Effect.flatMap(parseImage),
           Effect.flatMap((body) => generateImage(ctxOf(c), body))
         )

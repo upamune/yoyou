@@ -91,8 +91,29 @@ const dropStale = (
   });
 };
 
+/**
+ * 参加を断る。接続してから（理由があれば送って）閉じる（ブラウザは 101 以外の応答の中身を読めない）。
+ */
+const refuse = (
+  client: WebSocket,
+  server: WebSocket,
+  code: number,
+  reason: string,
+  payload?: string
+): Response => {
+  server.accept();
+
+  if (payload !== undefined) {
+    server.send(payload);
+  }
+
+  server.close(code, reason);
+
+  return new Response(null, { status: 101, webSocket: client });
+};
+
 const decodeJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Unknown)
+  Schema.fromJsonString(Schema.Json)
 );
 
 /** 配送先（参加者の id）に送る。閉じかけの接続への送信は捨てる（webSocketClose で片付く）。 */
@@ -172,31 +193,23 @@ export class Room extends DurableObject {
     const { 0: client, 1: server } = new WebSocketPair();
     const existing = this.connections(undefined, attachment.incarnation);
 
-    // 削除済みのサイトからの遅れた接続（新しいサイトの接続がすでにある）は入れない。
-    if (
-      isStaleConnection(
-        attachment,
-        newestIncarnation(existing.map((connection) => connection.attachment))
-      )
-    ) {
-      server.accept();
-      server.close(CLOSE_EXPIRED, "site changed: reconnect");
+    const peers = existing.map((connection) => connection.attachment);
 
-      return new Response(null, { status: 101, webSocket: client });
+    // 削除済みのサイトからの遅れた接続（新しいサイトの接続がすでにある）は入れない。
+    if (isStaleConnection(attachment, newestIncarnation(peers))) {
+      return refuse(client, server, CLOSE_EXPIRED, "site changed: reconnect");
     }
 
-    const rejected = admit(
-      attachment,
-      existing.map((connection) => connection.attachment)
-    );
+    const rejected = admit(attachment, peers);
 
     if (rejected !== null) {
-      // 接続してから理由を送って閉じる（ブラウザは 101 以外の応答の中身を読めない）。
-      server.accept();
-      server.send(rejectPayload(rejected));
-      server.close(CLOSE_ROOM_FULL, rejected);
-
-      return new Response(null, { status: 101, webSocket: client });
+      return refuse(
+        client,
+        server,
+        CLOSE_ROOM_FULL,
+        rejected,
+        rejectPayload(rejected)
+      );
     }
 
     this.ctx.acceptWebSocket(server);

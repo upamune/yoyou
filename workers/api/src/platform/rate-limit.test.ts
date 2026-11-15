@@ -129,10 +129,6 @@ describe("回数の上限（workerd 上の結合テスト）", () => {
     });
   }, STARTUP_TIMEOUT);
 
-  afterAll(async () => {
-    await worker.dispose();
-  });
-
   let counter = 0;
   let site = "";
 
@@ -148,6 +144,10 @@ describe("回数の上限（workerd 上の結合テスト）", () => {
               VALUES (?, 'public', 'owner@example.test', ?, ?)`,
       },
     ]);
+  });
+
+  afterAll(async () => {
+    await worker.dispose();
   });
 
   const get = async (path: string, as?: string, ip = "198.51.100.1") => {

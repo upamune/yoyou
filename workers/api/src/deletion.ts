@@ -21,12 +21,13 @@
 import { Effect } from "effect";
 
 import { requireScope } from "./auth";
-import { Conflict, NotFound, StorageError } from "./errors";
-import type { AppError } from "./errors";
+import { Conflict, NotFound } from "./errors";
+import type { AppError, StorageError } from "./errors";
 import {
   auditStatement,
   batch,
   countLiveUploads,
+  d1 as storage,
   findSite,
   markDeletingStatement,
   purgeSiteStatements,
@@ -43,7 +44,7 @@ const MAX_PURGE_PAGES = 20;
  */
 const STALE_UPLOAD_MS = 15 * 60 * 1000;
 
-export interface SiteDeletion {
+interface SiteDeletion {
   readonly site: string;
   /** すべて消し終えたか。false なら R2 に残りがあり、もう一度呼ぶと続きを消す。 */
   readonly deleted: boolean;
@@ -73,12 +74,6 @@ const auditOf = (
     options
   );
 
-const storage = <A>(operation: string, run: () => Promise<A>) =>
-  Effect.tryPromise({
-    catch: (cause) => new StorageError({ cause, operation }),
-    try: run,
-  });
-
 /**
  * 失敗した段階を監査ログに残してから、そのまま失敗させる。記録自体の失敗は無視する
  * （元のエラーを返すほうが大事）。
@@ -87,10 +82,10 @@ const step =
   (ctx: RequestContext, site: string, name: string) =>
   <A, E extends AppError>(effect: Effect.Effect<A, E>) =>
     effect.pipe(
-      Effect.tapError((error) =>
+      Effect.tapError((failure) =>
         batch(ctx.env.DB, "audit.siteDeleteFailed", [
           auditOf(ctx, "site.delete.failed", site, {
-            error: error._tag,
+            error: failure._tag,
             step: name,
           }),
         ]).pipe(Effect.ignore)

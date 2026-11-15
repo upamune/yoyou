@@ -47,6 +47,27 @@ const MaxTokens = Schema.String.pipe(
   Schema.check(Schema.isPattern(DIGITS_PATTERN, { message: "正の整数で書く" }))
 );
 
+const COUNT_PATTERN = /^(?:0|[1-9]\d{0,6})$/u;
+
+/** 回数の上限（0 は「数えない」）。 */
+const RateLimit = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(COUNT_PATTERN, {
+      message: "0 以上の整数で書く（0 で数えない）",
+    })
+  )
+);
+
+/** Database / File / Warehouse の回数の上限の変数（docs/PLATFORM.md の「回数の上限」）。 */
+const RATE_LIMIT_KEYS = [
+  "RATE_LIMIT_DB_SITE",
+  "RATE_LIMIT_DB_VIEWER",
+  "RATE_LIMIT_FILES_SITE",
+  "RATE_LIMIT_FILES_VIEWER",
+  "RATE_LIMIT_WAREHOUSE_SITE",
+  "RATE_LIMIT_WAREHOUSE_VIEWER",
+] as const;
+
 /** 読む環境変数。値は前後の空白を落としてから検証する（ホスト名は小文字にする）。 */
 const SetupEnv = Schema.Struct({
   ACCESS_AUD: Schema.optionalKey(Schema.String),
@@ -57,6 +78,12 @@ const SetupEnv = Schema.Struct({
   AI_MODEL: Schema.optionalKey(Schema.String),
   BASE_DOMAIN: Hostname,
   D1_DATABASE_ID: DatabaseId,
+  RATE_LIMIT_DB_SITE: Schema.optionalKey(RateLimit),
+  RATE_LIMIT_DB_VIEWER: Schema.optionalKey(RateLimit),
+  RATE_LIMIT_FILES_SITE: Schema.optionalKey(RateLimit),
+  RATE_LIMIT_FILES_VIEWER: Schema.optionalKey(RateLimit),
+  RATE_LIMIT_WAREHOUSE_SITE: Schema.optionalKey(RateLimit),
+  RATE_LIMIT_WAREHOUSE_VIEWER: Schema.optionalKey(RateLimit),
   ZONE_NAME: Schema.optionalKey(Hostname),
 });
 
@@ -71,12 +98,14 @@ const KEYS = [
   "AI_MODEL",
   "BASE_DOMAIN",
   "D1_DATABASE_ID",
+  ...RATE_LIMIT_KEYS,
   "ZONE_NAME",
 ] as const;
 
 /** 空にすると「既定値のまま」になる変数（AI_MODEL・AI_IMAGE_MODEL は空が「AI を使わない」なので含めない）。 */
 const BLANK_MEANS_UNSET: ReadonlySet<string> = new Set([
   "AI_MAX_TOKENS",
+  ...RATE_LIMIT_KEYS,
   "ZONE_NAME",
 ]);
 
@@ -222,10 +251,16 @@ const accessVars = (env: SetupValues) => ({
 });
 
 /** 環境変数で指定されたものだけ上書きする（指定が無ければ wrangler.jsonc の既定値）。 */
-const aiVars = (env: SetupValues): Record<string, string> =>
+const apiVars = (env: SetupValues): Record<string, string> =>
   Object.fromEntries(
     (
-      ["AI_GATEWAY_ID", "AI_IMAGE_MODEL", "AI_MAX_TOKENS", "AI_MODEL"] as const
+      [
+        "AI_GATEWAY_ID",
+        "AI_IMAGE_MODEL",
+        "AI_MAX_TOKENS",
+        "AI_MODEL",
+        ...RATE_LIMIT_KEYS,
+      ] as const
     ).flatMap((key) => {
       const value = env[key];
 
@@ -275,7 +310,7 @@ export const buildLocalConfigs = (
       base.api,
       settings,
       [`api.${domain}/*`, `*.${domain}/_yoyou/api/*`],
-      { ...accessVars(settings.env), ...aiVars(settings.env) }
+      { ...accessVars(settings.env), ...apiVars(settings.env) }
     ),
     delivery: build(
       base.delivery,

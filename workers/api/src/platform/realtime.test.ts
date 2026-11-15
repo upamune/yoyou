@@ -182,6 +182,10 @@ const openClient = (url: string): Client => {
   };
 };
 
+/** Database の購読の絞り込み（?where=）を付けたパス。 */
+const where = (conditions: Schema.Json) =>
+  `/db/posts?where=${encodeURIComponent(JSON.stringify(conditions))}`;
+
 describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () => {
   let worker: TestWorker;
 
@@ -332,6 +336,73 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
     const welcome = await client.next(Welcome);
 
     return { client, welcome };
+  };
+
+  /** 管理 API の admin トークンを D1 に入れて平文を返す。 */
+  const adminToken = async () => {
+    const token = generateToken();
+
+    await worker.sql([
+      {
+        params: [
+          generateTokenId(),
+          await Effect.runPromise(hashToken(token)),
+          OWNER,
+          new Date().toISOString(),
+        ],
+        sql: `INSERT INTO tokens (id, name, token_hash, owner_email, namespaces, scopes, created_at)
+              VALUES (?, 'admin', ?, ?, '["*"]', '["admin"]', ?)`,
+      },
+    ]);
+
+    return token;
+  };
+
+  const manage = async (
+    token: string,
+    method: string,
+    path: string,
+    body?: Schema.Json
+  ) => {
+    const res = await fetch(`${worker.origin}${path}`, {
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      method,
+    });
+
+    return { body: decodeJsonText(await res.text()), status: res.status };
+  };
+
+  const putVote = async (site: string, value: number) => {
+    const put = await call(site, "/warehouse/votes:pizza", {
+      as: OWNER,
+      body: value,
+      method: "PUT",
+    });
+
+    expect(put.status).toBe(200);
+  };
+
+  const createdAtOf = async (site: string, token: string) => {
+    const detail = await manage(token, "GET", `/v1/sites/${site}`);
+
+    return Schema.decodeUnknownSync(
+      Schema.Struct({ createdAt: Schema.String })
+    )(detail.body).createdAt;
+  };
+
+  const write = async (
+    site: string,
+    method: string,
+    path: string,
+    body?: Schema.Json
+  ) => {
+    const result = await call(site, path, { as: OWNER, body, method });
+
+    expect(result.status).toBeLessThan(300);
   };
 
   describe("Data warehouse", () => {
@@ -817,62 +888,6 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
     });
   });
   describe("サイトの削除と作り直し", () => {
-    /** 管理 API の admin トークンを D1 に入れて平文を返す。 */
-    const adminToken = async () => {
-      const token = generateToken();
-
-      await worker.sql([
-        {
-          params: [
-            generateTokenId(),
-            await Effect.runPromise(hashToken(token)),
-            OWNER,
-            new Date().toISOString(),
-          ],
-          sql: `INSERT INTO tokens (id, name, token_hash, owner_email, namespaces, scopes, created_at)
-                VALUES (?, 'admin', ?, ?, '["*"]', '["admin"]', ?)`,
-        },
-      ]);
-
-      return token;
-    };
-
-    const manage = async (
-      token: string,
-      method: string,
-      path: string,
-      body?: Schema.Json
-    ) => {
-      const res = await fetch(`${worker.origin}${path}`, {
-        body: body === undefined ? undefined : JSON.stringify(body),
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        method,
-      });
-
-      return { body: decodeJsonText(await res.text()), status: res.status };
-    };
-
-    const putVote = async (site: string, value: number) => {
-      const put = await call(site, "/warehouse/votes:pizza", {
-        as: OWNER,
-        body: value,
-        method: "PUT",
-      });
-
-      expect(put.status).toBe(200);
-    };
-
-    const createdAtOf = async (site: string, token: string) => {
-      const detail = await manage(token, "GET", `/v1/sites/${site}`);
-
-      return Schema.decodeUnknownSync(
-        Schema.Struct({ createdAt: Schema.String })
-      )(detail.body).createdAt;
-    };
-
     it("サイトを消して同じ名前で作り直すと、前の Warehouse の中身は残らない", async () => {
       const token = await adminToken();
       const site = await seedSite("private");
@@ -975,20 +990,6 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
   });
 
   describe("Database の購読の絞り込み", () => {
-    const where = (conditions: Schema.Json) =>
-      `/db/posts?where=${encodeURIComponent(JSON.stringify(conditions))}`;
-
-    const write = async (
-      site: string,
-      method: string,
-      path: string,
-      body?: Schema.Json
-    ) => {
-      const result = await call(site, path, { as: OWNER, body, method });
-
-      expect(result.status).toBeLessThan(300);
-    };
-
     it("?where= の条件に当たる文書の変更だけが届く（削除は消える前の文書で判定する）", async () => {
       const site = await seedSite("private");
 

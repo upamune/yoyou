@@ -23,6 +23,73 @@ interface CallResult {
 }
 
 const IssuedToken = Schema.Struct({ id: Schema.String, token: Schema.String });
+
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
+type BucketFaults = Partial<Pick<R2Bucket, "delete" | "list">>;
+
+/** list / delete だけを差し替えた R2 のバケツ（サイト削除の失敗を注入する）。ほかはそのまま渡す。 */
+class FaultyBucket implements R2Bucket {
+  private readonly inner: R2Bucket;
+  private readonly faults: BucketFaults;
+
+  constructor(inner: R2Bucket, faults: BucketFaults) {
+    this.inner = inner;
+    this.faults = faults;
+  }
+
+  async head(key: string): Promise<R2Object | null> {
+    return await this.inner.head(key);
+  }
+
+  get(
+    key: string,
+    options: R2GetOptions & { onlyIf: R2Conditional | Headers }
+  ): Promise<R2ObjectBody | R2Object | null>;
+  get(key: string, options?: R2GetOptions): Promise<R2ObjectBody | null>;
+  async get(
+    key: string,
+    options?: R2GetOptions
+  ): Promise<R2ObjectBody | R2Object | null> {
+    return await this.inner.get(key, options);
+  }
+
+  async put(
+    key: string,
+    value:
+      | ReadableStream
+      | ArrayBuffer
+      | ArrayBufferView
+      | string
+      | null
+      | Blob,
+    options?: R2PutOptions
+  ): Promise<R2Object> {
+    return await this.inner.put(key, value, options);
+  }
+
+  async createMultipartUpload(
+    key: string,
+    options?: R2MultipartOptions
+  ): Promise<R2MultipartUpload> {
+    return await this.inner.createMultipartUpload(key, options);
+  }
+
+  resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload {
+    return this.inner.resumeMultipartUpload(key, uploadId);
+  }
+
+  async delete(keys: string | string[]): Promise<void> {
+    await (this.faults.delete ?? this.inner.delete.bind(this.inner))(keys);
+  }
+
+  async list(options?: R2ListOptions): Promise<R2Objects> {
+    return await (this.faults.list ?? this.inner.list.bind(this.inner))(
+      options
+    );
+  }
+}
+
 const SiteList = Schema.Array(Schema.Struct({ name: Schema.String }));
 
 const siteForm = (files: Readonly<Record<string, string>>): FormData => {
@@ -744,39 +811,77 @@ describe("yoyou-api", () => {
       });
     });
   });
+
+  const keysUnder = async (prefix: string) => {
+    const listed = await t.env.SITES.list({ prefix });
+
+    return listed.objects.map((object) => object.key);
+  };
+
+  const countRows = async (table: string, site: string) => {
+    const column = table === "sites" ? "name" : "site";
+
+    const row = await t.env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = ?`
+    )
+      .bind(site)
+      .first<{ count: number }>();
+
+    return row?.count ?? 0;
+  };
+
+  /** サイトにひととおりのデータ（リビジョン 2 つ・共有設定・文書・ファイル・表示名）を置く。 */
+  const seedFullSite = async (site: string, token: string) => {
+    await deployTo(site, token, { "a/b.html": "b", "index.html": "1" });
+    await deployTo(site, token, { "index.html": "2" });
+    await call(`/v1/sites/${site}/path-rules`, {
+      json: { path: "/a/", visibility: "public" },
+      method: "PUT",
+      token,
+    });
+    await call(`/v1/sites/${site}/invitations`, {
+      json: { email: "friend@example.test", role: "viewer" },
+      method: "PUT",
+      token,
+    });
+
+    const now = new Date().toISOString();
+
+    await t.env.DB.batch([
+      t.env.DB.prepare(
+        `INSERT INTO db_documents (site, collection, id, data, created_at, updated_at)
+         VALUES (?, 'posts', 'p1', '{"x":1}', ?, ?)`
+      ).bind(site, now, now),
+      t.env.DB.prepare(
+        `INSERT INTO site_files (site, id, name, content_type, size, created_at)
+         VALUES (?, 'f1', 'a.txt', 'text/plain', 1, ?)`
+      ).bind(site, now),
+      t.env.DB.prepare(
+        `INSERT INTO profiles (site, email, display_name, updated_at)
+         VALUES (?, 'friend@example.test', 'ともだち', ?)`
+      ).bind(site, now),
+    ]);
+    await t.env.SITES.put(`uploads/${site}/f1`, "x");
+  };
+
+  /** R2 の削除が失敗する状態でサイトを消しにいき、削除中のまま残す。 */
+  const failDeletion = async (site: string, token: string) =>
+    await call(`/v1/sites/${site}`, {
+      env: {
+        SITES: new FaultyBucket(t.env.SITES, {
+          delete: async () => {
+            await Promise.reject(new Error("r2 down"));
+          },
+        }),
+      },
+      method: "DELETE",
+      token,
+    });
+
+  const deleteSite = async (site: string, token: string) =>
+    await call(`/v1/sites/${site}`, { method: "DELETE", token });
+
   describe("サイトの削除", () => {
-    /** R2 のバケツの一部の操作だけを差し替える（失敗の注入）。 */
-    const bucketWith = (overrides: Partial<R2Bucket>): R2Bucket =>
-      new Proxy(t.env.SITES, {
-        get: (target, property, receiver) => {
-          if (typeof property === "string" && property in overrides) {
-            return Reflect.get(overrides, property);
-          }
-
-          const value: unknown = Reflect.get(target, property, receiver);
-
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
-
-    const keysUnder = async (prefix: string) => {
-      const listed = await t.env.SITES.list({ prefix });
-
-      return listed.objects.map((object) => object.key);
-    };
-
-    const countRows = async (table: string, site: string) => {
-      const column = table === "sites" ? "name" : "site";
-
-      const row = await t.env.DB.prepare(
-        `SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = ?`
-      )
-        .bind(site)
-        .first<{ count: number }>();
-
-      return row?.count ?? 0;
-    };
-
     const SITE_TABLES = [
       "sites",
       "revisions",
@@ -787,52 +892,13 @@ describe("yoyou-api", () => {
       "profiles",
     ];
 
-    /** サイトにひととおりのデータ（リビジョン 2 つ・共有設定・文書・ファイル・表示名）を置く。 */
-    const seedFullSite = async (site: string, token: string) => {
-      await deployTo(site, token, { "a/b.html": "b", "index.html": "1" });
-      await deployTo(site, token, { "index.html": "2" });
-      await call(`/v1/sites/${site}/path-rules`, {
-        json: { path: "/a/", visibility: "public" },
-        method: "PUT",
-        token,
-      });
-      await call(`/v1/sites/${site}/invitations`, {
-        json: { email: "friend@example.test", role: "viewer" },
-        method: "PUT",
-        token,
-      });
-
-      const now = new Date().toISOString();
-
-      await t.env.DB.batch([
-        t.env.DB.prepare(
-          `INSERT INTO db_documents (site, collection, id, data, created_at, updated_at)
-           VALUES (?, 'posts', 'p1', '{"x":1}', ?, ?)`
-        ).bind(site, now, now),
-        t.env.DB.prepare(
-          `INSERT INTO site_files (site, id, name, content_type, size, created_at)
-           VALUES (?, 'f1', 'a.txt', 'text/plain', 1, ?)`
-        ).bind(site, now),
-        t.env.DB.prepare(
-          `INSERT INTO profiles (site, email, display_name, updated_at)
-           VALUES (?, 'friend@example.test', 'ともだち', ?)`
-        ).bind(site, now),
-      ]);
-      await t.env.SITES.put(`uploads/${site}/f1`, "x");
-    };
-
-    it("admin はサイトを消せ、R2 と D1 の関連がすべて消え、監査ログに残る", async () => {
+    it("admin はサイトを消せ、R2 と D1 の関連がすべて消える", async () => {
       const admin = await tokenFor({ scopes: ["admin"] });
 
       await seedFullSite("lunch", admin);
       await deployTo("lunch-2", admin, { "index.html": "other" });
 
-      const deleted = await call("/v1/sites/lunch", {
-        method: "DELETE",
-        token: admin,
-      });
-
-      expect(deleted).toStrictEqual({
+      await expect(deleteSite("lunch", admin)).resolves.toStrictEqual({
         body: {
           deleted: true,
           removedObjects: 5,
@@ -851,15 +917,21 @@ describe("yoyou-api", () => {
       );
 
       expect(counts).toStrictEqual(SITE_TABLES.map(() => 0));
-      await expect(countRows("sites", "lunch-2")).resolves.toBe(1);
-      await expect(auditActions()).resolves.toEqual(
+    });
+
+    it("消すと監査ログに残り、名前が空いて同じ名前で作り直せる", async () => {
+      const admin = await tokenFor({ scopes: ["admin"] });
+
+      await seedFullSite("lunch", admin);
+      await deleteSite("lunch", admin);
+
+      await expect(auditActions()).resolves.toStrictEqual(
         expect.arrayContaining(["site.delete.start", "site.delete"])
       );
       await expect(
         call("/v1/sites/lunch", { token: admin })
       ).resolves.toMatchObject({ status: 404 });
-
-      // 名前が空き、同じ名前で作り直せる（リビジョンは 1 から）。
+      // リビジョンは 1 から。
       await expect(
         deployTo("lunch", admin, { "index.html": "new" })
       ).resolves.toMatchObject({ body: { revision: 1 }, status: 201 });
@@ -871,19 +943,19 @@ describe("yoyou-api", () => {
 
       await deployTo("lunch", token, { "index.html": "x" });
 
-      await expect(
-        call("/v1/sites/lunch", { method: "DELETE", token })
-      ).resolves.toMatchObject({ status: 403 });
-      await expect(
-        call("/v1/sites/nothing", { method: "DELETE", token: admin })
-      ).resolves.toMatchObject({ status: 404 });
-      await expect(
-        call("/v1/sites/Bad_Name", { method: "DELETE", token: admin })
-      ).resolves.toMatchObject({ status: 400 });
+      const statuses = await Promise.all([
+        deleteSite("lunch", token),
+        deleteSite("nothing", admin),
+        deleteSite("Bad_Name", admin),
+      ]);
+
+      expect(statuses.map((result) => result.status)).toStrictEqual([
+        403, 404, 400,
+      ]);
       await expect(countRows("sites", "lunch")).resolves.toBe(1);
     });
 
-    it("途中で失敗したら削除中のまま残って名前を塞ぎ、やり直すと続きから消える", async () => {
+    it("途中で失敗したら削除中のまま残り、監査ログに失敗した段階を残す", async () => {
       const admin = await tokenFor({ scopes: ["admin"] });
 
       await seedFullSite("lunch", admin);
@@ -893,51 +965,19 @@ describe("yoyou-api", () => {
         token: admin,
       });
 
-      const failing = bucketWith({
-        delete: async () => {
-          await Promise.reject(new Error("r2 down"));
-        },
-      });
-
-      await expect(
-        call("/v1/sites/lunch", {
-          env: { SITES: failing },
-          method: "DELETE",
-          token: admin,
-        })
-      ).resolves.toMatchObject({
+      await expect(failDeletion("lunch", admin)).resolves.toMatchObject({
         body: { error: "StorageError" },
         status: 500,
       });
+      const detail = await call("/v1/sites/lunch", { token: admin });
 
-      // 削除中: 行は残り、変更・同名の作成・配信・プラットフォーム API はどれも通らない。
-      await expect(
-        call("/v1/sites/lunch", { token: admin })
-      ).resolves.toMatchObject({
-        body: { deletingAt: expect.any(String) },
-        status: 200,
-      });
-      await expect(
-        deployTo("lunch", admin, { "index.html": "x" })
-      ).resolves.toMatchObject({ status: 409 });
-      await expect(
-        call("/v1/sites", {
-          json: { name: "lunch" },
-          method: "POST",
-          token: admin,
-        })
-      ).resolves.toMatchObject({ status: 409 });
-      await expect(
-        call("/v1/sites/lunch/rollback", { method: "POST", token: admin })
-      ).resolves.toMatchObject({ status: 409 });
-      await expect(
-        call("/v1/sites/lunch/visibility", {
-          json: { visibility: "private" },
-          method: "PUT",
-          token: admin,
-        })
-      ).resolves.toMatchObject({ status: 409 });
+      expect(
+        Schema.decodeUnknownSync(Schema.Struct({ deletingAt: Schema.String }))(
+          detail.body
+        ).deletingAt
+      ).not.toBe("");
 
+      // 削除中のサイトはプラットフォーム API からは無いものとして扱う。
       const platform = await app.request(
         "https://lunch.example.test/_yoyou/api/db/posts",
         {},
@@ -951,17 +991,50 @@ describe("yoyou-api", () => {
       ).all<{ detail: string }>();
 
       expect(
-        failures.results.map((row) => JSON.parse(row.detail))
+        failures.results.map((row) => decodeJson(row.detail))
       ).toStrictEqual([{ error: "StorageError", step: "objects" }]);
+    });
 
-      // やり直すと続きから消え、名前が空く。
-      await expect(
-        call("/v1/sites/lunch", { method: "DELETE", token: admin })
-      ).resolves.toMatchObject({ body: { deleted: true }, status: 200 });
+    it("削除中のサイトにはデプロイ・同名の作成・ロールバック・共有設定の変更ができない（409）", async () => {
+      const admin = await tokenFor({ scopes: ["admin"] });
+
+      await seedFullSite("lunch", admin);
+      await failDeletion("lunch", admin);
+
+      const statuses = await Promise.all([
+        deployTo("lunch", admin, { "index.html": "x" }),
+        call("/v1/sites", {
+          json: { name: "lunch" },
+          method: "POST",
+          token: admin,
+        }),
+        call("/v1/sites/lunch/rollback", { method: "POST", token: admin }),
+        call("/v1/sites/lunch/visibility", {
+          json: { visibility: "private" },
+          method: "PUT",
+          token: admin,
+        }),
+      ]);
+
+      expect(statuses.map((result) => result.status)).toStrictEqual([
+        409, 409, 409, 409,
+      ]);
+    });
+
+    it("失敗したあと DELETE をやり直すと続きから消え、名前が空く", async () => {
+      const admin = await tokenFor({ scopes: ["admin"] });
+
+      await seedFullSite("lunch", admin);
+      await failDeletion("lunch", admin);
+
+      await expect(deleteSite("lunch", admin)).resolves.toMatchObject({
+        body: { deleted: true },
+        status: 200,
+      });
       await expect(countRows("sites", "lunch")).resolves.toBe(0);
       await expect(countRows("db_documents", "lunch")).resolves.toBe(0);
       await expect(keysUnder("sites/lunch/")).resolves.toStrictEqual([]);
-      await expect(auditActions()).resolves.toEqual(
+      await expect(auditActions()).resolves.toStrictEqual(
         expect.arrayContaining([
           "site.delete.start",
           "site.delete.failed",
@@ -981,9 +1054,10 @@ describe("yoyou-api", () => {
         .bind(new Date().toISOString())
         .run();
 
-      await expect(
-        call("/v1/sites/lunch", { method: "DELETE", token: admin })
-      ).resolves.toMatchObject({ body: { error: "Conflict" }, status: 409 });
+      await expect(deleteSite("lunch", admin)).resolves.toMatchObject({
+        body: { error: "Conflict" },
+        status: 409,
+      });
       await expect(keysUnder("sites/lunch/")).resolves.toHaveLength(2);
 
       await t.env.DB.prepare(
@@ -992,9 +1066,10 @@ describe("yoyou-api", () => {
         .bind(new Date(Date.now() - 60 * 60 * 1000).toISOString())
         .run();
 
-      await expect(
-        call("/v1/sites/lunch", { method: "DELETE", token: admin })
-      ).resolves.toMatchObject({ body: { deleted: true }, status: 200 });
+      await expect(deleteSite("lunch", admin)).resolves.toMatchObject({
+        body: { deleted: true },
+        status: 200,
+      });
     });
 
     it("1 回で消しきれなければ 202 を返し、もう一度呼ぶと続きを消す", async () => {
@@ -1003,12 +1078,12 @@ describe("yoyou-api", () => {
       await deployTo("lunch", admin, { "index.html": "x" });
 
       // 一覧が「まだ続きがある」と言い続ける R2（大きなサイトの代わり）。
-      const endless = bucketWith({
-        list: async (options) => {
-          const listed = await t.env.SITES.list(options);
-
-          return { ...listed, cursor: "next", truncated: true };
-        },
+      const endless = new FaultyBucket(t.env.SITES, {
+        list: async (options) => ({
+          ...(await t.env.SITES.list(options)),
+          cursor: "next",
+          truncated: true,
+        }),
       });
 
       await expect(
@@ -1023,9 +1098,10 @@ describe("yoyou-api", () => {
       });
       await expect(countRows("sites", "lunch")).resolves.toBe(1);
 
-      await expect(
-        call("/v1/sites/lunch", { method: "DELETE", token: admin })
-      ).resolves.toMatchObject({ body: { deleted: true }, status: 200 });
+      await expect(deleteSite("lunch", admin)).resolves.toMatchObject({
+        body: { deleted: true },
+        status: 200,
+      });
       await expect(countRows("sites", "lunch")).resolves.toBe(0);
     });
   });

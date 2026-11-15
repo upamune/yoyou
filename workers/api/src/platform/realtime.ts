@@ -125,7 +125,7 @@ export const connectRoom = (
   });
 
 /** Database の変更通知の本文。 */
-export type DbEvent =
+type DbEvent =
   | { readonly type: "create" | "update"; readonly document: unknown }
   | {
       readonly type: "delete";
