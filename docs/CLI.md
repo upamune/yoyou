@@ -2,7 +2,7 @@
 
 `packages/cli`（npm の `@upamune/yoyou`、コマンド名 `yoyou`）。管理 API（[API.md](API.md)）の薄いクライアントで、
 人が使う CLI と、エージェントが使う MCP サーバー（`yoyou mcp`）を 1 つのパッケージで提供する。
-実行には [Node.js](https://nodejs.org/) 24 以上が要る（npm には esbuild で束ねた 1 ファイルの JS を配布する）。
+実行には [Node.js](https://nodejs.org/) 24（24.2 以上）が要る（npm には esbuild で束ねた 1 ファイルの JS を配布する）。
 公開後は `npm install -g @upamune/yoyou` で入れるか、`npx @upamune/yoyou <コマンド>` で入れずに使う。
 npm にはまだ公開していないので、それまではリポジトリから動かす（[RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。
 版付けと公開の手順も [RELEASE.md](RELEASE.md)。
@@ -44,6 +44,7 @@ npm にはまだ公開していないので、それまではリポジトリか�
 - 設定ファイルのトークンは、同じファイルに保存した URL にだけ送る。`--api` や `YOYOU_API_URL` で別の URL を
   指したとき（リポジトリの `.mcp.json` の `env` で差し替えられた場合も含む）は送らず、`YOYOU_TOKEN` を求める
 - `YOYOU_API_URL` と `YOYOU_TOKEN` が両方あれば設定ファイルは読まない
+- カレントディレクトリの `.env` は読まない（サイトのフォルダに置いた値を拾わない）。環境変数か設定ファイルで渡す
 - 設定ファイルはプロジェクトの外に置くので、サイトのフォルダやリポジトリにはコミットされない。
   `yoyou login` が `0600`（ディレクトリは `0700`）で書く。保存する前に `GET /v1/me` でトークンを確かめる
 - トークンはコマンドラインの引数では受け取らない（シェルの履歴や `ps` に残るため）。
@@ -227,6 +228,9 @@ yoyou audit --site lunch --limit 20
 
 どちらにもトークンや URL は書かない。MCP サーバーは起動した環境の `YOYOU_API_URL` / `YOYOU_TOKEN` か
 設定ファイルを読む。
+
+Windows では `npx` の実体が `npx.cmd` なので、シェルを通さずにコマンドを起動する MCP クライアントでは
+`.mcp.json` の `yoyou` を `{"command": "cmd", "args": ["/c", "npx", "-y", "@upamune/yoyou@<版>", "mcp"]}` に書き換える。
 
 `.mcp.json` の版は CLI の版に固定される（置いたスキルと MCP サーバーの中身を揃えるため）。CLI を上げたら、
 新しい版で `yoyou init --force` を実行して書き直す。npm に公開する前にリポジトリから使うときは、

@@ -9,7 +9,7 @@ Worker（`workers/*`）はそれぞれの Cloudflare アカウントに `wrangle
 
 ## 配布の形
 
-- [Node.js](https://nodejs.org/) 24 以上で動く（`engines.node` は `>=24`）。`src/cli.ts` を esbuild
+- [Node.js](https://nodejs.org/) 24 で動く（`engines.node` は `>=24.2`。入口の判定に使う `import.meta.main` が 24.2 から）。`src/cli.ts` を esbuild
   （`packages/cli/scripts/build.ts`、`npm run build -w @upamune/yoyou`。`prepack` でも動く）で 1 ファイルの ESM `dist/yoyou.js` に束ね、`bin.yoyou` はそれを指す（先頭行は `#!/usr/bin/env node`）。`effect` は束ねず依存のままにする。
   `dist/yoyou.js` はビルドの成果物でコミットしない
 - 同梱するのは `dist/yoyou.js`、`templates`、`README.md`、`LICENSE`、`package.json`（`.ts` のソースは入れない）。

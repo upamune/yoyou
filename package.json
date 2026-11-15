@@ -37,7 +37,7 @@
     "node": ">=24"
   },
   "allowScripts": {
-    "esbuild@0.28.2": true,
-    "workerd@1.20261113.1": true
+    "esbuild": true,
+    "workerd": true
   }
 }

@@ -9,7 +9,7 @@ yoyou は自分の Cloudflare アカウントに立てる小さなホスティ�
 
 ## 要件
 
-[Node.js](https://nodejs.org/) 24 以上。
+[Node.js](https://nodejs.org/) 24（24.2 以上）。起動の判定に `import.meta.main` を使うため。
 
 ## インストール
 

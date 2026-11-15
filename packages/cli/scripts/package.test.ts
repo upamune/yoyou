@@ -62,7 +62,8 @@ const missingDependencies = (
 ];
 
 // bin の実体（dist/yoyou.js）は生成物なので、各 describe で確かめる前に束ね直す。
-const BUILD_TIMEOUT = 30_000;
+// 束ねる・npm pack・node の起動は、ほかの検査と並んで動くと既定の 5 秒を超えうる。
+const PROCESS_TIMEOUT = 30_000;
 
 describe("@upamune/yoyou の package.json", () => {
   let manifest: Manifest;
@@ -70,7 +71,7 @@ describe("@upamune/yoyou の package.json", () => {
   beforeAll(async () => {
     await buildCli();
     manifest = await readManifest();
-  }, BUILD_TIMEOUT);
+  }, PROCESS_TIMEOUT);
 
   it("版は semver で、src/version.ts の VERSION と一致する", () => {
     expect(manifest.version).toMatch(SEMVER);
@@ -98,30 +99,34 @@ describe("@upamune/yoyou の package.json", () => {
     await expect(access(file, constants.X_OK)).resolves.toBeUndefined();
   });
 
-  it("束ねた CLI は node でそのまま動き、版を返し、同梱のテンプレートで init できる", async () => {
-    const bundle = path.join(PACKAGE_DIR, BUNDLE_PATH);
-    const cwd = await mkdtemp(path.join(tmpdir(), "yoyou-bundle-"));
+  it(
+    "束ねた CLI は node でそのまま動き、版を返し、同梱のテンプレートで init できる",
+    async () => {
+      const bundle = path.join(PACKAGE_DIR, BUNDLE_PATH);
+      const cwd = await mkdtemp(path.join(tmpdir(), "yoyou-bundle-"));
 
-    try {
-      const run = (args: readonly string[]) =>
-        execFileSync(process.execPath, [bundle, ...args], {
-          cwd,
-          encoding: "utf-8",
-        });
+      try {
+        const run = (args: readonly string[]) =>
+          execFileSync(process.execPath, [bundle, ...args], {
+            cwd,
+            encoding: "utf-8",
+          });
 
-      expect(run(["--version"]).trim()).toBe(manifest.version);
+        expect(run(["--version"]).trim()).toBe(manifest.version);
 
-      run(["init"]);
+        run(["init"]);
 
-      await expect(
-        read(path.join(cwd, ".claude", "skills", "yoyou", "SKILL.md"))
-      ).resolves.toBe(
-        await read(path.join(PACKAGE_DIR, "templates", "skill", "SKILL.md"))
-      );
-    } finally {
-      await rm(cwd, { force: true, recursive: true });
-    }
-  });
+        await expect(
+          read(path.join(cwd, ".claude", "skills", "yoyou", "SKILL.md"))
+        ).resolves.toBe(
+          await read(path.join(PACKAGE_DIR, "templates", "skill", "SKILL.md"))
+        );
+      } finally {
+        await rm(cwd, { force: true, recursive: true });
+      }
+    },
+    PROCESS_TIMEOUT
+  );
 
   it("公開用の設定がある（public、リポジトリの場所、Node の版、ライセンス）", () => {
     expect(manifest.publishConfig?.access).toBe("public");
@@ -170,7 +175,7 @@ describe("npm pack の中身", () => {
   beforeAll(async () => {
     await buildCli();
     pack = npmPack(["--dry-run"]);
-  }, BUILD_TIMEOUT);
+  }, PROCESS_TIMEOUT);
 
   it("過不足がなく、TypeScript のソース・テスト用の補助・秘密になりうるものを含まない", async () => {
     const expected = await expectedFiles();

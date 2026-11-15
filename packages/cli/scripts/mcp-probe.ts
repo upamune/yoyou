@@ -7,8 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createInterface } from "node:readline";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 
 import { Schema } from "effect";
 
@@ -77,6 +76,14 @@ const decodeLine = (line: string) => {
   }
 };
 
+/** 溜めた文字列を、改行で終わった行（空行を除く）と残りに分ける（JSON-RPC の区切りは \n だけ）。 */
+const splitLines = (text: string) => {
+  const lines = text.split("\n");
+  const rest = lines.pop() ?? "";
+
+  return { lines: lines.filter((line) => line.trim() !== ""), rest };
+};
+
 /** 行を id ごとに記録し、応答（id 1 と 2）が揃ったかを返す。 */
 const record = (
   responses: Map<unknown, string>,
@@ -95,18 +102,21 @@ const collect = async (
   done: () => void
 ): Promise<ReadonlyMap<unknown, string>> => {
   const responses = new Map<unknown, string>();
+  const chunks = Readable.toWeb(stdout).pipeThrough(new TextDecoderStream());
+  let rest = "";
 
-  // 改行で終わらない最後の行も 1 行として読む（それも JSON-RPC であること）。
-  const lines = createInterface({
-    crlfDelay: Number.POSITIVE_INFINITY,
-    input: stdout,
-  });
+  for await (const chunk of chunks) {
+    const split = splitLines(`${rest}${chunk}`);
 
-  for await (const line of lines) {
-    if (line.trim() !== "" && record(responses, [line])) {
+    ({ rest } = split);
+
+    if (record(responses, split.lines)) {
       done();
     }
   }
+
+  // 改行で終わらない最後の行も JSON-RPC であること。
+  record(responses, splitLines(`${rest}\n`).lines);
 
   return responses;
 };
@@ -120,8 +130,8 @@ interface ServerOptions {
 }
 
 /**
- * MCP サーバーを起動する。exited は終了コード（シグナルで止まったら null）。
- * timeoutMs を過ぎたら SIGTERM で止める。
+ * MCP サーバーを起動する。exited は終了コード（シグナルで止まったら null）で、起動できなかったときも
+ * 例外にせず null にする（理由は failure に残す）。timeoutMs を過ぎたら SIGTERM で止める。
  */
 const spawnServer = (options: ServerOptions) => {
   const child = spawn(options.command, [...options.args], {
@@ -132,21 +142,32 @@ const spawnServer = (options: ServerOptions) => {
   });
 
   const stderr: Buffer[] = [];
+  let failure = "";
 
   child.stderr.on("data", (chunk: Buffer) => {
     stderr.push(chunk);
   });
+  // サーバーが先に終わると書き込みが EPIPE になる。終了コードと標準エラーで報告するので、ここでは握る。
+  child.stdin.on("error", () => {
+    // 何もしない
+  });
 
   const exited = (async () => {
-    await once(child, "close");
+    try {
+      await once(child, "close");
 
-    return child.exitCode;
+      return child.exitCode;
+    } catch (error) {
+      failure = `起動できません: ${String(error)}\n`;
+
+      return null;
+    }
   })();
 
   return {
     child,
     exited,
-    stderr: () => Buffer.concat(stderr).toString("utf-8"),
+    stderr: () => `${failure}${Buffer.concat(stderr).toString("utf-8")}`,
   };
 };
 

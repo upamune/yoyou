@@ -125,7 +125,16 @@ export const startRegistry = async (options: {
   };
 
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
-    send(response, await reply(request));
+    try {
+      send(response, await reply(request));
+    } catch (error) {
+      // 不正な URL（decodeURIComponent が投げる）などでサーバーごと落とさない。
+      send(response, {
+        body: String(error),
+        contentType: "text/plain",
+        status: 500,
+      });
+    }
   };
 
   const server = createServer((request, response) => {

@@ -60,7 +60,7 @@ npm run configure                       # → workers/*/wrangler.local.jsonc（�
 
 ## 使う
 
-CLI は npm の `@upamune/yoyou`（実行には [Node.js](https://nodejs.org/) 24 以上が要る）。
+CLI は npm の `@upamune/yoyou`（実行には [Node.js](https://nodejs.org/) 24（24.2 以上）が要る）。
 
 ```bash
 npm install -g @upamune/yoyou     # 公開後。入れずに使うなら npx @upamune/yoyou <コマンド>
