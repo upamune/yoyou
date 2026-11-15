@@ -21,6 +21,8 @@ export const Scope = Schema.Literals(["deploy", "share", "admin"]);
 
 const Me = Schema.Struct({
   id: Schema.String,
+  // 古い API は返さない。
+  kind: Schema.optionalKey(Schema.String),
   name: Schema.String,
   namespaces: Schema.Array(Schema.String),
   ownerEmail: Schema.NullOr(Schema.String),
@@ -157,6 +159,17 @@ export const makeClient = (config: Config) => {
         query: { limit: query.limit?.toString(), site: query.site },
       }),
 
+    createInviteLink: (
+      name: string,
+      body: {
+        readonly role: typeof Role.Type;
+        readonly path?: string;
+        readonly expiresAt?: string;
+        readonly maxUses?: number;
+      }
+    ) =>
+      request("POST", `${site(name)}/invite-links`, JsonObject, { json: body }),
+
     createSite: (body: {
       readonly name: string;
       readonly visibility?: typeof Visibility.Type;
@@ -185,6 +198,12 @@ export const makeClient = (config: Config) => {
       readonly expiresAt?: string;
     }) => request("POST", "/v1/tokens", JsonObject, { json: body }),
 
+    listInvitations: (name: string) =>
+      request("GET", `${site(name)}/invitations`, JsonArray),
+
+    listInviteLinks: (name: string) =>
+      request("GET", `${site(name)}/invite-links`, JsonArray),
+
     listSites: () => request("GET", "/v1/sites", JsonArray),
 
     listTokens: () => request("GET", "/v1/tokens", JsonArray),
@@ -193,7 +212,11 @@ export const makeClient = (config: Config) => {
 
     putInvitation: (
       name: string,
-      body: { readonly email: string; readonly role: typeof Role.Type }
+      body: {
+        readonly email: string;
+        readonly role: typeof Role.Type;
+        readonly path?: string;
+      }
     ) =>
       request("PUT", `${site(name)}/invitations`, JsonObject, { json: body }),
 
@@ -205,10 +228,18 @@ export const makeClient = (config: Config) => {
       }
     ) => request("PUT", `${site(name)}/path-rules`, JsonObject, { json: body }),
 
-    removeInvitation: (name: string, email: string) =>
+    removeInvitation: (name: string, email: string, path?: string) =>
       request(
         "DELETE",
         `${site(name)}/invitations/${encodeURIComponent(email)}`,
+        JsonObject,
+        { query: { path } }
+      ),
+
+    revokeInviteLink: (name: string, id: string) =>
+      request(
+        "DELETE",
+        `${site(name)}/invite-links/${encodeURIComponent(id)}`,
         JsonObject
       ),
 

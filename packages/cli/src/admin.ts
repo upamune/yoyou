@@ -1,5 +1,5 @@
 /**
- * 管理コマンド（rollback / sites / visibility / invites / tokens / audit）の実行。
+ * 管理コマンド（rollback / sites / visibility / invites / links / tokens / audit）の実行。
  * MCP のツールと同じ管理 API を叩く。結果は標準出力、説明は標準エラーに出す。
  * `--json` のときは API の応答をそのまま標準出力に出す。
  */
@@ -14,6 +14,9 @@ import { CommandError, NetworkError } from "./errors";
 import type { ClientError } from "./errors";
 import {
   AuditListSchema,
+  CreatedInviteLinkSchema,
+  InvitationListSchema,
+  InviteLinkListSchema,
   IssuedTokenSchema,
   RollbackSchema,
   SiteDeletionSchema,
@@ -22,7 +25,9 @@ import {
   SiteViewSchema,
   TokenListSchema,
   auditTable,
+  inviteLinksTable,
   invitationsTable,
+  pathScope,
   siteDetailText,
   sitesTable,
   tokensTable,
@@ -234,53 +239,91 @@ const visibilityClear: Handler<"visibility.clear"> = (ctx, { path, site }) =>
 
 const invitesList: Handler<"invites.list"> = (ctx, { site }) =>
   Effect.gen(function* run() {
-    const detail = yield* decodeView(
-      SiteDetailSchema,
-      yield* ctx.client.getSite(site)
-    );
+    const raw = yield* ctx.client.listInvitations(site);
 
-    const invitations = yield* detail.invitations === null
-      ? Effect.fail(
-          new CommandError({
-            message: `${site} の招待を見るには share スコープが必要です`,
-          })
-        )
-      : Effect.succeed(detail.invitations);
-
-    if (ctx.json) {
-      yield* printJson(ctx, invitations);
-    } else {
+    yield* present(ctx, raw, InvitationListSchema, (invitations) => {
       printTable(
         ctx,
         "招待はありません",
         invitationsTable(invitations),
         invitations.length
       );
-    }
+    });
   });
 
-const invitesAdd: Handler<"invites.add"> = (ctx, { email, role, site }) =>
+const invitesAdd: Handler<"invites.add"> = (ctx, { email, path, role, site }) =>
   Effect.gen(function* run() {
-    const raw = yield* ctx.client.putInvitation(site, { email, role });
+    const raw = yield* ctx.client.putInvitation(site, { email, path, role });
 
     yield* report(
       ctx,
       raw,
       `${email.toLowerCase()} ${role}`,
-      `${site} に ${email} を ${role} として招待しました`
+      path === undefined
+        ? `${site} に ${email} を ${role} として招待しました`
+        : `${site} の ${path} 以下に ${email} を ${role} として招待しました`
     );
   });
 
-const invitesRemove: Handler<"invites.remove"> = (ctx, { email, site }) =>
+const invitesRemove: Handler<"invites.remove"> = (ctx, { email, path, site }) =>
   Effect.gen(function* run() {
-    const raw = yield* ctx.client.removeInvitation(site, email);
+    const raw = yield* ctx.client.removeInvitation(site, email, path);
 
     yield* report(
       ctx,
       raw,
       email.toLowerCase(),
-      `${site} から ${email} の招待を外しました`
+      path === undefined
+        ? `${site} から ${email} の招待を外しました`
+        : `${site} の ${path} から ${email} の招待を外しました`
     );
+  });
+
+const linksCreate: Handler<"links.create"> = (ctx, action) =>
+  Effect.gen(function* run() {
+    const raw = yield* ctx.client.createInviteLink(action.site, {
+      expiresAt: action.expiresAt,
+      maxUses: action.maxUses,
+      path: action.path,
+      role: action.role,
+    });
+
+    yield* present(ctx, raw, CreatedInviteLinkSchema, (link) => {
+      ctx.io.err(
+        [
+          `招待リンクを作りました: ${link.id}`,
+          `  サイト: ${link.site}`,
+          `  対象: ${pathScope(link.path)}`,
+          `  ロール: ${link.role}`,
+          `  使える回数: ${link.maxUses}`,
+          `  期限: ${link.expiresAt}`,
+          "この URL は再表示できません。開いた人は、期限か回数の上限までサイトに入れます。渡す相手を選んでください（失効は yoyou links revoke）",
+          "",
+        ].join("\n")
+      );
+      ctx.io.out(`${link.url}\n`);
+    });
+  });
+
+const linksList: Handler<"links.list"> = (ctx, { site }) =>
+  Effect.gen(function* run() {
+    const raw = yield* ctx.client.listInviteLinks(site);
+
+    yield* present(ctx, raw, InviteLinkListSchema, (links) => {
+      printTable(
+        ctx,
+        "招待リンクはありません",
+        inviteLinksTable(links),
+        links.length
+      );
+    });
+  });
+
+const linksRevoke: Handler<"links.revoke"> = (ctx, { id, site }) =>
+  Effect.gen(function* run() {
+    const raw = yield* ctx.client.revokeInviteLink(site, id);
+
+    yield* report(ctx, raw, id, `${site} の招待リンク ${id} を失効させました`);
   });
 
 const tokensList: Handler<"tokens.list"> = (ctx) =>
@@ -379,6 +422,9 @@ const HANDLERS: Handlers = {
   "invites.add": invitesAdd,
   "invites.list": invitesList,
   "invites.remove": invitesRemove,
+  "links.create": linksCreate,
+  "links.list": linksList,
+  "links.revoke": linksRevoke,
   rollback,
   "sites.create": sitesCreate,
   "sites.delete": sitesDelete,

@@ -477,7 +477,82 @@ describe("ローカルの管理 API を相手にした結合テスト", () => {
       });
 
       expect(result.code).toBe(1);
-      expect(result.err).toContain("share スコープ");
+      expect(result.err).toContain("HTTP 403");
+    });
+
+    // 以下の 2 つはサーバー側の招待リンク・パス招待の実装が前提。
+    it("パス招待: 規則が無いと 404、規則を作れば add / list / remove できる", async () => {
+      const missing = await cli([
+        "invites",
+        "add",
+        "adm",
+        "pat@example.com",
+        "--path",
+        "/docs/",
+      ]);
+
+      expect(missing.code).toBe(1);
+      expect(missing.err).toContain("HTTP 404");
+
+      await cli(["visibility", "set", "adm", "private", "--path", "/docs/"]);
+
+      const added = await cli([
+        "invites",
+        "add",
+        "adm",
+        "pat@example.com",
+        "--path",
+        "/docs/",
+      ]);
+
+      expect(added).toMatchObject({ code: 0, out: "pat@example.com viewer\n" });
+
+      const listed = await cli(["invites", "list", "adm"]);
+
+      expect(listed.out).toMatch(/pat@example\.com\s+viewer\s+\/docs\//u);
+
+      const removed = await cli([
+        "invites",
+        "remove",
+        "adm",
+        "pat@example.com",
+        "--path",
+        "/docs/",
+      ]);
+
+      expect(removed).toMatchObject({ code: 0, out: "pat@example.com\n" });
+
+      await cli(["visibility", "clear", "adm", "--path", "/docs/"]);
+    });
+
+    it("links create / list / revoke", async () => {
+      const created = await cli([
+        "links",
+        "create",
+        "adm",
+        "--role",
+        "viewer",
+        "--expires",
+        "1d",
+        "--max-uses",
+        "3",
+      ]);
+
+      expect(created.code).toBe(0);
+      expect(created.out).toMatch(/^https?:\/\/\S+\/_yoyou\/join\/\S+\n$/u);
+
+      const listed = await cli(["links", "list", "adm"]);
+      const id = /lnk_[0-9a-f]{16}/u.exec(listed.out)?.[0] ?? "";
+
+      expect(listed.out).toMatch(/0\/3/u);
+
+      const revoked = await cli(["links", "revoke", "adm", id]);
+
+      expect(revoked).toMatchObject({ code: 0, out: `${id}\n` });
+
+      const after = await cli(["links", "list", "adm"]);
+
+      expect(after.out).toContain("失効");
     });
 
     describe("tokens", () => {
@@ -624,14 +699,17 @@ describe("ローカルの管理 API を相手にした結合テスト", () => {
 
       expect(tools.tools.map((tool) => tool.name).toSorted()).toStrictEqual([
         "audit_log",
+        "create_invite_link",
         "create_site",
         "delete_path_rule",
         "deploy",
         "get_site",
         "invite",
         "issue_token",
+        "list_invite_links",
         "list_sites",
         "list_tokens",
+        "revoke_invite_link",
         "revoke_token",
         "rollback",
         "set_path_rule",

@@ -175,12 +175,18 @@ const DeletePathRule = Tool.make("delete_path_rule", {
 
 const Invite = Tool.make("invite", {
   description:
-    "メールアドレスでサイトに招待する（既にあればロールを変える）。viewer は閲覧だけ、editor はデプロイ・ロールバックもできる。invited のサイトは招待した人だけが見られる。",
+    "メールアドレスでサイトに招待する（既にあればロールを変える）。viewer は閲覧だけ、editor はデプロイ・ロールバックもできる。invited のサイトは招待した人だけが見られる。path を付けると、そのパス規則の配下のファイルだけに効く招待になる（先に set_path_rule で規則を作る。強いロールが勝つ）。",
   failure: YoyouToolError,
   parameters: Schema.Struct({
     email: Schema.String.annotate({
       description: "招待する人のメールアドレス",
     }),
+    path: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "指定すると、そのパス規則（set_path_rule で作ったものと同じ接頭辞）の配下だけの招待。省略するとサイト全体",
+      })
+    ),
     role: Role.annotate({ description: "viewer か editor" }),
     site: SiteField,
   }),
@@ -188,10 +194,70 @@ const Invite = Tool.make("invite", {
 });
 
 const Uninvite = Tool.make("uninvite", {
-  description: "サイトへの招待を外す。",
+  description:
+    "サイトへの招待を外す。path を付けるとパス単位の招待を外す（省略するとサイト全体の招待）。",
   failure: YoyouToolError,
   parameters: Schema.Struct({
     email: Schema.String.annotate({ description: "外す人のメールアドレス" }),
+    path: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "パス単位の招待を外すときの接頭辞",
+      })
+    ),
+    site: SiteField,
+  }),
+  success: Result,
+});
+
+const CreateInviteLink = Tool.make("create_invite_link", {
+  description: [
+    "招待リンクを作る。結果の url を開いた人は、ログイン（Cloudflare Access）のあとに自動で招待される。",
+    "注意: リンクは URL を知っている誰にでも、有効期限か使える回数の上限まで閲覧（editor ならデプロイ）の権限を与える。",
+    "url はこの結果にだけ含まれ、再表示できない。渡す相手を選び、チャットやリポジトリに残さないこと。",
+    "editor のリンクは強力なので、頼まれたときだけ作る。期限・回数は必要最小限にする（既定は 7 日・1 回）。",
+    "失効は revoke_invite_link。",
+  ].join(""),
+  failure: YoyouToolError,
+  parameters: Schema.Struct({
+    expiresAt: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "有効期限（ISO 8601）。省略すると 7 日後、最長 90 日",
+      })
+    ),
+    maxUses: Schema.optionalKey(
+      Schema.Int.annotate({
+        description: "使える回数（1〜1000）。省略すると 1 回",
+      })
+    ),
+    path: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "指定すると、そのパス規則の配下だけに入れるリンク。省略するとサイト全体",
+      })
+    ),
+    role: Role.annotate({ description: "viewer か editor" }),
+    site: SiteField,
+  }),
+  success: Result,
+});
+
+const ListInviteLinks = Tool.make("list_invite_links", {
+  description:
+    "サイトの招待リンクの一覧（使用回数・期限・状態。url は含まない）。",
+  failure: YoyouToolError,
+  parameters: Schema.Struct({ site: SiteField }),
+  success: Result,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const RevokeInviteLink = Tool.make("revoke_invite_link", {
+  description: "招待リンクを失効させる（以後そのリンクでは入れない）。",
+  failure: YoyouToolError,
+  parameters: Schema.Struct({
+    id: Schema.String.annotate({
+      description: "招待リンクの ID（lnk_ で始まる）",
+    }),
     site: SiteField,
   }),
   success: Result,
@@ -273,6 +339,9 @@ const YoyouTools = Toolkit.make(
   DeletePathRule,
   Invite,
   Uninvite,
+  CreateInviteLink,
+  ListInviteLinks,
+  RevokeInviteLink,
   ListTokens,
   IssueToken,
   RevokeToken,
@@ -382,8 +451,16 @@ const toolHandlers = (deps: ToolDeps) => {
       call((client) => client.deletePathRule(site, prefix)),
     deploy: deployHandler(deps),
     get_site: ({ site }) => call((client) => client.getSite(site)),
-    invite: ({ email, role, site }) =>
-      call((client) => client.putInvitation(site, { email, role })),
+    create_invite_link: ({ site, ...body }) =>
+      call((client) => client.createInviteLink(site, body)),
+    invite: ({ email, path: prefix, role, site }) =>
+      call((client) =>
+        client.putInvitation(site, { email, path: prefix, role })
+      ),
+    list_invite_links: ({ site }) =>
+      call((client) => client.listInviteLinks(site)).pipe(
+        Effect.map((links) => ({ links }))
+      ),
     issue_token: (params) => call((client) => client.issueToken(params)),
     list_sites: () =>
       call((client) => client.listSites()).pipe(
@@ -393,6 +470,8 @@ const toolHandlers = (deps: ToolDeps) => {
       call((client) => client.listTokens()).pipe(
         Effect.map((tokens) => ({ tokens }))
       ),
+    revoke_invite_link: ({ id, site }) =>
+      call((client) => client.revokeInviteLink(site, id)),
     revoke_token: ({ id }) => call((client) => client.revokeToken(id)),
     rollback: ({ revision, site }) =>
       call((client) => client.rollback(site, revision)),
@@ -400,8 +479,8 @@ const toolHandlers = (deps: ToolDeps) => {
       call((client) => client.putPathRule(site, { path: prefix, visibility })),
     set_visibility: ({ site, visibility }) =>
       call((client) => client.setVisibility(site, visibility)),
-    uninvite: ({ email, site }) =>
-      call((client) => client.removeInvitation(site, email)),
+    uninvite: ({ email, path: prefix, site }) =>
+      call((client) => client.removeInvitation(site, email, prefix)),
     whoami: () => call((client) => client.me()),
   });
 };

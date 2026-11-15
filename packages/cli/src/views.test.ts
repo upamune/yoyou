@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   auditTable,
   formatBytes,
+  inviteLinksTable,
+  invitationsTable,
   siteDetailText,
   sitesTable,
   tokensTable,
@@ -137,5 +139,74 @@ describe(auditTable, () => {
     ]);
 
     expect(out).toMatch(/site\.create\s+-\s+tok_1\s+\{\}/u);
+  });
+});
+
+describe(invitationsTable, () => {
+  it("パスの列を出す。サイト単位（null・未指定）は（サイト全体）", () => {
+    const out = invitationsTable([
+      {
+        createdAt: "2026-01-01T00:00:00Z",
+        email: "a@example.com",
+        path: null,
+        role: "viewer",
+      },
+      {
+        createdAt: "2026-01-02T00:00:00Z",
+        email: "b@example.com",
+        path: "/docs/",
+        role: "editor",
+      },
+      { createdAt: "x", email: "c@example.com", role: "viewer" },
+    ]);
+
+    expect(out).toMatch(/a@example\.com\s+viewer\s+（サイト全体）/u);
+    expect(out).toMatch(/b@example\.com\s+editor\s+\/docs\//u);
+    expect(out).toMatch(/c@example\.com\s+viewer\s+（サイト全体）/u);
+  });
+
+  it("sites show の招待にもパスが出る", () => {
+    const text = siteDetailText({
+      ...detail,
+      invitations: [
+        {
+          createdAt: "x",
+          email: "p@example.com",
+          path: "/docs/",
+          role: "viewer",
+        },
+      ],
+    });
+
+    expect(text).toMatch(/p@example\.com\s+viewer\s+\/docs\//u);
+  });
+});
+
+describe(inviteLinksTable, () => {
+  const base = {
+    createdAt: "2026-01-01T00:00:00Z",
+    expiresAt: "2026-01-08T00:00:00Z",
+    id: "lnk_0123456789abcdef",
+    maxUses: 3,
+    path: null,
+    role: "viewer" as const,
+    status: "active",
+    useCount: 1,
+  };
+
+  it("使用回数・期限・状態を出す", () => {
+    const out = inviteLinksTable([
+      base,
+      { ...base, path: "/docs/", status: "exhausted", useCount: 3 },
+      { ...base, status: "target-gone" },
+      { ...base, status: "future-status" },
+    ]);
+
+    expect(out).toMatch(
+      /lnk_0123456789abcdef\s+（サイト全体）\s+viewer\s+1\/3\s+2026-01-08T00:00:00Z\s+有効/u
+    );
+    expect(out).toMatch(/\/docs\/\s+viewer\s+3\/3\s+\S+\s+使い切り/u);
+    expect(out).toContain("対象なし");
+    expect(out).toContain("future-status");
   });
 });

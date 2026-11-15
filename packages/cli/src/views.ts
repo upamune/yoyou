@@ -27,6 +27,8 @@ export const SiteDetailSchema = Schema.Struct({
       Schema.Struct({
         createdAt: Schema.String,
         email: Schema.String,
+        // 古い API は返さない（サイト単位だけ）。
+        path: Schema.optionalKey(NullableString),
         role: Role,
       })
     )
@@ -165,12 +167,78 @@ const pathRulesTable = (detail: SiteDetail): string =>
         detail.pathRules.map((rule) => [rule.pathPrefix, rule.visibility])
       );
 
+export const InvitationListSchema = Schema.Array(
+  Schema.Struct({
+    createdAt: Schema.String,
+    email: Schema.String,
+    path: Schema.optionalKey(NullableString),
+    role: Role,
+  })
+);
+
+const InviteLinkStatus = Schema.String;
+
+export const InviteLinkListSchema = Schema.Array(
+  Schema.Struct({
+    createdAt: Schema.String,
+    expiresAt: Schema.String,
+    id: Schema.String,
+    maxUses: Schema.Int,
+    path: NullableString,
+    role: Role,
+    status: InviteLinkStatus,
+    useCount: Schema.Int,
+  })
+);
+
+export const CreatedInviteLinkSchema = Schema.Struct({
+  expiresAt: Schema.String,
+  id: Schema.String,
+  maxUses: Schema.Int,
+  path: NullableString,
+  role: Role,
+  site: Schema.String,
+  url: Schema.String,
+});
+
+type InviteLinkList = typeof InviteLinkListSchema.Type;
+
+/** 招待・リンクの対象パス。無ければサイト全体。 */
+export const pathScope = (path: string | null | undefined): string =>
+  path ?? "（サイト全体）";
+
 export const invitationsTable = (
-  invitations: NonNullable<SiteDetail["invitations"]>
+  invitations: typeof InvitationListSchema.Type
 ): string =>
   renderTable(
-    ["メールアドレス", "ロール", "招待日時"],
-    invitations.map((item) => [item.email, item.role, item.createdAt])
+    ["メールアドレス", "ロール", "パス", "招待日時"],
+    invitations.map((item) => [
+      item.email,
+      item.role,
+      pathScope(item.path),
+      item.createdAt,
+    ])
+  );
+
+const LINK_STATUS_LABELS = new Map([
+  ["active", "有効"],
+  ["exhausted", "使い切り"],
+  ["expired", "期限切れ"],
+  ["revoked", "失効"],
+  ["target-gone", "対象なし"],
+]);
+
+export const inviteLinksTable = (links: InviteLinkList): string =>
+  renderTable(
+    ["ID", "パス", "ロール", "使用", "期限", "状態"],
+    links.map((link) => [
+      link.id,
+      pathScope(link.path),
+      link.role,
+      `${link.useCount}/${link.maxUses}`,
+      link.expiresAt,
+      LINK_STATUS_LABELS.get(link.status) ?? link.status,
+    ])
   );
 
 const invitationsSection = (detail: SiteDetail): string => {
