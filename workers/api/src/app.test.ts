@@ -26,7 +26,10 @@ const IssuedToken = Schema.Struct({ id: Schema.String, token: Schema.String });
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
-type BucketFaults = Partial<Pick<R2Bucket, "delete" | "list">>;
+type BucketFaults = Partial<Pick<R2Bucket, "delete" | "list">> & {
+  /** put の直前に呼ぶ（書いている間に起きることを差し込む）。 */
+  readonly beforePut?: (key: string) => Promise<void>;
+};
 
 /** list / delete だけを差し替えた R2 のバケツ（サイト削除の失敗を注入する）。ほかはそのまま渡す。 */
 class FaultyBucket implements R2Bucket {
@@ -65,6 +68,8 @@ class FaultyBucket implements R2Bucket {
       | Blob,
     options?: R2PutOptions
   ): Promise<R2Object> {
+    await this.faults.beforePut?.(key);
+
     return await this.inner.put(key, value, options);
   }
 
@@ -878,6 +883,23 @@ describe("yoyou-api", () => {
       token,
     });
 
+  /** 別の DELETE が削除を始めたのと同じ状態にする。 */
+  const startDeleting = async (site: string) => {
+    await t.env.DB.prepare("UPDATE sites SET deleting_at = ? WHERE name = ?")
+      .bind(new Date().toISOString(), site)
+      .run();
+  };
+
+  const revisionStatus = async (site: string, revision: number) => {
+    const row = await t.env.DB.prepare(
+      "SELECT status FROM revisions WHERE site = ? AND number = ?"
+    )
+      .bind(site, revision)
+      .first<{ status: string }>();
+
+    return row?.status ?? null;
+  };
+
   const deleteSite = async (site: string, token: string) =>
     await call(`/v1/sites/${site}`, { method: "DELETE", token });
 
@@ -1070,6 +1092,55 @@ describe("yoyou-api", () => {
         body: { deleted: true },
         status: 200,
       });
+    });
+
+    it("アップロードの間に削除が始まったデプロイは 409 で、書いたファイルを残さず削除も止めない", async () => {
+      const admin = await tokenFor({ scopes: ["admin"] });
+
+      await deployTo("lunch", admin, { "index.html": "1" });
+
+      const racing = await call("/v1/sites/lunch/revisions", {
+        env: {
+          SITES: new FaultyBucket(t.env.SITES, {
+            beforePut: async () => {
+              await startDeleting("lunch");
+            },
+          }),
+        },
+        form: siteForm({ "index.html": "2" }),
+        token: admin,
+      });
+
+      expect(racing.status).toBe(409);
+      await expect(
+        keysUnder("sites/lunch/revisions/2/")
+      ).resolves.toStrictEqual([]);
+      await expect(revisionStatus("lunch", 2)).resolves.toBe("failed");
+      // uploading のまま残らないので、削除は進行中のデプロイを待たずに終わる。
+      await expect(deleteSite("lunch", admin)).resolves.toMatchObject({
+        status: 200,
+      });
+    });
+
+    it("現行ポインタを書いている間にサイトが削除に入ったら、書いたポインタを消す", async () => {
+      const admin = await tokenFor({ scopes: ["admin"] });
+
+      const deployed = await call("/v1/sites/lunch/revisions", {
+        env: {
+          SITES: new FaultyBucket(t.env.SITES, {
+            beforePut: async (key) => {
+              if (key.endsWith("/current.json")) {
+                await startDeleting("lunch");
+              }
+            },
+          }),
+        },
+        form: siteForm({ "index.html": "1" }),
+        token: admin,
+      });
+
+      expect(deployed.status).toBe(201);
+      await expect(pointerOf("lunch")).resolves.toBeNull();
     });
 
     it("1 回で消しきれなければ 202 を返し、もう一度呼ぶと続きを消す", async () => {

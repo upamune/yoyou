@@ -12,7 +12,13 @@
  */
 import { Option, Schema } from "effect";
 
-import { FieldPath, MAX_FILTERS, MAX_IN_VALUES, Scalar } from "./query";
+import {
+  Comparable,
+  FieldPath,
+  MAX_FILTERS,
+  MAX_IN_VALUES,
+  Scalar,
+} from "./query";
 
 /** ルームに参加している 1 接続。id は接続ごとに振る推測できない値。 */
 const Peer = Schema.Struct({
@@ -34,7 +40,7 @@ const SubscriptionCondition = Schema.Union([
   Schema.Struct({
     field: FieldPath,
     op: Schema.Literal("in"),
-    value: Schema.Array(Scalar).pipe(
+    value: Schema.Array(Comparable).pipe(
       Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_IN_VALUES))
     ),
   }),
@@ -387,8 +393,13 @@ export const isStaleConnection = (
   newest: string | null
 ): boolean =>
   attachment.incarnation !== undefined &&
-  newest !== null &&
-  attachment.incarnation < newest;
+  isStaleIncarnation(attachment.incarnation, newest);
+
+/** incarnation が newest より古い代か。 */
+export const isStaleIncarnation = (
+  incarnation: string,
+  newest: string | null
+): boolean => newest !== null && incarnation < newest;
 
 // --- 購読の絞り込み ----------------------------------------------------------------
 

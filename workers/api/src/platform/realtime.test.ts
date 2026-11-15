@@ -1064,9 +1064,21 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
         canConnect(site, where([]), OWNER),
         canConnect(site, "/db/posts?where=not-json", OWNER),
         canConnect(site, where([{ field: "1bad", op: "eq", value: 1 }]), OWNER),
+        // 接続に付けて保存できる大きさを超える条件。
+        canConnect(
+          site,
+          where([
+            {
+              field: "a",
+              op: "in",
+              value: Array.from({ length: 30 }, () => "x".repeat(200)),
+            },
+          ]),
+          OWNER
+        ),
       ]);
 
-      expect(results).toStrictEqual([false, false, false, false]);
+      expect(results).toStrictEqual([false, false, false, false, false]);
     });
   });
 });

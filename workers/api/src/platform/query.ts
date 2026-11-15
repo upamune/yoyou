@@ -32,7 +32,7 @@ export const Scalar = Schema.Union([
 
 type ScalarValue = typeof Scalar.Type;
 
-const Comparable = Schema.Union([Schema.String, Schema.Finite]);
+export const Comparable = Schema.Union([Schema.String, Schema.Finite]);
 
 export const MAX_IN_VALUES = 30;
 

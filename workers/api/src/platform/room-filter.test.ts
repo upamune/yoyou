@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   isStaleConnection,
+  isStaleIncarnation,
   matchesFilter,
   newestIncarnation,
   SubscriptionFilter,
@@ -101,6 +102,8 @@ describe("購読の絞り込み", () => {
     ["不正なフィールド名", [{ field: "1a", op: "eq", value: 1 }]],
     ["in の空の配列", [{ field: "a", op: "in", value: [] }]],
     ["eq にオブジェクト", [{ field: "a", op: "eq", value: { b: 1 } }]],
+    // 検索（query.ts）の in と同じく、文字列と数値だけ。
+    ["in に真偽値", [{ field: "a", op: "in", value: [true] }]],
   ])("不正な条件（%s）は検証で弾く", (_label, raw) => {
     expect(
       Exit.isFailure(Schema.decodeUnknownExit(SubscriptionFilter)(raw))
@@ -133,5 +136,13 @@ describe("サイトの代（消して作り直したサイトの接続の見分�
       isStaleConnection(subscriber(), NEW),
       isStaleConnection(subscriber({ incarnation: OLD }), null),
     ]).toStrictEqual([true, false, false, false]);
+  });
+
+  it("古い代からの通知は、新しい代がいれば届けない", () => {
+    expect([
+      isStaleIncarnation(OLD, NEW),
+      isStaleIncarnation(NEW, NEW),
+      isStaleIncarnation(OLD, null),
+    ]).toStrictEqual([true, false, false]);
   });
 });

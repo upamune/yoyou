@@ -8,6 +8,7 @@ import type { Limiter } from "./objects/limiter";
 import type { Room } from "./objects/room";
 import type { Warehouse } from "./objects/warehouse";
 import {
+  abandonRevisionStatement,
   allocateRevision,
   auditStatement,
   batch,
@@ -30,7 +31,12 @@ import {
   upsertPathRuleStatement,
 } from "./repo";
 import type { AuditDetail, SiteRow } from "./repo";
-import { deleteSnapshot, writePointer, writeSnapshot } from "./snapshot";
+import {
+  deletePointer,
+  deleteSnapshot,
+  writePointer,
+  writeSnapshot,
+} from "./snapshot";
 import type { UploadFile } from "./snapshot";
 import { hasScope, invitationEmail, matchesNamespace } from "./token";
 import type { Principal } from "./token";
@@ -159,15 +165,27 @@ const audit = (
  * ロールバックを再実行すれば揃え直せる。
  */
 const syncPointer = (ctx: RequestContext, name: string) =>
-  findSite(ctx.env.DB, name).pipe(
-    Effect.flatMap((site) => {
-      // 削除中のサイトには書き出さない（削除が消した R2 にポインタを戻さない）。
-      const revision = site?.deletingAt === null ? site.currentRevision : null;
+  Effect.gen(function* sync() {
+    const site = yield* findSite(ctx.env.DB, name);
 
-      return revision === null
+    // 削除中のサイトには書き出さない（削除が消した R2 にポインタを戻さない）。
+    if (site?.deletingAt === null && site.currentRevision !== null) {
+      yield* writePointer(ctx.env.SITES, name, site.currentRevision);
+      yield* dropPointerIfReplaced(ctx, site);
+    }
+  });
+
+/**
+ * 書いている間にサイトが削除に入った・消された・作り直されたなら、書いたポインタを消す
+ * （削除が R2 を掃除したあとに書いたポインタを、作り直したサイトに残さない）。
+ */
+const dropPointerIfReplaced = (ctx: RequestContext, written: SiteRow) =>
+  findSite(ctx.env.DB, written.name).pipe(
+    Effect.flatMap((after) =>
+      after?.deletingAt === null && after.createdAt === written.createdAt
         ? Effect.void
-        : writePointer(ctx.env.SITES, name, revision);
-    })
+        : deletePointer(ctx.env.SITES, written.name)
+    )
   );
 
 const loadSite = (ctx: RequestContext, name: string) =>
@@ -360,19 +378,30 @@ const uploadRevision = (
   files: readonly UploadFile[]
 ) =>
   writeSnapshot(ctx.env.SITES, site, revision, files).pipe(
-    Effect.onError(() =>
-      Effect.all([
-        batch(ctx.env.DB, "revisions.fail", [
-          finishRevisionStatement(ctx.env.DB, site, revision, {
-            fileCount: 0,
-            status: "failed",
-            totalBytes: 0,
-          }),
-        ]),
-        deleteSnapshot(ctx.env.SITES, site, revision),
-      ]).pipe(Effect.ignore)
-    )
+    Effect.onError(() => abandonRevision(ctx, site, revision))
   );
+
+/** 仕上げられなかったリビジョンを failed にして、書きかけのファイルを消す（ベストエフォート）。 */
+const abandonRevision = (ctx: RequestContext, site: string, revision: number) =>
+  Effect.all([
+    batch(ctx.env.DB, "revisions.fail", [
+      abandonRevisionStatement(ctx.env.DB, site, revision),
+    ]),
+    deleteSnapshot(ctx.env.SITES, site, revision),
+  ]).pipe(Effect.ignore);
+
+/** 仕上げの文が効かなかった（アップロードの間にサイトの削除が始まった）なら、書いたものを捨てて 409。 */
+const ensureFinished = (
+  ctx: RequestContext,
+  site: string,
+  revision: number,
+  changes: number
+) =>
+  changes > 0
+    ? Effect.void
+    : abandonRevision(ctx, site, revision).pipe(
+        Effect.andThen(Effect.fail(siteBeingDeleted(site)))
+      );
 
 /**
  * デプロイ: ファイル群を新しいリビジョンとして R2 に不変保存し、
@@ -410,12 +439,17 @@ export const deploy = (
       totalBytes,
     });
 
-    const record = audit(ctx, "revision.deploy", site, {
-      activate: options.activate,
-      fileCount,
-      revision,
-      totalBytes,
-    });
+    // 直前の文（仕上げか切り替え）が効いたときだけ記録する（削除中なら どちらも効かない）。
+    const record = auditStatement(
+      ctx.env.DB,
+      auditEntry(ctx, "revision.deploy", site, {
+        activate: options.activate,
+        fileCount,
+        revision,
+        totalBytes,
+      }),
+      { onlyIfChanged: true }
+    );
 
     const statements = options.activate
       ? [
@@ -424,7 +458,12 @@ export const deploy = (
         ]
       : [finish];
 
-    yield* batch(ctx.env.DB, "revisions.finish", [...statements, record]);
+    const [finished] = yield* batch(ctx.env.DB, "revisions.finish", [
+      ...statements,
+      record,
+    ]);
+
+    yield* ensureFinished(ctx, site, revision, finished?.meta.changes ?? 0);
 
     if (options.activate) {
       yield* syncPointer(ctx, site);

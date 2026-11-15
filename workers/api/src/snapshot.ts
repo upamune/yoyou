@@ -224,6 +224,15 @@ export const deleteSnapshot = (
 ): Effect.Effect<void, StorageError> =>
   deletePage(bucket, revisionPrefix(site, revision), undefined);
 
+/** 現行ポインタを消す（書いている間にサイトが消された・作り直されたとき）。 */
+export const deletePointer = (
+  bucket: R2Bucket,
+  site: string
+): Effect.Effect<void, StorageError> =>
+  r2("pointer.delete", async () => {
+    await bucket.delete(`sites/${site}/current.json`);
+  });
+
 /** 配信 Worker が読む現行ポインタ（sites/<site>/current.json）を書く。 */
 export const writePointer = (
   bucket: R2Bucket,

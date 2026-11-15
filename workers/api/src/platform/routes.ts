@@ -202,14 +202,25 @@ const putNotice = (document: WrittenDocument): DbNotice =>
     document.createdAt === document.updatedAt ? "create" : "update"
   )(document);
 
+/** 購読の絞り込み（?where=）の JSON の長さの上限。 */
+const MAX_WHERE_LENGTH = 4096;
+
 /**
  * 購読の絞り込み（?where= に JSON の配列）。無ければ undefined（すべての変更を届ける）。
  * 例: ?where=[{"field":"status","op":"eq","value":"published"}]
  */
-const subscriptionFilter = (raw: string | undefined) =>
-  raw === undefined
-    ? Effect.succeed(undefined)
+const subscriptionFilter = (raw: string | undefined) => {
+  if (raw === undefined) {
+    return Effect.succeed(undefined);
+  }
+
+  // 接続に付けて保存する情報には大きさの上限（16KiB）があるので、条件は小さく抑える。
+  return raw.length > MAX_WHERE_LENGTH
+    ? Effect.fail(
+        new BadRequest({ message: `where は ${MAX_WHERE_LENGTH} 文字まで` })
+      )
     : decode(Schema.fromJsonString(SubscriptionFilter))(raw);
+};
 
 const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
   app.get("/db", async (c) => await respond(c, listCollections(ctxOf(c))));

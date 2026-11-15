@@ -19,6 +19,7 @@ import {
   fullBucket,
   isExpired,
   isStaleConnection,
+  isStaleIncarnation,
   newestIncarnation,
   onJoin,
   onLeave,
@@ -313,6 +314,19 @@ export class Room extends DurableObject {
    * incarnation は書き込んだサイトの代。送った接続の数を返す。
    */
   publish(payload: string, document: string, incarnation?: string): number {
+    // 削除済みのサイト（古い代）からの遅れた通知は、作り直したサイトの購読者に届けない。
+    if (
+      incarnation !== undefined &&
+      isStaleIncarnation(
+        incarnation,
+        newestIncarnation(
+          this.live().map((connection) => connection.attachment)
+        )
+      )
+    ) {
+      return 0;
+    }
+
     const data = Option.getOrUndefined(decodeJson(document));
 
     const targets = this.connections(undefined, incarnation).filter(

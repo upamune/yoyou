@@ -293,7 +293,8 @@ export const setCurrentRevisionStatement = (
 ): D1PreparedStatement =>
   db
     .prepare(
-      "UPDATE sites SET current_revision = ?, updated_at = ? WHERE name = ?"
+      `UPDATE sites SET current_revision = ?, updated_at = ?
+        WHERE name = ? AND deleting_at IS NULL`
     )
     .bind(revision, at, site);
 
@@ -335,10 +336,28 @@ export const finishRevisionStatement = (
 ): D1PreparedStatement =>
   db
     .prepare(
-      `UPDATE revisions SET status = ?, file_count = ?, total_bytes = ?
-        WHERE site = ? AND number = ?`
+      // 削除中のサイトのリビジョンは仕上げない（削除が R2 を掃除したあとに ready にしない）。
+      `UPDATE revisions SET status = ?1, file_count = ?2, total_bytes = ?3
+        WHERE site = ?4 AND number = ?5
+          AND EXISTS (SELECT 1 FROM sites WHERE name = ?4 AND deleting_at IS NULL)`
     )
     .bind(result.status, result.fileCount, result.totalBytes, site, revision);
+
+/**
+ * 仕上げられなかったリビジョンを failed にする（削除中でも効く。uploading のまま残すと、
+ * サイトの削除が「進行中のデプロイ」とみなして止まるため）。
+ */
+export const abandonRevisionStatement = (
+  db: D1Database,
+  site: string,
+  revision: number
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `UPDATE revisions SET status = 'failed', file_count = 0, total_bytes = 0
+        WHERE site = ? AND number = ? AND status = 'uploading'`
+    )
+    .bind(site, revision);
 
 export const findRevision = (db: D1Database, site: string, revision: number) =>
   d1(
