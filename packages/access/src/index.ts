@@ -61,6 +61,26 @@ const MAX_COOKIE_TOKENS = 4;
 const HOSTNAME_PATTERN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/u;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/u;
 
+/** AUD の並び（カンマ区切り。前後の空白と空の要素を落とす）。 */
+export const parseAudiences = (raw: string | undefined): readonly string[] =>
+  (raw ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+
+/**
+ * 管理用の AUD（ADMIN_ACCESS_AUD）とサイトのログイン用の AUD（ACCESS_AUD）に共通のものがあるか。
+ * 重なっていると、サイトを見るためにログインした JWT で管理セッションを交換できてしまう。
+ */
+export const sharesAudience = (
+  admin: string | undefined,
+  site: string | undefined
+): boolean => {
+  const siteAudiences = new Set(parseAudiences(site));
+
+  return parseAudiences(admin).some((aud) => siteAudiences.has(aud));
+};
+
 /**
  * 環境変数から Access の設定を組み立てる。どちらかが空なら null
  * （閲覧者を同定できないので public 以外は見えない側に倒れる）。
@@ -76,10 +96,7 @@ export const readAccessConfig = (
     .replace(/^https:\/\//u, "")
     .replace(/\/+$/u, "");
 
-  const audiences = (audience ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
+  const audiences = parseAudiences(audience);
 
   if (!HOSTNAME_PATTERN.test(host) || audiences.length === 0) {
     return null;

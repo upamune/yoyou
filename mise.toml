@@ -9,6 +9,10 @@ node = "24.22.3"
 description = "API Worker の dev サーバ"
 run = "npm run dev"
 
+[tasks."dev:admin"]
+description = "管理 Web UI（apps/admin）の Vite の dev サーバ。手元の API Worker に中継する（YOYOU_DEV_TOKEN。docs/SETUP.md の手順 9）"
+run = "npm run dev -w @yoyou/admin"
+
 [tasks.format]
 description = "Format"
 run = "npm run format"
@@ -30,7 +34,7 @@ description = "Test"
 run = "npm run test"
 
 [tasks.build]
-description = "Workers の dry-run ビルドと CLI の束ね（packages/cli/dist/yoyou.js）"
+description = "Workers の dry-run ビルド、管理 Web UI のビルド（apps/admin/dist）と CLI の束ね（packages/cli/dist/yoyou.js）"
 run = "npm run build"
 
 [tasks."release:check"]

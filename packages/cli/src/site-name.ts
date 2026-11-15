@@ -8,7 +8,14 @@ export class SiteNameError extends Data.TaggedError("SiteNameError")<{
 }> {}
 
 const SITE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-const RESERVED_SITE_NAMES: ReadonlySet<string> = new Set(["api", "www"]);
+
+/** api は管理 API、admin は管理 Web UI、www は予約（workers/api/src/domain.ts と揃える）。 */
+const RESERVED_SITE_NAMES: ReadonlySet<string> = new Set([
+  "admin",
+  "api",
+  "www",
+]);
+
 const MAX_LENGTH = 63;
 
 /**
@@ -44,6 +51,15 @@ export const checkSiteName = (
             : `サイト名 "${name}" は使えません（小文字英数とハイフン、先頭末尾は英数で 63 文字まで）`,
         })
       );
+
+/**
+ * 既存のサイトを指す名前の確認（形だけ見る）。予約名を足す前に作られたサイト（admin など）も、
+ * 閲覧・削除はできるようにする。作成とデプロイは checkSiteName（予約名も拒む）を使う。
+ */
+export const checkExistingSiteName = (
+  name: string
+): Effect.Effect<string, SiteNameError> =>
+  SITE_NAME_PATTERN.test(name) ? Effect.succeed(name) : checkSiteName(name);
 
 /** フォルダ名をサイト名の形に寄せる（小文字化、英数以外はハイフン）。 */
 export const slugify = (raw: string): string =>

@@ -2,6 +2,9 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreDependencies": ["@effect/language-service"],
   "workspaces": {
+    "apps/admin": {
+      "project": ["src/**/*.{ts,tsx,css}", "worker/**/*.ts"]
+    },
     "packages/access": {
       "project": ["src/**/*.ts"]
     },

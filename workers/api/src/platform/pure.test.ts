@@ -19,6 +19,7 @@ describe(siteFromHost, () => {
     ["LUNCH.Example.com", "lunch"],
     ["api.example.com", null],
     ["www.example.com", null],
+    ["admin.example.com", null],
     ["example.com", null],
     ["a.b.example.com", null],
     ["lunch.example.org", null],

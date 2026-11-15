@@ -1,6 +1,7 @@
 /**
  * 環境変数（リポジトリ直下の .env。npm run configure が node の --env-file-if-exists で読む）から、
- * 両 Worker のデプロイ用設定 workers/api/wrangler.local.jsonc と workers/delivery/wrangler.local.jsonc を作る。
+ * 各 Worker のデプロイ用設定 workers/api/wrangler.local.jsonc・workers/delivery/wrangler.local.jsonc・
+ * apps/admin/wrangler.local.jsonc（管理 Web UI）を作る。
  *
  *   npm run configure
  *
@@ -11,6 +12,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { Effect, Schema } from "effect";
 
 import {
+  AdminWranglerConfigSchema,
+  buildAdminConfig,
   buildLocalConfigs,
   parseJsonc,
   parseSetupEnv,
@@ -18,54 +21,52 @@ import {
   SetupError,
   WranglerConfigSchema,
 } from "./local-config.ts";
-import type { WranglerConfig } from "./local-config.ts";
+import type { AdminWranglerConfig, WranglerConfig } from "./local-config.ts";
 
-type Worker = "api" | "delivery";
+/** リポジトリ直下からのディレクトリ。 */
+type Worker = "workers/api" | "workers/delivery" | "apps/admin";
 
 const workerFile = (worker: Worker, name: string): URL =>
-  new URL(`../../${worker}/${name}`, import.meta.url);
-
-const decodeConfig = Schema.decodeUnknownEffect(WranglerConfigSchema);
+  new URL(`../../../${worker}/${name}`, import.meta.url);
 
 /** リポジトリの wrangler.jsonc（JSONC）を読み、触るところの形を検証する。 */
-const readConfig = (worker: Worker) =>
+const readConfig = <A>(worker: Worker, schema: Schema.Decoder<A>) =>
   Effect.tryPromise({
     catch: (cause) =>
       new SetupError({
-        message: `workers/${worker}/wrangler.jsonc を読めない: ${String(cause)}`,
+        message: `${worker}/wrangler.jsonc を読めない: ${String(cause)}`,
       }),
     try: async () =>
       await readFile(workerFile(worker, "wrangler.jsonc"), "utf-8"),
   }).pipe(
-    Effect.flatMap((text) =>
-      parseJsonc(text, `workers/${worker}/wrangler.jsonc`)
-    ),
+    Effect.flatMap((text) => parseJsonc(text, `${worker}/wrangler.jsonc`)),
     Effect.flatMap((value) =>
-      decodeConfig(value).pipe(
+      Schema.decodeUnknownEffect(schema)(value).pipe(
         Effect.mapError(
           (issue) =>
             new SetupError({
-              message: `workers/${worker}/wrangler.jsonc の形が想定と違う: ${issue.message}`,
+              message: `${worker}/wrangler.jsonc の形が想定と違う: ${issue.message}`,
             })
         )
       )
     )
   );
 
-const writeConfig = (worker: Worker, config: WranglerConfig) =>
+const writeConfig = (
+  worker: Worker,
+  config: WranglerConfig | AdminWranglerConfig
+) =>
   Effect.tryPromise({
     catch: (cause) =>
       new SetupError({
-        message: `workers/${worker}/wrangler.local.jsonc を書けない: ${String(cause)}`,
+        message: `${worker}/wrangler.local.jsonc を書けない: ${String(cause)}`,
       }),
     try: async () => {
       await writeFile(
         workerFile(worker, "wrangler.local.jsonc"),
         renderLocalConfig(config)
       );
-      process.stdout.write(
-        `書き出した: workers/${worker}/wrangler.local.jsonc\n`
-      );
+      process.stdout.write(`書き出した: ${worker}/wrangler.local.jsonc\n`);
     },
   });
 
@@ -73,14 +74,16 @@ const program = Effect.gen(function* configure() {
   const settings = yield* parseSetupEnv(process.env);
 
   const base = yield* Effect.all({
-    api: readConfig("api"),
-    delivery: readConfig("delivery"),
+    admin: readConfig("apps/admin", AdminWranglerConfigSchema),
+    api: readConfig("workers/api", WranglerConfigSchema),
+    delivery: readConfig("workers/delivery", WranglerConfigSchema),
   });
 
   const configs = yield* buildLocalConfigs(base, settings);
 
-  yield* writeConfig("api", configs.api);
-  yield* writeConfig("delivery", configs.delivery);
+  yield* writeConfig("workers/api", configs.api);
+  yield* writeConfig("workers/delivery", configs.delivery);
+  yield* writeConfig("apps/admin", buildAdminConfig(base.admin, settings));
 
   for (const warning of settings.warnings) {
     process.stderr.write(`注意: ${warning}\n`);

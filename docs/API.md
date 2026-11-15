@@ -157,7 +157,8 @@ Access でログインすると、そのメールアドレスが対象の招待�
 
 ## 管理セッション
 
-管理 Web UI のように、API トークンを持たないブラウザから管理 API を使うための入口。
+管理 Web UI のように、API トークンを持たないブラウザから管理 API を使うための入口
+（管理 Web UI からの呼び出し方は下の「管理 Web UI からの呼び出し」）。
 管理用の Access アプリ（[SETUP.md](SETUP.md) の手順 8）を通ったリクエストに Access が付ける
 `Cf-Access-Jwt-Assertion` ヘッダの JWT を検証し、15 分の Bearer トークンを返す。
 
@@ -202,6 +203,39 @@ curl -X POST -H "Cf-Access-Jwt-Assertion: $JWT" https://api.example.com/v1/sessi
 - セッションの行は D1 の `tokens` に `kind = 'session'` で置く。`GET /v1/tokens` は既定で出さず、
   `?kind=session` で見られる。期限を 1 日以上過ぎた行は次の交換のときに消す（監査ログは残る）
 
+## 管理 Web UI からの呼び出し（CORS を付けない）
+
+管理 Web UI（`apps/admin`、`https://admin.<BASE_DOMAIN>/`）は、管理 API を**同じオリジンの `/api/*` から**呼ぶ。
+管理 Web UI の Worker（`yoyou-admin`）が `/api/v1/*` を受け、サービスバインディング（`API` → `yoyou-api`）で
+API Worker の `/v1/*` に渡す。ブラウザから見れば同一オリジンなので、**API Worker には CORS を付けない**
+（`api.<BASE_DOMAIN>` は今までどおり、ブラウザの別オリジンからは読めない）。
+
+```text
+ブラウザ ── admin.example.com ──（Access がホスト全体を守り、Cf-Access-Jwt-Assertion を付ける）
+             ├─ /               静的アセット（SPA）
+             └─ /api/v1/*       yoyou-admin ──（サービスバインディング）──► yoyou-api の /v1/*
+```
+
+- **交換。** ページを開くと `POST /api/v1/session` を呼ぶ。Access が管理画面のホストへのリクエストに付けた JWT を、
+  中継がこの経路にだけ渡し、API Worker が `ADMIN_ACCESS_AUD` で検証する（管理画面のホストを `ADMIN_ACCESS_AUD` の
+  Access アプリに入れておく。[SETUP.md](SETUP.md) の手順 9）。得たトークンはメモリにだけ置き、以後の `/api/v1/*` に
+  `Authorization: Bearer` で付ける。期限の 1 分前を過ぎたら次の呼び出しの前に交換し直し、401 なら 1 度だけ交換し直して呼び直す
+- **別オリジンを弾く。** 中継は `Origin` が自分のオリジンと違う、または `Sec-Fetch-Site` が `same-origin` でない呼び出しを
+  403 にする。Access の Cookie はホストに付くので、弾かないと別のサイト（同じ親ドメインのサイトを含む）のページが
+  `POST /api/v1/session` を撃てる（応答は読めなくても、セッションの行と監査ログが増える）
+- **渡すもの。** パスは `/api/v1/*` だけ（プラットフォーム API には届かない）。ヘッダは `Accept`・`Authorization`・
+  `Content-Type` と、交換のときの `Cf-Access-Jwt-Assertion` だけ。Cookie は渡さず、応答の `Set-Cookie` は落とし、
+  `Cache-Control: no-store` を付ける
+- **Access のログインが切れたら**、Access は `/api/*` をログイン画面へリダイレクトする。管理画面はリダイレクトを追わずに
+  （`redirect: "manual"`）知らせ、読み込み直すと Access のログインに進む
+
+**CORS にしなかった理由。** `api.<BASE_DOMAIN>` に管理画面のオリジンだけの CORS を付ける案もあるが、
+交換の `POST /v1/session` は Access の Cookie で認証するので、別オリジンからは資格情報付きの fetch になる。
+そのためには Access のアプリ側にも CORS の設定（プリフライトを Access に通させる・許可するオリジンを合わせる）が要り、
+API Worker と Access の 2 か所で同じオリジンの許可を持ち続けることになる。同一オリジンの中継なら、
+CORS・プリフライト・資格情報付きの fetch のどれも要らず、API Worker の表面も変わらない（サービスバインディングは
+同じアカウントの内側を通り、公開のインターネットを経ない）。
+
 ## デプロイ
 
 `POST /v1/sites/:site/revisions` に `multipart/form-data` でファイルを送る。
@@ -215,6 +249,8 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 ```
 
 - サイトが無ければ名前空間の範囲で自動作成する（フォルダを投げるだけで公開まで進む）
+- 予約名（`admin` / `api` / `www`）のサイトは作れず、デプロイもできない（400）。予約名を足す前からあるサイトも、
+  閲覧・削除はできるがデプロイはできない
 - 新しいリビジョン番号を採番し、R2 の `sites/<site>/revisions/<n>/` に不変で保存する
 - 既定で現行ポインタ（D1 の `sites.current_revision` と R2 の `sites/<site>/current.json`）を切り替える。
   `?activate=false` ならアップロードだけ行い、`/rev/<n>/` でプレビューできる

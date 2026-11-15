@@ -10,6 +10,7 @@ import {
   readAccessConfig,
   readCookieValues,
   readSessionTokens,
+  sharesAudience,
   resolveViewer,
   SESSION_COOKIE,
   sessionCookie,
@@ -82,6 +83,18 @@ const cookies = (count: number) =>
     { length: count },
     (_, index) => `${SESSION_COOKIE}=t${index}`
   ).join("; ");
+
+describe(sharesAudience, () => {
+  it("カンマ区切りの AUD に共通のものがあれば true", () => {
+    expect(sharesAudience("admin-aud, shared", "site-aud,shared")).toBeTruthy();
+  });
+
+  it("重ならない・空なら false", () => {
+    expect(sharesAudience("admin-aud", "site-aud")).toBeFalsy();
+    expect(sharesAudience("", "site-aud")).toBeFalsy();
+    expect(sharesAudience(undefined, undefined)).toBeFalsy();
+  });
+});
 
 describe(readSessionTokens, () => {
   it("ヘッダの有無にかかわらず __Host- の Cookie をすべて候補にする", () => {

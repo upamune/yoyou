@@ -1,12 +1,12 @@
 /**
- * セットアップ用: 環境変数（.env）の個人値から、両 Worker のデプロイ用設定
+ * セットアップ用: 環境変数（.env）の個人値から、各 Worker（配信・API・管理 Web UI）のデプロイ用設定
  * `wrangler.local.jsonc`（.gitignore 済み）を組み立てる。
  *
  * リポジトリの `wrangler.jsonc` はダミー値のままにしておき、ドメイン・D1 の ID・Access の値は
  * ここで差し込む。ルート（`*.<BASE_DOMAIN>/*` など）も BASE_DOMAIN から作るので、
  * 2 つの Worker で値がずれない。
  */
-import { readAccessConfig } from "@yoyou/access";
+import { readAccessConfig, sharesAudience } from "@yoyou/access";
 import { Data, Effect, Schema } from "effect";
 import { parse, printParseErrorCode } from "jsonc-parser";
 import type { ParseError } from "jsonc-parser";
@@ -166,22 +166,6 @@ const zoneOf = (env: SetupValues): string => env.ZONE_NAME ?? env.BASE_DOMAIN;
 /** Access の 2 つが揃っているか（どちらかが空なら閲覧者を同定しない）。 */
 const hasAccess = (env: SetupValues): boolean =>
   (env.ACCESS_TEAM_DOMAIN ?? "") !== "" && (env.ACCESS_AUD ?? "") !== "";
-
-const audienceList = (raw: string | undefined): readonly string[] =>
-  (raw ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-
-/** 管理用とサイトのログイン用の AUD に共通のものがあるか（API Worker の session.ts でも同じ判定で 503 にする）。 */
-const sharesAudience = (
-  admin: string | undefined,
-  site: string | undefined
-): boolean => {
-  const siteAudiences = new Set(audienceList(site));
-
-  return audienceList(admin).some((aud) => siteAudiences.has(aud));
-};
 
 /** 設定として成り立たないもの（null なら問題なし）。 */
 const problemOf = (env: SetupValues): string | null => {
@@ -383,6 +367,32 @@ export const buildLocalConfigs = (
   });
 };
 
+/** 管理 Web UI の Worker（apps/admin/wrangler.jsonc）。D1 も vars も持たないので、形はそのまま残す。 */
+export const AdminWranglerConfigSchema = Schema.Record(
+  Schema.String,
+  Schema.Json
+);
+
+export type AdminWranglerConfig = typeof AdminWranglerConfigSchema.Type;
+
+/**
+ * 管理 Web UI の Worker に `admin.<BASE_DOMAIN>/*` のルートを張り、workers.dev を止める。
+ * 配信 Worker の `*.<BASE_DOMAIN>/*` より具体的なので、admin. はこちらに来る（配信 Worker も admin を予約名にしている）。
+ */
+export const buildAdminConfig = (
+  base: AdminWranglerConfig,
+  settings: SetupSettings
+): AdminWranglerConfig => ({
+  ...base,
+  routes: [
+    {
+      pattern: `admin.${settings.env.BASE_DOMAIN}/*`,
+      zone_name: settings.zoneName,
+    },
+  ],
+  workers_dev: false,
+});
+
 /** offset（0 始まり）を「行:桁」（1 始まり）にする。 */
 const position = (text: string, offset: number): string => {
   const lines = text.slice(0, offset).split("\n");
@@ -413,7 +423,9 @@ export const parseJsonc = (
   });
 
 /** 書き出す内容（先頭に生成物である旨のコメントを付けた JSONC）。 */
-export const renderLocalConfig = (config: WranglerConfig): string =>
+export const renderLocalConfig = (
+  config: WranglerConfig | AdminWranglerConfig
+): string =>
   [
     "// npm run configure が .env から生成したファイル。直接編集せず、.env を直して作り直す。",
     "// 個人値（ドメイン・D1 の ID・Access の値）を含むのでコミットしない（.gitignore 済み）。",

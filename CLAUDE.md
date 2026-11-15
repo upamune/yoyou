@@ -6,8 +6,11 @@ Shopify Quick の体験を Cloudflare（Workers / R2 / D1 / Access）に再構�
 ## コマンド
 
 - `mise run ci`: format / lint / typecheck / test / build の一式
-- `mise run dev`: API Worker の dev サーバ
+- `mise run dev`: API Worker の dev サーバ（`mise run dev:admin` で管理 Web UI の dev サーバ）
 - タスク管理は backlog（`backlog task list` / `backlog task add`）
+- 管理 Web UI（`apps/admin`）の実装とレビューでは `.claude/skills/` の UI スキル（`emil-design-eng`・`review-animations`・
+  `web-design-guidelines` など。`skills-lock.json` で固定）を参照する。動きはデザイントークン（`src/styles.css`）だけで付け、
+  アニメーションのライブラリは入れない
 
 ## 制約
 

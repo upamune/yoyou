@@ -52,7 +52,7 @@ R2 / D1 の作成、DNS、Access の設定、`.env` と `npm run configure` に�
 ```bash
 mise install && npm install
 cp .env.example .env && $EDITOR .env    # ドメイン、D1 の ID、Access の値
-npm run configure                       # → workers/*/wrangler.local.jsonc（コミットしない）
+npm run configure                       # → workers/*/wrangler.local.jsonc・apps/admin/wrangler.local.jsonc（コミットしない）
 ```
 
 ドメインやアカウント ID などの個人値はリポジトリに書かず、`.env`（と生成される `wrangler.local.jsonc`）で与える。
@@ -80,6 +80,10 @@ yoyou invites add lunch alice@example.com     # 招待する
 yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # トークンを発行する（admin）
 ```
 
+ブラウザから管理するなら、`https://admin.example.com/` の管理 Web UI（サイト・リビジョン・公開範囲・招待・招待リンク・
+トークン・監査ログ。⌘K とキーボードショートカット付き）を使う。Access でログインするだけで、トークンは要らない
+（[docs/SETUP.md](docs/SETUP.md) の手順 9）。
+
 環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細（管理コマンドと MCP ツールの対応を含む）は [docs/CLI.md](docs/CLI.md)、
 管理 API（公開範囲・招待・トークン・ロールバック）は [docs/API.md](docs/API.md)。
 1 リクエストあたりの D1 / R2 / Durable Object の呼び出し回数と費用の見積もりは [docs/COST.md](docs/COST.md)。
@@ -90,6 +94,7 @@ yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # トークンを発�
 | --- | --- |
 | `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決し、公開範囲を判定する（[docs/DELIVERY.md](docs/DELIVERY.md)） |
 | `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API（[docs/PLATFORM.md](docs/PLATFORM.md)） |
+| `apps/admin` | 管理 Web UI（React + Vite の SPA）と、それを `admin.<ドメイン>` で配る Worker。Access のログインで使う（[docs/SETUP.md](docs/SETUP.md) の手順 9） |
 | `packages/access` | Cloudflare Access の JWT 検証とログイン Cookie（配信 Worker と API Worker で共有） |
 | `packages/client` | ページから使う同梱クライアント。配信 Worker が `/_yoyou/client.js` で配る（[docs/PLATFORM.md](docs/PLATFORM.md)） |
 | `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init` と管理コマンド）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |
@@ -98,6 +103,7 @@ yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # トークンを発�
 
 ```bash
 mise run dev          # API Worker の dev サーバ
+mise run dev:admin    # 管理 Web UI の dev サーバ（YOYOU_DEV_TOKEN に手元の admin トークン）
 mise run ci           # format / lint / typecheck / test / build の一式
 mise run release:check  # CLI の公開前の確認（パック → インストール → 起動。公開手順は docs/RELEASE.md）
 ```

@@ -26,7 +26,7 @@ https://<site>.<BASE_DOMAIN>/_yoyou/api/...
 
 | 何を | どう決めるか |
 | --- | --- |
-| 呼び出し元サイト | リクエストの Host（`<site>.<BASE_DOMAIN>` の `<site>`）。ベースドメイン直下の 1 ラベルで、予約名（`api` / `www`）以外 |
+| 呼び出し元サイト | リクエストの Host（`<site>.<BASE_DOMAIN>` の `<site>`）。ベースドメイン直下の 1 ラベルで、予約名（`admin` / `api` / `www`）以外 |
 | 閲覧者 | 配信 Worker と同じ Cloudflare Access の JWT。`Cf-Access-Jwt-Assertion` ヘッダを優先し、無い・検証に通らなければ配信 Worker がログイン導線で発行する `__Host-yoyou-access` Cookie を検証してメールアドレスを得る。ヘッダと Cookie が別人を指すときは同定しない。Access の `CF_Authorization` は別サイトから押し込めるので使わない（[DELIVERY.md](DELIVERY.md) の「閲覧者の同定」と同じ規則。共通実装は `packages/access`） |
 
 サイトの名前空間は Host で決まり、ページの JS からは変えられない。別サイトの JS は

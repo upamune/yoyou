@@ -963,3 +963,38 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T15:15:26.770Z
     updated_at: 2026-11-15T16:00:13.378Z
+  - id: task_032
+    title: "管理 Web UI: apps/admin（React + Vite SPA）と admin.<BASE_DOMAIN> の配信
+      Worker（Access JWT → POST /v1/session で管理セッション）"
+    description: サイト一覧・詳細、リビジョンとロールバック、公開範囲（サイト／パス）、招待（メール・パス）、招待リンク（発行・一覧・失効・QR・見え方プレビュー）、トークン、監査ログ。⌘K、ショートカット、楽観的更新、Undo
+      トースト、密度トグル。API 呼び出しは admin Worker からサービスバインディングで中継（CORS なし）
+    source_links: []
+    status: done
+    priority: P1
+    labels:
+      - admin-ui
+    repo_targets: []
+    acceptance_criteria:
+      - apps/admin がビルドでき、主要なユニットテストがある
+      - admin Worker が /api/* を API Worker に中継し、別オリジンからの呼び出しを拒む
+      - SETUP.md に管理画面のデプロイ手順、API.md に呼び出し方の判断を書く
+      - mise run ci と release:check が通る
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T16:09:03.305Z
+    updated_at: 2026-11-15T17:40:26.523Z
