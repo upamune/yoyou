@@ -5,12 +5,16 @@
  * 判定してから R2 のオブジェクトを返す。サイトが無い・ファイルが無い・閲覧者を同定できない・
  * 権限が無いは、すべて同じ 404 にして存在自体を漏らさない。
  * /_yoyou/client.js（同梱クライアント）はどのサイトでも同じ中身なので、D1 を引かずに返す。
+ *
+ * 1 リクエストあたりの外部呼び出し（docs/COST.md）: D1 は 1 往復（サイト・パス規則と、必要なら
+ * プレビューの状態・招待を同じ batch で）。R2 は 1 回で、public の中身はエッジキャッシュに当たれば 0 回。
  */
 import {
   clearSessionCookie,
   identifyLogin,
   identifyViewer,
   makeKeyStore,
+  peekViewerEmail,
   readAccessConfig,
   sessionCookie,
 } from "@yoyou/access";
@@ -25,6 +29,14 @@ import {
 } from "./acl";
 import type { PathRule, Visibility } from "./acl";
 import { serveClientScript } from "./client-script";
+import {
+  CACHE_STATUS_HEADER,
+  cacheKey,
+  etagMatches,
+  MAX_CACHEABLE_BYTES,
+  toStored,
+  usableIfNoneMatch,
+} from "./edge-cache";
 import { parseSiteSubdomain } from "./lib";
 import {
   clearLoginStateCookie,
@@ -64,12 +76,22 @@ interface RequestContext {
   readonly access: AccessConfig | null;
   readonly keyStore: KeyStore;
   readonly nowSeconds: number;
+  /** public の中身のエッジキャッシュ（edge-cache.ts）。使えない環境では null。 */
+  readonly cache: Cache | null;
+  /** 応答のあとに続ける処理（キャッシュへの書き込み）。失敗はログにだけ出す。 */
+  readonly defer: (task: Effect.Effect<void>) => void;
 }
 
 type ContentRoute = Extract<Route, { kind: "current" | "preview" }>;
 
 /** 検索に出さない（SPEC 3.6: 認証の内側＋ noindex）。 */
 const COMMON_HEADERS = { "x-robots-tag": "noindex" };
+
+/**
+ * public の中身のブラウザ向けの指示。保存してよいが、使う前に毎回確かめる（ETag で 304）。
+ * max-age を付けないのは、デプロイ・ロールバック・公開範囲の変更をすぐ反映させるため。
+ */
+const PUBLIC_CACHE_CONTROL = "no-cache";
 
 /** 404・リダイレクト・エラーなど、コンテンツ以外の応答はキャッシュさせない。 */
 const NO_STORE_HEADERS = { ...COMMON_HEADERS, "cache-control": "no-store" };
@@ -157,7 +179,11 @@ const canView = (
       return true;
     }
 
-    const role = yield* findInvitationRole(ctx.env.DB, ctx.site, email);
+    // loadSite で先に引いた招待は、検証したメールアドレスと一致したときだけ使う。
+    const role =
+      record.invitation?.email === email
+        ? record.invitation.role
+        : yield* findInvitationRole(ctx.env.DB, ctx.site, email);
 
     return roleCanView(visibility, role);
   });
@@ -174,33 +200,153 @@ const targetRevision = (
   return record.previewReady ? preview : null;
 };
 
-const serveObject = (
+interface ObjectTarget {
+  readonly revision: number;
+  readonly filePath: string;
+  readonly visibility: Visibility;
+  /** サイトの代（キャッシュのキーに入れる）。 */
+  readonly incarnation: string;
+}
+
+const contentHeaders = (ctx: RequestContext, target: ObjectTarget): Headers => {
+  const headers = new Headers(COMMON_HEADERS);
+
+  headers.set("x-yoyou-site", ctx.site);
+  headers.set("x-yoyou-revision", String(target.revision));
+
+  return headers;
+};
+
+/** 閲覧者に返すキャッシュの指示。public 以外は閲覧者ごとに可否が違うので、どこにも残さない。 */
+const applyCacheControl = (headers: Headers, visibility: Visibility): void => {
+  headers.set(
+    "cache-control",
+    visibility === "public" ? PUBLIC_CACHE_CONTROL : "private, no-store"
+  );
+};
+
+const notModified = (headers: Headers): Response =>
+  new Response(null, { headers, status: 304 });
+
+/** キャッシュに当たった応答を閲覧者向けに作り直す。If-None-Match が当たれば 304。 */
+const fromCache = (ctx: RequestContext, hit: Response): Response => {
+  const headers = new Headers(hit.headers);
+
+  applyCacheControl(headers, "public");
+  headers.set(CACHE_STATUS_HEADER, "hit");
+
+  if (
+    etagMatches(ctx.request.headers.get("If-None-Match"), headers.get("etag"))
+  ) {
+    void hit.body?.cancel();
+
+    return notModified(headers);
+  }
+
+  return new Response(hit.body, { headers });
+};
+
+/** 引く・置くキャッシュとそのキー。 */
+interface CacheEntry {
+  readonly cache: Cache;
+  readonly key: Request;
+}
+
+/** public の現行の中身だけをキャッシュする（プレビューは public にならない。acl.ts）。 */
+const cacheFor = (
   ctx: RequestContext,
-  revision: number,
-  filePath: string,
-  visibility: Visibility
-) =>
+  target: ObjectTarget
+): CacheEntry | null =>
+  ctx.cache === null || target.visibility !== "public"
+    ? null
+    : {
+        cache: ctx.cache,
+        key: cacheKey({
+          filePath: target.filePath,
+          incarnation: target.incarnation,
+          origin: ctx.url.origin,
+          revision: target.revision,
+          site: ctx.site,
+        }),
+      };
+
+/** キャッシュを引く。引けなければ（失敗も含めて）外れ（null）として R2 を読む。 */
+const matchCache = (entry: CacheEntry) =>
+  Effect.tryPromise(
+    async () => (await entry.cache.match(entry.key)) ?? null
+  ).pipe(Effect.orElseSucceed((): Response | null => null));
+
+/** R2 の本体を閲覧者に返しつつ、同じ中身をキャッシュに置く（応答のあとに続ける）。 */
+const respondAndStore = (
+  ctx: RequestContext,
+  entry: CacheEntry,
+  object: R2ObjectBody,
+  headers: Headers
+): Response => {
+  const [forViewer, forCache] = object.body.tee();
+
+  ctx.defer(
+    Effect.tryPromise(async () => {
+      await entry.cache.put(entry.key, toStored(forCache, headers));
+    }).pipe(
+      Effect.tapError((failure) =>
+        Effect.sync(() => {
+          console.error("edge cache put failed", failure);
+        })
+      ),
+      Effect.ignore
+    )
+  );
+  headers.set(CACHE_STATUS_HEADER, "miss");
+
+  return new Response(forViewer, { headers });
+};
+
+const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
   Effect.gen(function* serve() {
+    const entry = cacheFor(ctx, target);
+    const hit = entry === null ? null : yield* matchCache(entry);
+
+    if (hit !== null) {
+      return fromCache(ctx, hit);
+    }
+
+    const ifNoneMatch = usableIfNoneMatch(
+      ctx.request.headers.get("If-None-Match")
+    );
+
+    // If-None-Match が当たれば R2 は本体の無い R2Object を返す（本体を読まずに 304）。
     const object = yield* storage(
       "object.get",
       async () =>
-        await ctx.env.SITES.get(objectKey(ctx.site, revision, filePath))
+        await ctx.env.SITES.get(
+          objectKey(ctx.site, target.revision, target.filePath),
+          ifNoneMatch === null
+            ? undefined
+            : { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) }
+        )
     );
 
     if (object === null) {
       return notFound(ctx.access, ctx.url);
     }
 
-    const headers = new Headers(COMMON_HEADERS);
+    const headers = contentHeaders(ctx, target);
 
     object.writeHttpMetadata(headers);
     headers.set("etag", object.httpEtag);
-    headers.set("x-yoyou-site", ctx.site);
-    headers.set("x-yoyou-revision", String(revision));
+    applyCacheControl(headers, target.visibility);
 
-    if (visibility !== "public") {
-      // 閲覧者ごとに可否が違うので、共有キャッシュにもブラウザにも残さない。
-      headers.set("cache-control", "private, no-store");
+    if (!("body" in object)) {
+      return notModified(headers);
+    }
+
+    if (
+      entry !== null &&
+      ctx.request.method === "GET" &&
+      object.size <= MAX_CACHEABLE_BYTES
+    ) {
+      return respondAndStore(ctx, entry, object, headers);
     }
 
     return new Response(object.body, { headers });
@@ -209,7 +355,13 @@ const serveObject = (
 const serveContent = (ctx: RequestContext, route: ContentRoute) =>
   Effect.gen(function* content() {
     const preview = route.kind === "preview" ? route.revision : null;
-    const record = yield* loadSite(ctx.env.DB, ctx.site, preview);
+
+    const record = yield* loadSite(ctx.env.DB, ctx.site, {
+      // Access が無ければ閲覧者を同定しないので、招待も引かない。
+      candidateEmail: ctx.access === null ? null : peekViewerEmail(ctx.request),
+      previewRevision: preview,
+    });
+
     const revision = record === null ? null : targetRevision(record, preview);
 
     if (record === null || revision === null) {
@@ -231,7 +383,12 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
       return notFound(ctx.access, ctx.url);
     }
 
-    return yield* serveObject(ctx, revision, filePath, effective);
+    return yield* serveObject(ctx, {
+      filePath,
+      incarnation: record.incarnation,
+      revision,
+      visibility: effective,
+    });
   });
 
 const withCookies = (
@@ -374,14 +531,34 @@ export interface HandlerOptions {
   /** Access の公開鍵の取得元（テストで差し替える）。 */
   readonly keyStore?: KeyStore;
   readonly now?: () => number;
+  /**
+   * public の中身のエッジキャッシュ。省略時は Cache API の caches.default（無い環境では使わない）。
+   * null で使わない。テストでは数えられる偽物に差し替える。
+   */
+  readonly cache?: Cache | null;
 }
 
-const handle = (
-  request: Request,
-  env: Env,
-  keyStore: KeyStore,
-  now: () => number
-): Effect.Effect<Response> => {
+/** Cache API が無い環境（Node のテスト、workers.dev では Cache API は何もしない）では null。 */
+const defaultCache = (): Cache | null =>
+  "caches" in globalThis ? caches.default : null;
+
+interface HandleInput {
+  readonly request: Request;
+  readonly env: Env;
+  readonly keyStore: KeyStore;
+  readonly now: () => number;
+  readonly cache: Cache | null;
+  readonly defer: (task: Effect.Effect<void>) => void;
+}
+
+const handle = ({
+  cache,
+  defer,
+  env,
+  keyStore,
+  now,
+  request,
+}: HandleInput): Effect.Effect<Response> => {
   const access = readAccessConfig(env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD);
 
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -400,6 +577,8 @@ const handle = (
 
   const ctx: RequestContext = {
     access,
+    cache,
+    defer,
     env,
     keyStore,
     nowSeconds: Math.floor(now() / 1000),
@@ -420,7 +599,11 @@ const handle = (
 };
 
 export interface DeliveryHandler {
-  readonly fetch: (request: Request, env: Env) => Promise<Response>;
+  readonly fetch: (
+    request: Request,
+    env: Env,
+    executionCtx?: Pick<ExecutionContext, "waitUntil">
+  ) => Promise<Response>;
 }
 
 /** Effect の境界。ここ以外で Effect.runPromise を呼ばない。 */
@@ -429,9 +612,24 @@ export const createHandler = (
 ): DeliveryHandler => {
   const keyStore = options.keyStore ?? makeKeyStore();
   const now = options.now ?? Date.now;
+  const cache = options.cache === undefined ? defaultCache() : options.cache;
 
   return {
-    fetch: async (request, env) =>
-      await Effect.runPromise(handle(request, env, keyStore, now)),
+    fetch: async (request, env, executionCtx) =>
+      await Effect.runPromise(
+        handle({
+          cache,
+          env,
+          keyStore,
+          now,
+          defer: (task) => {
+            const running = Effect.runPromise(task);
+
+            // ExecutionContext が無い（テストなど）ときは走らせっぱなしにする。
+            executionCtx?.waitUntil(running);
+          },
+          request,
+        })
+      ),
   };
 };

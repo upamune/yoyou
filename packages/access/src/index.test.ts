@@ -6,6 +6,7 @@ import {
   identifyLogin,
   identifyViewer,
   makeKeyStore,
+  peekViewerEmail,
   readAccessConfig,
   readCookieValues,
   readSessionTokens,
@@ -499,5 +500,55 @@ describe("鍵のキャッシュ", () => {
     );
 
     await expect(verifierFor(jwks.keyStore)(first)).resolves.toBeFalsy();
+  });
+});
+
+describe(peekViewerEmail, () => {
+  let alice: string;
+  let bob: string;
+
+  beforeAll(async () => {
+    const signer = await createSigner("kid-1");
+
+    alice = await signer.sign(accessClaims("Alice@Example.test", NOW));
+    bob = await signer.sign(accessClaims("bob@example.test", NOW));
+  });
+
+  it("ヘッダを優先し、無ければ 1 つだけの Cookie から小文字で読む", () => {
+    expect(
+      peekViewerEmail(
+        requestWith({
+          "Cf-Access-Jwt-Assertion": bob,
+          Cookie: `${SESSION_COOKIE}=${alice}`,
+        })
+      )
+    ).toBe("bob@example.test");
+    expect(
+      peekViewerEmail(requestWith({ Cookie: `${SESSION_COOKIE}=${alice}` }))
+    ).toBe("alice@example.test");
+  });
+
+  it("Cookie が 2 つ・壊れた JWT・何も無いときは null", () => {
+    expect(
+      peekViewerEmail(
+        requestWith({
+          Cookie: `${SESSION_COOKIE}=${alice}; ${SESSION_COOKIE}=${bob}`,
+        })
+      )
+    ).toBeNull();
+    expect(
+      peekViewerEmail(requestWith({ "Cf-Access-Jwt-Assertion": "a.b.c" }))
+    ).toBeNull();
+    expect(peekViewerEmail(requestWith({}))).toBeNull();
+  });
+
+  it("署名を確かめない（検証には使えない）", () => {
+    const forged = `${encodeSegment({ alg: "RS256", kid: "x" })}.${encodeSegment(
+      accessClaims("mallory@example.test", NOW)
+    )}.sig`;
+
+    expect(
+      peekViewerEmail(requestWith({ "Cf-Access-Jwt-Assertion": forged }))
+    ).toBe("mallory@example.test");
   });
 });

@@ -16,7 +16,7 @@
  * 署名（RS256、チームの公開鍵）・発行者・AUD・有効期限をすべて確かめ、1 つでも外れたら
  * 「閲覧者不明」として扱う。
  */
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
 
 import { SESSION_COOKIE } from "./session";
 
@@ -564,3 +564,31 @@ export const identifyViewer = (
       new Set(cookies.filter((email) => email !== null))
     );
   });
+
+const decodeClaimsOption = Schema.decodeUnknownOption(JwtClaims);
+
+/**
+ * 検証する前の JWT から、閲覧者になりそうなメールアドレス（小文字）を読む。署名も期限も見ないので、
+ * 権限の判定には使わない。D1 の照会を検証と並べて先に組み立てる（招待の行を同じ往復で引いておく）
+ * ためだけに使い、その結果は identifyViewer で検証したメールアドレスと一致したときだけ使う。
+ * identifyViewer と同じく、ヘッダがあればヘッダ、無ければ 1 つだけ届いた Cookie。
+ */
+export const peekViewerEmail = (request: Request): string | null => {
+  const sessions = readSessionTokens(request);
+
+  const token =
+    readAccessAssertion(request) ??
+    (sessions.length === 1 ? (sessions[0] ?? null) : null);
+
+  const payload = token?.split(".")[1];
+
+  const text = payload === undefined ? null : base64UrlToText(payload);
+
+  if (text === null) {
+    return null;
+  }
+
+  const claims = Option.getOrNull(decodeClaimsOption(text));
+
+  return claims?.email === undefined ? null : normalizeEmail(claims.email);
+};

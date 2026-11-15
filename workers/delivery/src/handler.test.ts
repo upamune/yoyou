@@ -24,8 +24,13 @@ import {
 
 import { CLIENT_SCRIPT, CLIENT_SCRIPT_ETAG } from "./client-script.generated";
 import { createHandler } from "./handler";
-import type { Env } from "./handler";
+import type { DeliveryHandler, Env } from "./handler";
 import { LOGIN_STATE_COOKIE } from "./login";
+import {
+  collectingExecutionContext,
+  countingD1,
+  fakeCache,
+} from "./testing/counting";
 import { startLocalPlatform } from "./testing/platform";
 import type { LocalPlatform } from "./testing/platform";
 
@@ -172,6 +177,9 @@ describe("yoyou-delivery", () => {
     readonly token?: string;
     readonly method?: string;
     readonly env?: Env;
+    /** 既定の handler の代わりに使う（キャッシュを差し替えたもの）。 */
+    readonly handler?: DeliveryHandler;
+    readonly executionCtx?: Pick<ExecutionContext, "waitUntil">;
     /** 追加のリクエストヘッダ（Cookie など）。 */
     readonly headers?: Readonly<Record<string, string>>;
   }
@@ -207,7 +215,11 @@ describe("yoyou-delivery", () => {
       { headers, method: options.method ?? "GET", redirect: "manual" }
     );
 
-    return await handler.fetch(request, options.env ?? platform.env);
+    return await (options.handler ?? handler).fetch(
+      request,
+      options.env ?? platform.env,
+      options.executionCtx
+    );
   };
 
   const bodyOf = async (path: string, options: FetchOptions = {}) => {
@@ -302,7 +314,7 @@ describe("yoyou-delivery", () => {
       expect(res).toMatchObject({ body: "v2", status: 200 });
       expect(res.headers.get("x-yoyou-revision")).toBe("2");
       expect(res.headers.get("x-robots-tag")).toBe("noindex");
-      expect(res.headers.get("cache-control")).toBeNull();
+      expect(res.headers.get("cache-control")).toBe("no-cache");
     });
 
     it("ディレクトリは index.html、無いファイルは 404", async () => {
@@ -972,6 +984,265 @@ describe("yoyou-delivery", () => {
       await expect(
         statusOf("/_yoyou/client.js", { method: "POST" })
       ).resolves.toBe(405);
+    });
+  });
+
+  /** D1 の呼び出しを数える env。 */
+  const counted = () => {
+    const d1 = countingD1(platform.env.DB);
+
+    return { d1, env: { ...platform.env, DB: d1.db } };
+  };
+
+  /** キャッシュを数えられる偽物に差し替えた handler。 */
+  const cached = () => {
+    const fake = fakeCache();
+    const context = collectingExecutionContext();
+
+    return {
+      ...context,
+      fake,
+      handler: createHandler({
+        cache: fake.cache,
+        keyStore: fakeJwks([signer.jwk], () => NOW_MS).keyStore,
+        now: () => NOW_MS,
+      }),
+    };
+  };
+
+  describe("外部呼び出しの回数（docs/COST.md）", () => {
+    it("public の表示は D1 1 往復（サイトとパス規則の 2 文。プレビューの文は流さない）", async () => {
+      await seedLunch("public");
+      const { d1, env } = counted();
+
+      await expect(textOf("/", { env })).resolves.toBe("v2");
+      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 2 });
+      expect(d1.counts.sql.join("\n")).not.toContain("FROM revisions");
+    });
+
+    it("invited の表示は招待の照会も同じ batch に入れて D1 1 往復", async () => {
+      await seedLunch("invited");
+      const { d1, env } = counted();
+
+      await expect(textOf("/", { as: VIEWER, env })).resolves.toBe("v2");
+      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 3 });
+    });
+
+    it("プレビューも D1 1 往復（リビジョンの状態と招待を同じ batch で）", async () => {
+      await seedLunch("public");
+      const { d1, env } = counted();
+
+      await expect(textOf("/rev/1/", { as: VIEWER, env })).resolves.toBe("v1");
+      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 4 });
+    });
+
+    it("先に引いた招待は、検証したメールアドレスと一致したときだけ使う", async () => {
+      await seedLunch("invited");
+      // 招待されていない人の本物の Cookie に、招待された人を名乗る署名の通らないヘッダを重ねる。
+      const signed = await signer.sign(accessClaims(VIEWER, NOW));
+      const forged = `${signed.split(".").slice(0, 2).join(".")}.AAAA`;
+      const stranger = await signer.sign(accessClaims(STRANGER, NOW));
+
+      await expect(
+        statusOf("/", {
+          headers: {
+            "Cf-Access-Jwt-Assertion": forged,
+            Cookie: `${SESSION_COOKIE}=${stranger}`,
+          },
+        })
+      ).resolves.toBe(404);
+      await expect(
+        statusOf("/", { as: STRANGER, via: "cookie" })
+      ).resolves.toBe(404);
+    });
+  });
+
+  describe("public の中身のエッジキャッシュ", () => {
+    it("1 回目は R2 から返してキャッシュに置く", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      const first = await get("/", edge);
+
+      expect(first.headers.get("x-yoyou-cache")).toBe("miss");
+      await expect(first.text()).resolves.toBe("v2");
+      await edge.settle();
+      expect(edge.fake.counts.put).toBe(1);
+    });
+
+    it("2 回目は R2 を読まない（R2 から消しても返る）。D1 は毎回 1 往復", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await expect(textOf("/", edge)).resolves.toBe("v2");
+      await edge.settle();
+      await platform.env.SITES.delete("sites/lunch/revisions/2/index.html");
+      const { d1, env } = counted();
+
+      const second = await get("/", { ...edge, env });
+
+      expect(second.headers.get("x-yoyou-cache")).toBe("hit");
+      await expect(second.text()).resolves.toBe("v2");
+      expect(d1.counts.roundTrips).toBe(1);
+    });
+
+    it("当たった応答も閲覧者向けのヘッダで返す", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await expect(textOf("/", edge)).resolves.toBe("v2");
+      await edge.settle();
+
+      const second = await get("/", edge);
+
+      expect(second.headers.get("cache-control")).toBe("no-cache");
+      expect(second.headers.get("x-yoyou-revision")).toBe("2");
+      expect(second.headers.get("content-type")).toBe(
+        "text/html; charset=utf-8"
+      );
+    });
+
+    it("公開範囲を private に変えると、キャッシュに中身があっても返さない（判定は毎回 D1）", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await expect(textOf("/", edge)).resolves.toBe("v2");
+      await edge.settle();
+      await platform.env.DB.prepare(
+        "UPDATE sites SET visibility = 'private' WHERE name = 'lunch'"
+      ).run();
+
+      await expect(statusOf("/", edge)).resolves.toBe(404);
+      await expect(textOf("/", { ...edge, as: OWNER })).resolves.toBe("v2");
+      expect(edge.fake.counts.hits).toBe(0);
+    });
+
+    it("パス規則で public でなくなったファイルもキャッシュから返さない", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await expect(textOf("/docs/", edge)).resolves.toBe("docs");
+      await edge.settle();
+      await platform.env.DB.prepare(
+        "INSERT INTO site_path_rules (site, path_prefix, visibility, created_at) VALUES ('lunch', '/docs/', 'invited', ?)"
+      )
+        .bind(AT)
+        .run();
+
+      await expect(statusOf("/docs/", edge)).resolves.toBe(404);
+    });
+
+    it("ロールバック（現行ポインタの付け替え）は別のキーを引くので、すぐ反映される", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await expect(textOf("/", edge)).resolves.toBe("v2");
+      await edge.settle();
+      await platform.env.DB.prepare(
+        "UPDATE sites SET current_revision = 1 WHERE name = 'lunch'"
+      ).run();
+
+      await expect(textOf("/", edge)).resolves.toBe("v1");
+    });
+
+    it("消して同じ名前で作り直したサイトは、同じリビジョン番号でも前の中身を返さない", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await expect(textOf("/", edge)).resolves.toBe("v2");
+      await edge.settle();
+      await platform.wipe();
+      await platform.env.DB.batch([
+        platform.env.DB.prepare(
+          `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
+           VALUES ('lunch', 'public', ?, 2, ?, ?)`
+        ).bind(OWNER, "2030-01-01T00:00:00.000Z", AT),
+        platform.env.DB.prepare(
+          "INSERT INTO revisions (site, number, status, created_at) VALUES ('lunch', 2, 'ready', ?)"
+        ).bind(AT),
+      ]);
+      await platform.env.SITES.put("sites/lunch/revisions/2/index.html", "new");
+
+      await expect(textOf("/", edge)).resolves.toBe("new");
+    });
+
+    it("public 以外とプレビューはキャッシュに置かない", async () => {
+      await seedLunch("invited");
+      const edge = cached();
+
+      await expect(textOf("/", { ...edge, as: VIEWER })).resolves.toBe("v2");
+      await expect(textOf("/rev/1/", { ...edge, as: VIEWER })).resolves.toBe(
+        "v1"
+      );
+      await edge.settle();
+      expect(edge.fake.counts).toMatchObject({ match: 0, put: 0 });
+    });
+  });
+
+  /** 1 回目の応答の ETag（キャッシュにも置く）。 */
+  const firstEtag = async (edge: ReturnType<typeof cached>) => {
+    const first = await get("/", edge);
+
+    await first.text();
+    await edge.settle();
+
+    return first.headers.get("etag") ?? "";
+  };
+
+  describe("条件付きリクエスト（If-None-Match）", () => {
+    it("R2 から読むときも、当たれば本文なしの 304", async () => {
+      await seedLunch("public");
+      const etag = await firstEtag(cached());
+
+      const res = await get("/", { headers: { "If-None-Match": etag } });
+
+      expect(res.status).toBe(304);
+      await expect(res.text()).resolves.toBe("");
+    });
+
+    it("キャッシュに当たったときも、どれかの ETag が当たれば 304", async () => {
+      await seedLunch("public");
+      const edge = cached();
+      const etag = await firstEtag(edge);
+
+      const res = await get("/", {
+        ...edge,
+        headers: { "If-None-Match": `"other", ${etag}` },
+      });
+
+      expect(res.status).toBe(304);
+      expect(res.headers.get("x-yoyou-cache")).toBe("hit");
+      await expect(res.text()).resolves.toBe("");
+    });
+
+    it.each(["foo", "", '"unterminated', '"a", b'])(
+      "形の崩れた If-None-Match（%s）は無視して 200（500 にしない）",
+      async (value) => {
+        await seedLunch("invited");
+
+        const res = await get("/", {
+          as: VIEWER,
+          headers: { "If-None-Match": value },
+        });
+
+        expect(res.status).toBe(200);
+        await expect(res.text()).resolves.toBe("v2");
+      }
+    );
+
+    it("ETag が古ければ 200 で本文を返す", async () => {
+      await seedLunch("public");
+      const edge = cached();
+
+      await firstEtag(edge);
+
+      const res = await get("/", {
+        ...edge,
+        headers: { "If-None-Match": '"stale"' },
+      });
+
+      expect(res.status).toBe(200);
+      await expect(res.text()).resolves.toBe("v2");
     });
   });
 });
