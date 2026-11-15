@@ -22,7 +22,14 @@ import {
   respondRaw,
 } from "../http";
 import type { Bindings } from "../sites";
-import { chat, checkChatLength, parseChat } from "./ai";
+import {
+  chat,
+  checkChatLength,
+  checkImageLength,
+  generateImage,
+  parseChat,
+  parseImage,
+} from "./ai";
 import {
   CollectionName,
   createDocument,
@@ -414,6 +421,26 @@ const registerAiRoutes = (app: Hono<PlatformEnv>) => {
           ),
           Effect.flatMap(parseChat),
           Effect.flatMap((body) => chat(ctxOf(c), body))
+        )
+      )
+  );
+
+  // 画像生成。本文は { prompt, seed? }。応答は画像のバイナリ。
+  app.post(
+    "/ai/image",
+    async (c) =>
+      await respondRaw(
+        c,
+        requireWrite(ctxOf(c).access).pipe(
+          Effect.andThen(checkImageLength(c.req.header("Content-Length"))),
+          Effect.andThen(
+            Effect.tryPromise({
+              catch: () => new BadRequest({ message: "本文を読めません" }),
+              try: async () => await c.req.text(),
+            })
+          ),
+          Effect.flatMap(parseImage),
+          Effect.flatMap((body) => generateImage(ctxOf(c), body))
         )
       )
   );

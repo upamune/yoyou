@@ -52,6 +52,7 @@ const SetupEnv = Schema.Struct({
   ACCESS_AUD: Schema.optionalKey(Schema.String),
   ACCESS_TEAM_DOMAIN: Schema.optionalKey(Schema.String),
   AI_GATEWAY_ID: Schema.optionalKey(Schema.String),
+  AI_IMAGE_MODEL: Schema.optionalKey(Schema.String),
   AI_MAX_TOKENS: Schema.optionalKey(MaxTokens),
   AI_MODEL: Schema.optionalKey(Schema.String),
   BASE_DOMAIN: Hostname,
@@ -65,6 +66,7 @@ const KEYS = [
   "ACCESS_AUD",
   "ACCESS_TEAM_DOMAIN",
   "AI_GATEWAY_ID",
+  "AI_IMAGE_MODEL",
   "AI_MAX_TOKENS",
   "AI_MODEL",
   "BASE_DOMAIN",
@@ -72,7 +74,7 @@ const KEYS = [
   "ZONE_NAME",
 ] as const;
 
-/** 空にすると「既定値のまま」になる変数（AI_MODEL は空が「AI を使わない」なので含めない）。 */
+/** 空にすると「既定値のまま」になる変数（AI_MODEL・AI_IMAGE_MODEL は空が「AI を使わない」なので含めない）。 */
 const BLANK_MEANS_UNSET: ReadonlySet<string> = new Set([
   "AI_MAX_TOKENS",
   "ZONE_NAME",
@@ -222,7 +224,9 @@ const accessVars = (env: SetupValues) => ({
 /** 環境変数で指定されたものだけ上書きする（指定が無ければ wrangler.jsonc の既定値）。 */
 const aiVars = (env: SetupValues): Record<string, string> =>
   Object.fromEntries(
-    (["AI_GATEWAY_ID", "AI_MAX_TOKENS", "AI_MODEL"] as const).flatMap((key) => {
+    (
+      ["AI_GATEWAY_ID", "AI_IMAGE_MODEL", "AI_MAX_TOKENS", "AI_MODEL"] as const
+    ).flatMap((key) => {
       const value = env[key];
 
       return value === undefined ? [] : [[key, value]];

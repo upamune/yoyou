@@ -47,12 +47,16 @@ export interface Bindings {
   readonly AI?: AiBinding;
   /** AI: 使うモデル（例: @cf/meta/llama-3.3-70b-instruct-fp8-fast）。空なら AI は 503。 */
   readonly AI_MODEL?: string;
+  /** AI: 画像生成に使うモデル（例: @cf/black-forest-labs/flux-1-schnell）。空なら画像生成は 503。 */
+  readonly AI_IMAGE_MODEL?: string;
   /** AI: 1 回の応答の最大トークン数の上限（既定 1024）。 */
   readonly AI_MAX_TOKENS?: string;
   /** AI: 経由させる AI Gateway の ID（任意。キャッシュ・ログ・アカウント単位の上限に使う）。 */
   readonly AI_GATEWAY_ID?: string;
   /** AI: 閲覧者ごとの呼び出し回数の上限（Rate Limiting バインディング）。無ければ回数は数えない。 */
   readonly AI_RATE_LIMIT?: RateLimiter;
+  /** AI: 画像生成の呼び出し回数の上限（Rate Limiting バインディング。チャットとは別に数える）。 */
+  readonly AI_IMAGE_RATE_LIMIT?: RateLimiter;
   /** WebSocket: ルームの Durable Object。無ければ WebSocket は 503。 */
   readonly ROOMS?: DurableObjectNamespace<Room>;
   /** Data warehouse: サイトごとのキー・バリューの Durable Object。無ければ 503。 */
@@ -84,6 +88,12 @@ export interface AiInputs {
   readonly temperature?: number;
 }
 
+/** Workers AI の画像生成に渡す入力（FLUX・Stable Diffusion のどちらも受け付けるキーだけ）。 */
+export interface AiImageInputs {
+  readonly prompt: string;
+  readonly seed?: number;
+}
+
 export interface AiRunOptions {
   /** AI Gateway を通すときの Gateway の ID。 */
   readonly gateway?: { readonly id: string };
@@ -98,7 +108,7 @@ export type AiOutput =
 export interface AiBinding {
   run: (
     model: string,
-    inputs: AiInputs,
+    inputs: AiImageInputs | AiInputs,
     options: AiRunOptions
   ) => Promise<AiOutput>;
 }
