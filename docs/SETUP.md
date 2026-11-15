@@ -15,6 +15,7 @@
 | Worker | `yoyou-delivery` | 配信。ルート `*.example.com/*` |
 | Worker | `yoyou-api` | 管理 API（`api.example.com/*`）とプラットフォーム API（`*.example.com/_yoyou/api/*`）。Durable Objects（WebSocket・Warehouse・回数の上限）と Workers AI を使う |
 | Access アプリケーション | 任意（例: `yoyou login`） | ログインのパス `*.example.com/_yoyou/auth` だけに掛ける |
+| Access アプリケーション（任意） | 任意（例: `yoyou admin`） | 管理セッションの交換 `api.example.com/v1/session` に掛ける（手順 8。管理 Web UI から管理 API を使うとき） |
 
 個人値（ドメイン・D1 の ID・Access の値）はリポジトリの `wrangler.jsonc` に書かない。
 `.env` に書き、`bun run configure` で各 Worker の `wrangler.local.jsonc` を作ってデプロイに使う。
@@ -92,6 +93,11 @@ Access のポリシーは「そもそもログインできる人」を決め、�
 ログインでき、public のサイトの DB やファイルに書き込めるようになる
 （[PLATFORM.md](PLATFORM.md) の「読み書きの可否」）。招待する人のアドレスだけを並べておく。
 
+招待リンク（[API.md](API.md) の「招待リンク」）で人を招くときも、受け取った人はこのアプリでログインする。
+ポリシーがメールアドレスの列挙なら、リンクを渡す相手のアドレスも足しておく（足さないと Access の画面で止まる）。
+相手のアドレスを前もって知らない使い方なら、Include を **Emails ending in**（例: `@example.org`）のように
+組織のドメインで広げる。Everyone まで広げたときの注意は上のとおり。
+
 ## 4. `.env` を書いて Worker の設定を作る
 
 ```bash
@@ -108,6 +114,7 @@ $EDITOR .env
 | `ACCESS_AUD` | 手順 3-4 の AUD タグ |
 | `AI_MODEL` など | 任意。書かなければ `workers/api/wrangler.jsonc` の既定値。`AI_MODEL=` と空にすると AI を止める |
 | `OLLAMA_MODEL` / `OLLAMA_MODELS` | 任意。Ollama Cloud を中継先に使うときだけ（手順 5-1）。キー（`OLLAMA_API_KEY`）は `.env` に書かない |
+| `ADMIN_ACCESS_AUD` / `ADMIN_EMAILS` | 任意。管理セッション（手順 8）を使うときだけ。空なら `POST /v1/session` は 503 |
 
 ```bash
 bun run configure
@@ -204,6 +211,37 @@ curl -X PUT -H "Authorization: Bearer $YOYOU_TOKEN" -H "Content-Type: applicatio
 友人に見せるなら `invited` にして招待する（`PUT /v1/sites/hello/invitations`。Access のポリシーにも
 その人のアドレスを足す）。エージェントに使わせるなら `yoyou init` でスキルと `.mcp.json` を置く。
 
+## 8. 管理セッションを有効にする（任意）
+
+管理 Web UI のように、API トークンを持たないブラウザから管理 API を使うときの入口
+`POST /v1/session`（[API.md](API.md) の「管理セッション」）を有効にする。CLI とエージェントだけなら要らない。
+
+1. Zero Trust の「Access」→「Applications」で、サイトのログイン用（手順 3）とは**別の** Self-hosted の
+   アプリケーションを作る
+
+   | 項目 | 値 |
+   | --- | --- |
+   | Application name | 任意（例: `yoyou admin`） |
+   | Session Duration | 例: `24 hours` |
+   | Public hostname | Subdomain `api`、Domain `example.com`、Path `v1/session` |
+   | Policy | Action `Allow`、Include に **Emails** で管理に使う人のメールアドレス |
+
+2. そのアプリの **Application Audience (AUD) Tag** を `.env` の `ADMIN_ACCESS_AUD` に、admin の権限を与える
+   メールアドレス（カンマ区切り）を `ADMIN_EMAILS` に書き、`bun run configure` して API Worker をデプロイし直す
+   （`ACCESS_TEAM_DOMAIN` は手順 3 と同じものを使う）
+
+```bash
+bun run configure
+cd workers/api && bunx wrangler deploy --config wrangler.local.jsonc
+```
+
+- `ADMIN_EMAILS` に入っている人は admin、ポリシーを通ったそれ以外の人は「editor として招待されたサイトだけを扱える」
+  権限のセッションを得る。Access のポリシーは「交換できる人」を絞るために使う
+- サイトのログイン用のアプリとは AUD を分ける（サイトを見るためにログインした JWT を、管理の交換に使わせない）。
+  `ADMIN_ACCESS_AUD` が `ACCESS_AUD` と重なっていると `bun run configure` はエラーにし、API Worker も交換を 503 にする
+- 管理 Web UI そのものは次の段階で用意する。それまでは、Access を通したブラウザから `POST /v1/session` を
+  呼ぶとトークンが返ることで確かめられる
+
 ## 更新するとき
 
 ```bash
@@ -228,6 +266,8 @@ cd ../delivery && bunx wrangler deploy --config wrangler.local.jsonc
 | ページからの `/_yoyou/api/` が 404 | API Worker のルート `*.example.com/_yoyou/api/*` が付いたか |
 | `api.example.com` が証明書エラー・届かない | DNS の `*` レコード、`BASE_DOMAIN` がゾーン直下か（手順 0） |
 | AI の API が 503 | `AI_MODEL` が空になっていないか。`provider: "ollama"` なら、Secret の `OLLAMA_API_KEY` を入れたか（`bunx wrangler secret list --config wrangler.local.jsonc`）、`OLLAMA_MODEL` / `OLLAMA_MODELS` が空でないか |
+| 招待リンクを開くと Access の画面で止まる | 手順 3 の Access のポリシーに、リンクを受け取った人のアドレス（かドメイン）が入っているか |
+| `POST /v1/session` が 503 / 401 | 503 は `ADMIN_ACCESS_AUD` が空。401 は Access のアプリ（手順 8）が `api.example.com/v1/session` に掛かっていない（`Cf-Access-Jwt-Assertion` が届かない）か、AUD が違う |
 | `provider: "ollama"` が 502 | キーが正しいか、モデル名が `https://ollama.com/api/tags` にあるか（`bunx wrangler tail yoyou-api` に `upstream error ollama.chat status ...` が出る） |
 
 ログアウトは `https://<site>.example.com/_yoyou/logout`（そのホストの yoyou の Cookie を消し、Access からもログアウトする）。

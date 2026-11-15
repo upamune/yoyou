@@ -24,7 +24,8 @@ npm にはまだ公開していないので、それまではリポジトリか�
 | `yoyou sites create <site> [--visibility <v>]` | サイトを作る |
 | `yoyou sites delete <site> --yes` | サイトを削除する（admin） |
 | `yoyou visibility set <site> <v> [--path <prefix>]` / `visibility clear <site> --path <prefix>` | 公開範囲・パス規則を変える / 外す |
-| `yoyou invites list <site>` / `invites add <site> <email> [--role <r>]` / `invites remove <site> <email>` | 招待の管理 |
+| `yoyou invites list <site>` / `invites add <site> <email> [--role <r>] [--path <prefix>]` / `invites remove <site> <email> [--path <prefix>]` | 招待の管理（`--path` でパス単位） |
+| `yoyou links create <site> [--role <r>] [--path <prefix>] [--expires <期限>] [--max-uses <n>]` / `links list <site>` / `links revoke <site> <id>` | 招待リンクの管理 |
 | `yoyou tokens list` / `tokens issue <name> --scope <s> --namespace <p>` / `tokens revoke <id>` | トークンの管理（admin） |
 | `yoyou audit [--site <site>] [--limit <n>]` | 監査ログ（admin） |
 
@@ -96,7 +97,8 @@ MCP の管理ツールと同じ操作を、人が CLI から行う。どれも�
   付けられないものを付けると使い方の誤りになる
 - 終了コード: 成功は 0、API エラー（401 なら `yoyou login` の案内つき）・使い方の誤り・ネットワークエラーは 1
 - サイト名・公開範囲（`public` / `invited` / `private`）・ロール（`viewer` / `editor`）・スコープ（`deploy` / `share` / `admin`）・
-  リビジョン（正の整数）・`--limit`（1〜500）は API に送る前に検証する
+  リビジョン（正の整数）・`--limit`（1〜500）・`--path`（`/` で始まる）・`--max-uses`（1〜1000）・
+  招待リンクの ID（`lnk_` ＋ 16 桁の hex）は API に送る前に検証する
 
 ### MCP ツールとの対応
 
@@ -109,9 +111,12 @@ MCP の管理ツールと同じ操作を、人が CLI から行う。どれも�
 | `yoyou visibility set <site> <v>` | `set_visibility` | `PUT /v1/sites/:site/visibility` | share |
 | `yoyou visibility set <site> <v> --path <p>` | `set_path_rule` | `PUT /v1/sites/:site/path-rules` | share |
 | `yoyou visibility clear <site> --path <p>` | `delete_path_rule` | `DELETE /v1/sites/:site/path-rules` | share |
-| `yoyou invites list <site>` | `get_site`（`invitations`） | `GET /v1/sites/:site` | deploy ＋ share |
-| `yoyou invites add <site> <email>` | `invite` | `PUT /v1/sites/:site/invitations` | share |
-| `yoyou invites remove <site> <email>` | `uninvite` | `DELETE /v1/sites/:site/invitations/:email` | share |
+| `yoyou invites list <site>` | `get_site`（`invitations`。MCP に一覧専用のツールは無い） | `GET /v1/sites/:site/invitations` | share |
+| `yoyou invites add <site> <email> [--path <p>]` | `invite`（`path`） | `PUT /v1/sites/:site/invitations` | share |
+| `yoyou invites remove <site> <email> [--path <p>]` | `uninvite`（`path`） | `DELETE /v1/sites/:site/invitations/:email[?path=]` | share |
+| `yoyou links create <site>` | `create_invite_link` | `POST /v1/sites/:site/invite-links` | share |
+| `yoyou links list <site>` | `list_invite_links` | `GET /v1/sites/:site/invite-links` | share |
+| `yoyou links revoke <site> <id>` | `revoke_invite_link` | `DELETE /v1/sites/:site/invite-links/:id` | share |
 | `yoyou tokens list` | `list_tokens` | `GET /v1/tokens` | admin |
 | `yoyou tokens issue` | `issue_token` | `POST /v1/tokens` | admin |
 | `yoyou tokens revoke <id>` | `revoke_token` | `DELETE /v1/tokens/:id` | admin |
@@ -142,7 +147,7 @@ yoyou sites delete lunch --yes               # 削除（admin）。サイト名�
 ```
 
 - `sites show` は URL・公開範囲・現行リビジョン（履歴の `*`）・リビジョン履歴・パス規則・招待を出す。
-  招待は share スコープが無いと API が返さないので、その旨を表示する
+  招待（パス単位のものも含む）は share スコープが無いと API が返さないので、その旨を表示する
 - `sites delete` は元に戻せないので `--yes` を必須にする。API が 202（R2 に残りあり）を返したら
   同じ DELETE を繰り返し（最大 10 回）、それでも終わらなければ「もう一度実行してください」と失敗する
   （削除中のままでも、同じコマンドを再実行すれば続きから進む。[API.md](API.md) の「サイトの削除」）。
@@ -154,14 +159,43 @@ yoyou sites delete lunch --yes               # 削除（admin）。サイト名�
 yoyou visibility set lunch invited                      # サイト全体
 yoyou visibility set lunch private --path /drafts/      # パス規則（/drafts/ 以下だけ）
 yoyou visibility clear lunch --path /drafts/            # パス規則を外す
-yoyou invites list lunch
+yoyou invites list lunch                                # メールアドレス・ロール・パス・招待日時
 yoyou invites add lunch alice@example.com --role editor # 既定は viewer。既にあればロールを変える
+yoyou invites add lunch bob@example.com --path /drafts/ # /drafts/ 以下だけの招待（パス規則が先に要る）
 yoyou invites remove lunch alice@example.com
+yoyou invites remove lunch bob@example.com --path /drafts/
 ```
 
 - 標準出力: `visibility set` は設定した公開範囲、`clear` はパス、`invites add` は「メールアドレス ロール」、`remove` はメールアドレス
-- `invites list` は share スコープが無く招待が見えなければ、その旨を標準エラーに出して失敗する。
-  `--json` はサイトの詳細の応答のうち招待の配列（`invitations`）だけを出す
+- `invites list` は `GET /v1/sites/:site/invitations` の結果を表にする（サイト単位の招待は「パス」が `（サイト全体）`）。
+  share スコープが無ければ API が 403 を返して失敗する。`--json` はその配列をそのまま出す
+- パス招待は、そのパス規則が当たるファイル（パス配下）の配信にだけ効く。サイト単位の招待はサイト全体に効き、
+  ファイルに当たる招待のうち強いロールが勝つ。パス招待は、先に同じパスのパス規則（`visibility set --path`）を作っておく必要がある
+  （無ければ 404）。パス規則を外す（`visibility clear`）と、そのパスの招待も消える。
+  デプロイ権限（`@invited` の editor）とプラットフォーム API（DB など）には効かず、これらはサイト単位の招待だけで決まる
+
+### yoyou links
+
+招待リンクは、URL を開いた人を（Cloudflare Access でログインしたあとに）自動で招待する。メールアドレスを知らない相手や、
+その場で渡したい相手向け。
+
+```bash
+yoyou links create lunch                                   # viewer・サイト全体・7 日・1 回
+yoyou links create lunch --role editor --max-uses 3 --expires 24h
+yoyou links create lunch --path /drafts/ --expires 2027-01-01T00:00:00Z
+yoyou links list lunch                                     # ID・パス・ロール・使用（回数/上限）・期限・状態
+yoyou links revoke lunch lnk_0123456789abcdef
+```
+
+- `links create` は URL（`https://<site>.<ドメイン>/_yoyou/join/<token>`）を標準出力に 1 行だけ出し、説明は標準エラーに出す。
+  URL は作成時にだけ返り、再表示できない。`--json` は応答（`token` と `url` を含む）をそのまま出す
+- `--expires` は ISO 8601 の日時か、相対指定の `7d`（日）/ `24h`（時間）。相対指定は CLI が現在時刻から ISO に直して送る。
+  省略時は 7 日後、最長 90 日。`--max-uses` は 1〜1000（省略時 1）。`--role` の既定は viewer
+- `--path` はパス招待と同じく、既存のパス規則の `path` と完全一致の文字列（無ければ 404）
+- リンクは URL を知っている誰にでも、期限か使用回数の上限まで権限を与える。editor のリンクは特に強力なので、
+  渡す相手を選び、期限と回数は必要最小限にする。誤って共有したら `links revoke`（失効済みに何度実行しても 200）
+- `links list` の状態は `active`（有効）/ `expired` / `exhausted` / `revoked` / `target-gone`（対象のサイトかパス規則が消えた）。
+  URL とトークンは一覧に出ない
 
 ### yoyou tokens / audit
 
@@ -235,11 +269,13 @@ yoyou audit --site lunch --limit 20
 | `rollback` | `POST /v1/sites/:site/rollback` | deploy |
 | `set_visibility` | `PUT /v1/sites/:site/visibility` | share |
 | `set_path_rule` / `delete_path_rule` | `PUT` / `DELETE /v1/sites/:site/path-rules` | share |
-| `invite` / `uninvite` | `PUT` / `DELETE /v1/sites/:site/invitations` | share |
+| `invite` / `uninvite`（`path` でパス単位） | `PUT` / `DELETE /v1/sites/:site/invitations` | share |
+| `create_invite_link` / `list_invite_links` / `revoke_invite_link` | `POST` / `GET /v1/sites/:site/invite-links`、`DELETE …/invite-links/:id` | share |
 | `list_tokens` / `issue_token` / `revoke_token` | `/v1/tokens` | admin |
 | `audit_log` | `GET /v1/audit` | admin |
 
 `deploy` は `directory`（フォルダ）か `files`（サイト内のパス → テキストの中身）のどちらか一方を受ける。
+`create_invite_link` の結果の `url` も、作成時にだけ返る（誰が開いても権限が付くので、チャットやリポジトリに残さない）。
 `issue_token` の結果には平文のトークンが入る（API がこの応答でだけ返すため）。MCP からは `scopes` の指定を必須にし、
 admin を既定にしない。`deploy` と `issue_token` は破壊的な操作として扱う（クライアントが確認を求められるよう、
 `destructiveHint` を付けない）。

@@ -7,7 +7,10 @@
 
 ## 認証
 
-すべての `/v1/*` は `Authorization: Bearer <token>` が必要（Cookie は使わない。SPEC 3.6）。
+すべての `/v1/*`（管理セッションの交換 `POST /v1/session` を除く）は `Authorization: Bearer <token>` が必要
+（Cookie は使わない。SPEC 3.6）。Bearer に使えるのは、管理者が発行する **API トークン**と、
+Access のログインと引き換えに得る 15 分の**管理セッション**のトークン（下の「管理セッション」）の 2 種類で、
+どちらも同じ表・同じ検証で扱う。
 トークンは D1 の `tokens` 表に SHA-256 ハッシュで保存され、失効・期限切れは 401。
 `last_used_at`（最終利用時刻）の更新は D1 への書き込みを減らすため、同じトークンで 60 秒に 1 回までにとどめる。
 
@@ -42,14 +45,162 @@ namespaces に `@invited` を持ち、`ownerEmail` 宛てにそのサイトの e
 | PUT | `/v1/sites/:site/visibility` | share ＋ 名前空間 | `{ visibility }` |
 | PUT | `/v1/sites/:site/path-rules` | share ＋ 名前空間 | `{ path, visibility }`（パス単位の上書き） |
 | DELETE | `/v1/sites/:site/path-rules?path=/x/` | share ＋ 名前空間 | パス規則を外す |
-| PUT | `/v1/sites/:site/invitations` | share ＋ 名前空間 | `{ email, role: viewer \| editor }` |
-| DELETE | `/v1/sites/:site/invitations/:email` | share ＋ 名前空間 | 招待を外す |
-| GET | `/v1/tokens` | admin | トークン一覧（ハッシュは返さない） |
+| GET | `/v1/sites/:site/invitations` | share ＋ 名前空間 | 招待の一覧（サイト単位とパス単位。下記） |
+| PUT | `/v1/sites/:site/invitations` | share ＋ 名前空間 | `{ email, role: viewer \| editor, path? }`（`path` でパス単位の招待） |
+| DELETE | `/v1/sites/:site/invitations/:email?path=/x/` | share ＋ 名前空間 | 招待を外す（`path` を付けるとパス単位の招待） |
+| POST | `/v1/sites/:site/invite-links` | share ＋ 名前空間 | 招待リンクの発行 `{ role, path?, expiresAt?, maxUses? }`（下記） |
+| GET | `/v1/sites/:site/invite-links` | share ＋ 名前空間 | 招待リンクの一覧（トークンは返さない） |
+| DELETE | `/v1/sites/:site/invite-links/:id` | share ＋ 名前空間 | 招待リンクの失効 |
+| POST | `/v1/session` | Access の JWT（Bearer 不要） | 管理セッションの交換（下記） |
+| DELETE | `/v1/session` | 管理セッションのトークン | 管理セッションの失効（ログアウト） |
+| GET | `/v1/tokens?kind=` | admin | トークン一覧（ハッシュは返さない）。既定は API トークン、`kind=session` で管理セッション |
 | POST | `/v1/tokens` | admin | 発行 `{ name, namespaces, scopes?, ownerEmail?, expiresAt? }`。平文はこの応答でだけ返る |
 | DELETE | `/v1/tokens/:id` | admin | 失効 |
 | GET | `/v1/audit?site=&limit=` | admin | 監査ログ（新しい順、既定 100・最大 500） |
 
 `visibility` は `public` / `invited` / `private`。新規サイトの既定は `private`。
+`GET /v1/me` の応答の `kind` は `api`（API トークン）か `session`（管理セッション）。
+
+## 招待（サイト単位とパス単位）
+
+招待はメールアドレス（小文字に正規化）に viewer / editor のロールを与える。
+
+- **サイト単位の招待**（`path` なし）: サイトのすべてのパスに効く。editor は `@invited` のトークンで
+  デプロイ・ロールバックもできる（上の「認証」）
+- **パス単位の招待**（`path` あり）: パス規則（`PUT /v1/sites/:site/path-rules`）に紐づき、その規則が当たる
+  ファイル（規則のパス自身とその配下。当たり方は [DELIVERY.md](DELIVERY.md) の「公開範囲の判定」）でだけ、
+  サイト単位の招待と同じ viewer / editor として扱う
+  - `path` は既存のパス規則の `path` と完全一致の文字列で指定する。規則が無ければ 404（先に規則を作る）
+  - パス規則を外すと、そのパスの招待も一緒に消える
+  - パス単位の editor はデプロイできない（デプロイはサイト全体を置き換えるため）。
+    プラットフォーム API（DB など）の権限にも効かない（API はサイト単位。[PLATFORM.md](PLATFORM.md)）
+- 配信での判定は、サイト単位の招待と、ファイルに当たるパス単位の招待（親のパスの規則のものを含む）のうち
+  **強いロール**で行う。例: サイトを `private`、`/docs/` を `invited` にして `/docs/` に viewer で招待すれば、
+  その人は `/docs/` 以下だけを見られる。`/docs/` に editor で招待した人は、その下に `/docs/secret/` の
+  `private` の規則があっても見られる
+
+`GET /v1/sites/:site/invitations` の応答（サイト単位が先、次にパス・メールアドレス順）:
+
+```json
+[
+  {
+    "email": "alice@example.com",
+    "role": "editor",
+    "path": null,
+    "createdAt": "..."
+  },
+  {
+    "email": "bob@example.com",
+    "role": "viewer",
+    "path": "/docs/",
+    "createdAt": "..."
+  }
+]
+```
+
+`GET /v1/sites/:site` の `invitations` も同じ形（share 権限がなければ `null`）。
+`PUT` の応答は `{ site, email, role, path }`（サイト単位なら `path: null`）。同じ宛先・同じパスへの `PUT` はロールを置き換える。
+
+## 招待リンク
+
+サイトまたはパス規則への招待を、推測できないトークンを含む URL で配る。受け取った人がブラウザで開いて
+Access でログインすると、そのメールアドレスが対象の招待に自動で加わる（参加の流れは [DELIVERY.md](DELIVERY.md) の
+「招待リンクの参加」）。
+
+`POST /v1/sites/:site/invite-links` の本文:
+
+| フィールド | 既定 | 内容 |
+| --- | --- | --- |
+| `role` | （必須） | `viewer` / `editor`。参加した人に与えるロール |
+| `path` | なし（サイト単位） | パス規則の `path`（完全一致。無ければ 404）。指定するとパス単位の招待になる |
+| `expiresAt` | 7 日後 | ISO 8601。過去・90 日より先は 400 |
+| `maxUses` | `1` | 使える人数の上限（1〜1000） |
+
+応答（201）:
+
+```json
+{
+  "id": "lnk_0123456789abcdef",
+  "site": "lunch",
+  "path": "/docs/",
+  "role": "viewer",
+  "maxUses": 5,
+  "useCount": 0,
+  "expiresAt": "2026-11-22T00:00:00.000Z",
+  "createdAt": "2026-11-15T00:00:00.000Z",
+  "token": "<43 文字>",
+  "url": "https://lunch.example.com/_yoyou/join/<token>"
+}
+```
+
+- `token`（と、それを含む `url`）は**この応答でだけ返す**。D1 には SHA-256 のハッシュだけを置き、参加のときは
+  ハッシュで照合する。トークンは 32 バイトの乱数（推測できない）
+- `GET /v1/sites/:site/invite-links` は新しい順の配列で、各要素は `{ id, site, path, role, maxUses, useCount, expiresAt, createdAt, createdBy, createdByToken, revokedAt, status }`（トークンは返さない。`createdBy` は発行したトークンの
+  `ownerEmail`、`createdByToken` はそのトークン（か管理セッション）の ID）。`status` は次のどれか（上から順に判定する）:
+
+  | `status` | 意味 |
+  | --- | --- |
+  | `revoked` | 失効させた |
+  | `target-gone` | 対象が消えた（サイトを削除中・削除した、パス規則を外した・外して作り直した） |
+  | `expired` | 期限を過ぎた |
+  | `exhausted` | `maxUses` 人が参加した |
+  | `active` | 使える |
+
+- 発行は、確かめた対象（同じ代のサイトとパス規則）がまだあるときだけ行う。確かめてから書くまでの間に
+  パス規則が外された・サイトの削除が始まったなら 409（使えないリンクを返さない）
+- `DELETE /v1/sites/:site/invite-links/:id` で失効させる（すでに失効していても 200。無い ID は 404、
+  サイトが削除中なら 409）。share 権限のあるトークンなら、発行した本人でなくても失効させられる。
+  失効させても、そのリンクで参加した人の招待は残る（外すなら招待を外す）
+- 対象の消失は、発行したときのサイトの代（`sites.created_at`）とパス規則の作成時刻で見分ける。
+  サイトを消して同じ名前で作り直しても、前のサイトのリンクは使えず、一覧にも出ない
+- editor のリンクは、参加した人に（サイト単位なら）デプロイの権限まで与えうる。`maxUses` と期限を絞って配る
+
+## 管理セッション
+
+管理 Web UI のように、API トークンを持たないブラウザから管理 API を使うための入口。
+管理用の Access アプリ（[SETUP.md](SETUP.md) の手順 8）を通ったリクエストに Access が付ける
+`Cf-Access-Jwt-Assertion` ヘッダの JWT を検証し、15 分の Bearer トークンを返す。
+
+```bash
+curl -X POST -H "Cf-Access-Jwt-Assertion: $JWT" https://api.example.com/v1/session
+```
+
+```json
+{
+  "id": "ses_0123456789abcdef",
+  "token": "yoyou_...",
+  "email": "you@example.com",
+  "admin": true,
+  "scopes": ["admin"],
+  "namespaces": ["*"],
+  "expiresAt": "2026-11-15T00:15:00.000Z"
+}
+```
+
+- JWT は署名・発行者（`https://<ACCESS_TEAM_DOMAIN>`）・AUD（`ADMIN_ACCESS_AUD`）・期限を確かめる。
+  ヘッダだけを見て Cookie は見ない（別サイトから押し込める Cookie で交換させない）。無い・通らなければ 401
+- `ADMIN_ACCESS_AUD` が空なら 503（管理セッションを使わない構成。CLI と API トークンには影響しない）。
+  サイトのログイン用の `ACCESS_AUD` と同じ AUD を含んでいても 503（サイトを見るためにログインした JWT で
+  交換させない。`bun run configure` も設定エラーにする）
+- **権限はメールアドレスで決める。** `ADMIN_EMAILS`（カンマ区切り、大文字小文字は区別しない）に入っていれば
+  admin（名前空間 `*`）。それ以外の人は `deploy` ＋ `@invited`（editor として招待されたサイトだけを扱える。
+  招待した友人に渡す API トークンと同じ）
+- 管理者でない人のセッションでも、editor として招待されたサイトにはデプロイできる。editor の招待リンクで
+  参加した人も、管理用の Access アプリのポリシーを通れば同じ。管理用のポリシーには管理に使う人だけを入れる
+- 寿命は 15 分。JWT の期限のほうが先ならそこまで。admin のセッションは `POST /v1/tokens` で期限の無い
+  API トークンも発行できる（監査ログの `token.issue` の `token_id` が `ses_…` になる）。切れたら同じように交換し直す。
+  発行したときの権限のまま切れるまで使えるので、`ADMIN_EMAILS` から外した人のセッションも最大 15 分は残る
+  （すぐ止めるなら `DELETE /v1/tokens/:id` で失効させる）
+- 得たトークンは既存の `/v1/*` に `Authorization: Bearer` で使う（API トークンと同じ扱い）。
+  `DELETE /v1/session` で自分のセッションを失効させる（API トークンで呼ぶと 400）
+- 監査ログ: 交換は `session.issue`（`token_id` がセッションの `ses_…`、`actor_email` がメールアドレス、
+  `detail` に `admin` と `expiresAt`）、失効は `session.revoke`。セッションで行った変更は、どの操作も
+  `token_id` が `ses_…` で残るので、`session.issue` と突き合わせれば誰の操作か分かる
+- Access の JWT は Access が自分の `CF_Authorization` Cookie から作る。全サイトが同じ親ドメインの下にあるので、
+  別サイトがその Cookie を押し込めば、交換の身元が押し込んだ側になりうる（[DELIVERY.md](DELIVERY.md) の
+  「ログイン CSRF と `__Host-` Cookie」と同じ性質）。応答の `email` を画面に出して、誰としてログインしているかを見せる
+- セッションの行は D1 の `tokens` に `kind = 'session'` で置く。`GET /v1/tokens` は既定で出さず、
+  `?kind=session` で見られる。期限を 1 日以上過ぎた行は次の交換のときに消す（監査ログは残る）
 
 ## デプロイ
 
@@ -122,7 +273,7 @@ R2 への書き出しに失敗した（500 が返った）ときは、現行と�
 
 | 置き場 | 消すもの |
 | --- | --- |
-| D1 | サイト・リビジョン・パス規則・招待・Database の文書・ファイルのメタデータ・表示名（監査ログは残す） |
+| D1 | サイト・リビジョン・パス規則・招待（サイト単位・パス単位）・Database の文書・ファイルのメタデータ・表示名（監査ログと招待リンクの行は残す。リンクは対象の消失として使えなくなる） |
 | R2 | `sites/<site>/`（全リビジョンと現行ポインタ）と `uploads/<site>/`（File uploads の本体） |
 | Durable Object | Data warehouse の中身（Durable Object に用意した内部の `clear` をバインディング経由で呼ぶ） |
 
@@ -171,7 +322,12 @@ D1・R2・Durable Object は 1 つのトランザクションでは消せない�
 | 409 | `Conflict`（重複・削除中のサイトへの変更・進行中のデプロイがあるときの削除） |
 | 413 | `PayloadTooLarge` |
 | 500 | `StorageError`（D1 / R2 / Durable Object の失敗。詳細はログのみ） |
+| 503 | `NotConfigured`（管理セッションが未設定） |
 
 ## 監査ログの action
 
-`site.create` / `revision.deploy` / `revision.rollback` / `revision.prune` / `site.visibility` / `site.pathRule.put` / `site.pathRule.delete` / `site.invitation.put` / `site.invitation.delete` / `site.delete.start` / `site.delete.failed` / `site.delete` / `token.issue` / `token.revoke`
+`site.create` / `revision.deploy` / `revision.rollback` / `revision.prune` / `site.visibility` / `site.pathRule.put` / `site.pathRule.delete` / `site.invitation.put` / `site.invitation.delete` / `site.inviteLink.create` / `site.inviteLink.join` / `site.inviteLink.revoke` / `site.delete.start` / `site.delete.failed` / `site.delete` / `token.issue` / `token.revoke` / `session.issue` / `session.revoke`
+
+- `site.invitation.put` / `site.invitation.delete` の `detail` に `path`（サイト単位なら `null`）
+- `site.inviteLink.join` は配信 Worker が書く。`token_id` は無く、`actor_email` が参加した人、`detail` に
+  リンクの `id`・`path`・`role`
