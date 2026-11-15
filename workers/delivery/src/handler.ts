@@ -27,9 +27,9 @@ import {
   isOwner,
   previewVisibility,
   roleCanView,
-} from "./acl";
-import type { PathInvitation, PathRule, Visibility } from "./acl";
-import { serveClientScript } from "./client-script";
+} from "./acl.ts";
+import type { PathInvitation, PathRule, Visibility } from "./acl.ts";
+import { serveClientScript } from "./client-script.ts";
 import {
   CACHE_STATUS_HEADER,
   cacheKey,
@@ -37,17 +37,17 @@ import {
   MAX_CACHEABLE_BYTES,
   toStored,
   usableIfNoneMatch,
-} from "./edge-cache";
-import { join } from "./join";
-import type { JoinError } from "./join";
-import { parseSiteSubdomain } from "./lib";
+} from "./edge-cache.ts";
+import { join } from "./join.ts";
+import type { JoinError } from "./join.ts";
+import { parseSiteSubdomain } from "./lib.ts";
 import {
   clearLoginStateCookie,
   clearTossedAccessCookies,
   loginStateCookie,
   matchesLoginState,
   newLoginState,
-} from "./login";
+} from "./login.ts";
 import {
   AUTH_PATH,
   decodePathPrefix,
@@ -57,10 +57,10 @@ import {
   parseRoute,
   resolveFilePath,
   safeNextUrl,
-} from "./path";
-import type { Route } from "./path";
-import { findInvitations, loadSite, storage } from "./repo";
-import type { SiteRecord } from "./repo";
+} from "./path.ts";
+import type { Route } from "./path.ts";
+import { findInvitations, loadSite, storage } from "./repo.ts";
+import type { SiteRecord } from "./repo.ts";
 
 export interface Env {
   readonly BASE_DOMAIN: string;

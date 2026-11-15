@@ -1,10 +1,10 @@
 /** WebSocket のルーム（今いる人どうしのリアルタイムの中継。中身は保存されない）。 */
-import { YoyouError } from "./errors";
-import { trusted } from "./json";
-import type { JsonObject, JsonValue } from "./json";
-import { LiveSocket, socketError } from "./live";
-import type { Transport } from "./transport";
-import { assertName, segment } from "./util";
+import { YoyouError } from "./errors.ts";
+import { trusted } from "./json.ts";
+import type { JsonObject, JsonValue } from "./json.ts";
+import { LiveSocket, socketError } from "./live.ts";
+import type { Transport } from "./transport.ts";
+import { assertName, segment } from "./util.ts";
 
 export interface Peer {
   /** 接続ごとの値（同じ人でもタブごとに違う）。 */

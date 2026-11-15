@@ -1,9 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { runAdmin } from "./admin";
-import { parseAdmin } from "./admin-commands";
-import { parse } from "./args";
+import { parseAdmin } from "./admin-commands.ts";
+import { runAdmin } from "./admin.ts";
+import { parse } from "./args.ts";
 
 const run = async (argv: readonly string[], response: string) => {
   vi.stubGlobal(

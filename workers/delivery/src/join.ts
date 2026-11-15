@@ -11,16 +11,16 @@
  */
 import { Effect, Schema } from "effect";
 
-import { invitedRole, isOwner, strongerRole } from "./acl";
-import type { Role } from "./acl";
+import { invitedRole, isOwner, strongerRole } from "./acl.ts";
+import type { Role } from "./acl.ts";
 import {
   decodeInvitations,
   decodeRows,
   invitationStatements,
   RoleLiteral,
   storage,
-} from "./repo";
-import type { Invitations } from "./repo";
+} from "./repo.ts";
+import type { Invitations } from "./repo.ts";
 
 /** 参加できない理由。ページの文言と X-Yoyou-Join-Error ヘッダに使う。 */
 export type JoinError =

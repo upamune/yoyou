@@ -14,8 +14,8 @@ import {
   SESSION_COOKIE,
   sessionCookie,
   verifyAccessToken,
-} from "./index";
-import type { KeyStore } from "./index";
+} from "./index.ts";
+import type { KeyStore } from "./index.ts";
 import {
   accessClaims,
   createSigner,
@@ -24,8 +24,8 @@ import {
   TEST_AUD,
   TEST_TEAM_DOMAIN,
   testAccessConfig,
-} from "./testing";
-import type { TestJwk, TestSigner } from "./testing";
+} from "./testing.ts";
+import type { TestJwk, TestSigner } from "./testing.ts";
 
 const NOW = 1_800_000_000;
 

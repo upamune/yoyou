@@ -1,11 +1,11 @@
 /** Database（スキーマレスの文書とコレクション）と、その変更の購読。 */
-import type { YoyouError } from "./errors";
-import { trusted } from "./json";
-import type { JsonObject } from "./json";
-import { LiveSocket, socketError } from "./live";
-import { jsonRequest, withQuery } from "./transport";
-import type { Transport } from "./transport";
-import { assertName, badRequest, orNull, segment } from "./util";
+import type { YoyouError } from "./errors.ts";
+import { trusted } from "./json.ts";
+import type { JsonObject } from "./json.ts";
+import { LiveSocket, socketError } from "./live.ts";
+import { jsonRequest, withQuery } from "./transport.ts";
+import type { Transport } from "./transport.ts";
+import { assertName, badRequest, orNull, segment } from "./util.ts";
 
 export interface Document<T extends object = JsonObject> {
   readonly id: string;

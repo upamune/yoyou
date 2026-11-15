@@ -2,8 +2,8 @@
  * クライアントが投げるエラー。API の失敗（`{ "error": "<Tag>", "message": "..." }`）も、
  * 通信の失敗・壊れた応答も、すべて YoyouError にそろえる。
  */
-import { isJsonObject, isJsonValue, isString } from "./json";
-import type { JsonObject } from "./json";
+import { isJsonObject, isJsonValue, isString } from "./json.ts";
+import type { JsonObject } from "./json.ts";
 
 interface YoyouErrorInit {
   readonly status: number;

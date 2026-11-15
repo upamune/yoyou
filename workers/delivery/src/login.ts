@@ -11,7 +11,7 @@
  */
 import { readCookieValues } from "@yoyou/access";
 
-import { AUTH_PATH } from "./path";
+import { AUTH_PATH } from "./path.ts";
 
 export const LOGIN_STATE_COOKIE = "__Host-yoyou-login";
 

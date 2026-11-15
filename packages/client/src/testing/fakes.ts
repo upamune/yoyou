@@ -1,11 +1,11 @@
 /**
  * テスト用の偽物: 呼び出しを記録して決めた応答を返す fetch と、手で開閉を操作できる WebSocket。
  */
-import { createClient } from "../client";
-import type { YoyouClient } from "../client";
-import { isText, parseJson } from "../json";
-import type { JsonValue } from "../json";
-import type { SocketLike } from "../transport";
+import { createClient } from "../client.ts";
+import type { YoyouClient } from "../client.ts";
+import { isText, parseJson } from "../json.ts";
+import type { JsonValue } from "../json.ts";
+import type { SocketLike } from "../transport.ts";
 
 export interface RecordedRequest {
   readonly url: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { displayWidth, renderTable } from "./table";
+import { displayWidth, renderTable } from "./table.ts";
 
 describe(displayWidth, () => {
   it("全角は 2 桁、半角は 1 桁", () => {

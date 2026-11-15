@@ -1,5 +1,5 @@
 /** 各 API で共有する小さな道具。 */
-import { YoyouError } from "./errors";
+import { YoyouError } from "./errors.ts";
 
 /** パスの 1 区間にする（区切り文字などが紛れ込んでも別の経路にならないように）。 */
 export const segment = (value: string): string => encodeURIComponent(value);

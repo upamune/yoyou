@@ -1,14 +1,14 @@
 import { Effect, Schema } from "effect";
 
-import { NamespaceList, ScopeList } from "./domain";
-import type { CreateTokenBody, TokenKind } from "./domain";
+import { NamespaceList, ScopeList } from "./domain.ts";
+import type { CreateTokenBody, TokenKind } from "./domain.ts";
 import {
   BadRequest,
   Forbidden,
   NotFound,
   StorageError,
   Unauthorized,
-} from "./errors";
+} from "./errors.ts";
 import {
   auditStatement,
   batch,
@@ -18,16 +18,16 @@ import {
   listTokens,
   revokeTokenStatement,
   touchToken,
-} from "./repo";
-import type { TokenRow } from "./repo";
+} from "./repo.ts";
+import type { TokenRow } from "./repo.ts";
 import {
   generateToken,
   generateTokenId,
   hashToken,
   hasScope,
   parseBearer,
-} from "./token";
-import type { Principal } from "./token";
+} from "./token.ts";
+import type { Principal } from "./token.ts";
 
 const decodeNamespaces = Schema.decodeUnknownEffect(NamespaceList);
 const decodeScopes = Schema.decodeUnknownEffect(ScopeList);

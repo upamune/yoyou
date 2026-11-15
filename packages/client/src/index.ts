@@ -12,13 +12,13 @@
  * リポジトリの他の部分と違って Effect を使わず、Promise を返す素の TypeScript で書く:
  * サイトのページにそのまま読み込ませる依存なしの小さなライブラリにするため。
  */
-import { createClient } from "./client";
+import { createClient } from "./client.ts";
 
-export { createClient } from "./client";
+export { createClient } from "./client.ts";
 
-export type { YoyouClient } from "./client";
+export type { YoyouClient } from "./client.ts";
 
-export { YoyouError } from "./errors";
+export { YoyouError } from "./errors.ts";
 
 export type {
   Ai,
@@ -29,7 +29,7 @@ export type {
   ChatResult,
   StreamOptions,
   Usage,
-} from "./ai";
+} from "./ai.ts";
 
 export type {
   Collection,
@@ -43,24 +43,24 @@ export type {
   SubscribeHandlers,
   SubscribeOptions,
   SubscriptionCondition,
-} from "./db";
+} from "./db.ts";
 
-export type { FileInfo, FileList, Files } from "./files";
+export type { FileInfo, FileList, Files } from "./files.ts";
 
-export type { Identity, IdentityApi } from "./identity";
+export type { Identity, IdentityApi } from "./identity.ts";
 
-export type { Peer, Room, RoomHandlers, Rooms, Welcome } from "./rooms";
+export type { Peer, Room, RoomHandlers, Rooms, Welcome } from "./rooms.ts";
 
-export type { JsonObject, JsonValue } from "./json";
+export type { JsonObject, JsonValue } from "./json.ts";
 
 export type {
   ClientLocation,
   ClientOptions,
   SocketLike,
   WebSocketConstructor,
-} from "./transport";
+} from "./transport.ts";
 
-export type { Entry, EntryList, Warehouse } from "./warehouse";
+export type { Entry, EntryList, Warehouse } from "./warehouse.ts";
 
 /** ページのグローバル（fetch / WebSocket / location）を使う既定のクライアント。 */
 export const yoyou = createClient();

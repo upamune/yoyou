@@ -4,11 +4,11 @@
  */
 import { Effect, Schema } from "effect";
 
-import { Role, Scope, Visibility } from "./api";
-import { runSpec } from "./args";
-import type { Parsed, Spec, Values } from "./args";
-import { UsageError } from "./errors";
-import { checkSiteName } from "./site-name";
+import { Role, Scope, Visibility } from "./api.ts";
+import { runSpec } from "./args.ts";
+import type { Parsed, Spec, Values } from "./args.ts";
+import { UsageError } from "./errors.ts";
+import { checkSiteName } from "./site-name.ts";
 
 export interface ActionMap {
   readonly audit: {

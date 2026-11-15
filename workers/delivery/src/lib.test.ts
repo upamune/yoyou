@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSiteSubdomain } from "./lib";
+import { parseSiteSubdomain } from "./lib.ts";
 
 describe(parseSiteSubdomain, () => {
   it("サイトのサブドメインを取り出す", () => {

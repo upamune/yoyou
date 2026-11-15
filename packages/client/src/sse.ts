@@ -2,7 +2,7 @@
  * Server-Sent Events の読み取り（AI のストリーム用）。チャンクの境目が event や行の途中に来ても、
  * 空行で区切られた event ごとに返す。途中で終わった最後の event は捨てる（SSE の仕様どおり）。
  */
-import { isAbort, networkError } from "./errors";
+import { isAbort, networkError } from "./errors.ts";
 
 export interface SseEvent {
   /** `event:` の値。無ければ "message"。 */

@@ -490,7 +490,7 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | `RATE_LIMIT_WAREHOUSE_SITE` | 3,000 |
 | `RATE_LIMIT_WAREHOUSE_VIEWER` | 300 |
 
-- 値は API Worker の vars（`.env` に書いて `bun run configure`）で変える。`0` でその単位を数えない。
+- 値は API Worker の vars（`.env` に書いて `npm run configure`）で変える。`0` でその単位を数えない。
   空・不正な値は既定値
 - AI は従来どおり Workers の Rate Limiting（閲覧者ごと、全サイト合わせて）で数える。
   WebSocket の送信は接続ごとの上限（1 秒 25 通）がある
@@ -539,7 +539,7 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | 何を | どうなっているか |
 | --- | --- |
 | 中身 | `packages/client/src` を esbuild で 1 つの ES モジュール（ES2022、minify なし）に束ねたもの。`yoyou`（既定のクライアント。default export も同じ）・`createClient(options)`・`YoyouError` を export する |
-| 配り方 | 束ねた文字列を `workers/delivery/src/client-script.generated.ts` にしてコミットし、配信 Worker のバンドルに入れる。更新は `bun run --cwd packages/client build`。生成物がずれていると `packages/client/scripts/bundle.test.ts` が落ちる |
+| 配り方 | 束ねた文字列を `workers/delivery/src/client-script.generated.ts` にしてコミットし、配信 Worker のバンドルに入れる。更新は `npm run build -w @yoyou/client`。生成物がずれていると `packages/client/scripts/bundle.test.ts` が落ちる |
 | 応答 | `GET` / `HEAD` に 200、`Content-Type: text/javascript; charset=utf-8`・`ETag`・`Cache-Control: public, max-age=300`・`X-Content-Type-Options: nosniff`・`X-Robots-Tag: noindex`。`If-None-Match` が一致すれば 304 |
 | 公開範囲 | 中身はどのサイトでも同じなので D1 を引かず、サイトの有無や公開範囲にかかわらず返す（存在を漏らさない）。サイトのサブドメインとして解釈できないホストは 404 |
 

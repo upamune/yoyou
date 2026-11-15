@@ -7,8 +7,8 @@ import {
   errorFromResponse,
   isAbort,
   networkError,
-} from "./errors";
-import { isJsonValue, trusted } from "./json";
+} from "./errors.ts";
+import { isJsonValue, trusted } from "./json.ts";
 
 /** API の置き場所の既定（サイトと同一オリジン）。 */
 const DEFAULT_BASE_URL = "/_yoyou/api";

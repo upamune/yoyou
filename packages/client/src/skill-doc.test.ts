@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createTestClient, FakeSocket } from "./testing/fakes";
+import { createTestClient, FakeSocket } from "./testing/fakes.ts";
 
 const docs = import.meta.glob<string>("../../cli/templates/skill/client.md", {
   eager: true,

@@ -18,7 +18,7 @@ import {
   MAX_FILTERS,
   MAX_IN_VALUES,
   Scalar,
-} from "./query";
+} from "./query.ts";
 
 /** ルームに参加している 1 接続。id は接続ごとに振る推測できない値。 */
 const Peer = Schema.Struct({

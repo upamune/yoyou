@@ -29,8 +29,8 @@ import {
   PayloadTooLarge,
   TooManyRequests,
   UpstreamError,
-} from "../errors";
-import { decode } from "../http";
+} from "../errors.ts";
+import { decode } from "../http.ts";
 import type {
   AiBinding,
   AiImageInputs,
@@ -39,18 +39,23 @@ import type {
   AiRunOptions,
   Bindings,
   RateLimiter,
-} from "../sites";
-import { deltaAndUsage, isErrorJson, normalizeLines, SKIP } from "./ai-stream";
-import type { LineResult, UsageView } from "./ai-stream";
+} from "../sites.ts";
+import {
+  deltaAndUsage,
+  isErrorJson,
+  normalizeLines,
+  SKIP,
+} from "./ai-stream.ts";
+import type { LineResult, UsageView } from "./ai-stream.ts";
 import {
   callOllama,
   OLLAMA_STREAM,
   ollamaRequest,
   readOllamaResult,
-} from "./ollama";
-import type { Fetcher } from "./ollama";
-import { requireWrite } from "./viewer";
-import type { PlatformContext } from "./viewer";
+} from "./ollama.ts";
+import type { Fetcher } from "./ollama.ts";
+import { requireWrite } from "./viewer.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 /** 本文の上限（UTF-8 のバイト数）。会話の履歴を送り続けても足りる程度で、巨大な入力は断る。 */
 const MAX_CHAT_BYTES = 64 * 1024;

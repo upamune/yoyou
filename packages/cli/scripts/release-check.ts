@@ -1,25 +1,38 @@
 /**
  * 公開前の通しの確認（`mise run release:check`）。手順は docs/RELEASE.md。
  *
- * 1. `npm pack` で tarball を packages/cli/dist/ に作り、同梱物の過不足を確かめる
+ * 1. CLI を dist/yoyou.js に束ね（build.ts）、`npm pack` で tarball を packages/cli/dist/ に作って
+ *    同梱物の過不足を確かめる
  * 2. その tarball を「公開済み」に見せる手元のレジストリを立てる（registry.ts）
- * 3. 一時ディレクトリに `bun add @upamune/yoyou@<版>` で入れ、`yoyou --version` / `--help` /
+ * 3. 一時ディレクトリに `npm install @upamune/yoyou@<版>` で入れ、`yoyou --version` / `--help` /
  *    `init` / `mcp`（initialize と tools/list）を動かす
- * 4. init が書いた .mcp.json の command / args（`bunx @upamune/yoyou@<版> mcp`）を、空のキャッシュで
+ * 4. init が書いた .mcp.json の command / args（`npx -y @upamune/yoyou@<版> mcp`）を、空のキャッシュで
  *    そのまま起動して MCP の応答を確かめる（公開直後に MCP クライアントが初めて起動するのと同じ）
  *
- * 依存（effect）の取得に npm のレジストリへのネットワークが要る。手元の yoyou の設定やトークンは読ませない。
+ * 依存（effect）の取得に npm のレジストリへのネットワークが要る。手元の yoyou の設定やトークン、
+ * npm の設定（~/.npmrc や npm_config_*）は読ませない。
  * 作った tarball は消さない。公開はこの tarball をそのまま `npm publish` する。
  */
-import { access, constants, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  access,
+  constants,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Schema } from "effect";
 
-import { SKILL_FILES } from "../src/init";
-import { probeMcp } from "./mcp-probe";
-import type { McpProbe } from "./mcp-probe";
+import { SKILL_FILES } from "../src/init.ts";
+import { buildCli } from "./build.ts";
+import { probeMcp } from "./mcp-probe.ts";
+import type { McpProbe } from "./mcp-probe.ts";
 import {
   decodeManifest,
   expectedFiles,
@@ -27,9 +40,9 @@ import {
   PACKAGE_DIR,
   packProblems,
   unscopedName,
-} from "./package-check";
-import type { Manifest } from "./package-check";
-import { startRegistry } from "./registry";
+} from "./package-check.ts";
+import type { Manifest } from "./package-check.ts";
+import { startRegistry } from "./registry.ts";
 
 const OUT_DIR = path.join(PACKAGE_DIR, "dist");
 
@@ -76,42 +89,59 @@ const run = async (
   command: readonly string[],
   options: RunOptions & { readonly timeoutMs?: number }
 ): Promise<string> => {
-  const child = Bun.spawn([...command], {
+  const [file = "", ...args] = command;
+
+  const child = spawn(file, args, {
     cwd: options.cwd,
     env: options.env,
-    stderr: "pipe",
-    stdout: "pipe",
+    stdio: ["ignore", "pipe", "pipe"],
     timeout: options.timeoutMs ?? COMMAND_TIMEOUT,
   });
 
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout.push(chunk);
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr.push(chunk);
+  });
+
+  await once(child, "close");
 
   ensure(
-    code === 0,
-    `${command.join(" ")} が終了コード ${code} で失敗しました\n${stderr}`
+    child.exitCode === 0,
+    `${command.join(" ")} が失敗しました（終了コード ${String(child.exitCode)}、シグナル ${String(child.signalCode)}）\n${Buffer.concat(stderr).toString("utf-8")}`
   );
 
-  return stdout;
+  return Buffer.concat(stdout).toString("utf-8");
 };
 
-/** 子プロセスの環境。手元の yoyou の設定・トークンとレジストリの設定を引き継がない。 */
+/**
+ * 子プロセスの環境。手元の yoyou の設定・トークンと npm の設定（npm run が渡す npm_* や
+ * ~/.npmrc のレジストリ・認証）を引き継がない。
+ */
 const isolatedEnv = (work: string, extra: Env) => ({
   ...Object.fromEntries(
     Object.entries(process.env).filter(
-      ([key]) => !key.startsWith("YOYOU_") && !key.startsWith("BUN_CONFIG_")
+      ([key]) => !key.startsWith("YOYOU_") && !/^npm_/iu.test(key)
     )
   ),
   YOYOU_CONFIG: path.join(work, "config.json"),
+  npm_config_audit: "false",
+  npm_config_fund: "false",
+  npm_config_update_notifier: "false",
+  // 存在しないファイルを指して、~/.npmrc を読ませない。
+  npm_config_userconfig: path.join(work, "npmrc"),
   ...extra,
 });
 
 const packTarball = async (): Promise<string> => {
   await rm(OUT_DIR, { force: true, recursive: true });
   await mkdir(OUT_DIR, { recursive: true });
+
+  ok(`束ねた CLI → ${path.relative(PACKAGE_DIR, await buildCli())}`);
 
   const pack = npmPack(["--pack-destination", OUT_DIR]);
   const problems = packProblems(pack.files, await expectedFiles());
@@ -150,8 +180,8 @@ const install = async (
   const spec = `${manifest.name}@${manifest.version}`;
 
   await mkdir(dir);
-  await Bun.write(path.join(dir, "package.json"), '{ "private": true }\n');
-  await run([process.execPath, "add", spec], {
+  await writeFile(path.join(dir, "package.json"), '{ "private": true }\n');
+  await run(["npm", "install", spec], {
     cwd: dir,
     env,
     timeoutMs: INSTALL_TIMEOUT,
@@ -165,7 +195,7 @@ const install = async (
   );
 
   await access(bin, constants.X_OK);
-  ok(`bun add ${spec}（手元のレジストリから）`);
+  ok(`npm install ${spec}（手元のレジストリから）`);
 
   return bin;
 };
@@ -206,8 +236,8 @@ const checkCommands = async (
 
 const sameText = async (a: string, b: string): Promise<boolean> => {
   const [left, right] = await Promise.all([
-    Bun.file(a).text(),
-    Bun.file(b).text(),
+    readFile(a, "utf-8"),
+    readFile(b, "utf-8"),
   ]);
 
   return left === right;
@@ -236,12 +266,12 @@ const checkInit = async (
     "init が置いたスキルが同梱のテンプレートと違います"
   );
 
-  const mcpJson = await Bun.file(path.join(options.cwd, ".mcp.json")).text();
+  const mcpJson = await readFile(path.join(options.cwd, ".mcp.json"), "utf-8");
   const entry = Schema.decodeSync(McpJson)(mcpJson).mcpServers.yoyou;
-  const expected = [`${manifest.name}@${manifest.version}`, "mcp"];
+  const expected = ["-y", `${manifest.name}@${manifest.version}`, "mcp"];
 
   ensure(
-    entry.command === "bunx" &&
+    entry.command === "npx" &&
       JSON.stringify(entry.args) === JSON.stringify(expected),
     `.mcp.json の yoyou が違います: ${JSON.stringify(entry)}`
   );
@@ -250,8 +280,8 @@ const checkInit = async (
   return entry;
 };
 
-/** .mcp.json の起動コマンドを、MCP クライアントと同じく空のキャッシュの bunx で動かす。 */
-const checkBunx = async (
+/** .mcp.json の起動コマンドを、MCP クライアントと同じく空のキャッシュの npx で動かす。 */
+const checkNpx = async (
   entry: { readonly command: string; readonly args: readonly string[] },
   manifest: Manifest,
   options: RunOptions & { readonly hits: () => number }
@@ -268,39 +298,43 @@ const checkBunx = async (
   checkProbe(probe, manifest, `${entry.command} ${entry.args.join(" ")}`);
   ensure(
     options.hits() > before,
-    "bunx が手元のレジストリから取得していません（別のキャッシュを使った可能性）"
+    "npx が手元のレジストリから取得していません（別のキャッシュを使った可能性）"
   );
 
   const spec = `${manifest.name}@${manifest.version}`;
-  const output = await run(["bunx", spec, "--version"], options);
+
+  const output = await run(["npx", "-y", spec, "--version"], {
+    ...options,
+    timeoutMs: INSTALL_TIMEOUT,
+  });
 
   ensure(
     output.trim() === manifest.version,
-    `bunx ${spec} --version が ${output.trim()} を返しました`
+    `npx -y ${spec} --version が ${output.trim()} を返しました`
   );
-  ok(`bunx ${spec} --version → ${output.trim()}`);
+  ok(`npx -y ${spec} --version → ${output.trim()}`);
 };
 
 const verify = async (work: string, tarball: string): Promise<Manifest> => {
   const { manifest, raw } = await readPackedManifest(tarball);
 
-  const registry = startRegistry({
+  const registry = await startRegistry({
     manifest: raw,
     name: manifest.name,
-    tarball: await Bun.file(tarball).bytes(),
+    tarball: await readFile(tarball),
     upstream: UPSTREAM,
     version: manifest.version,
   });
 
   const env = (cache: string) =>
     isolatedEnv(work, {
-      BUN_CONFIG_REGISTRY: registry.url,
-      BUN_INSTALL_CACHE_DIR: path.join(work, cache),
+      npm_config_cache: path.join(work, cache),
+      npm_config_registry: registry.url,
     });
 
   try {
     const project = path.join(work, "project");
-    const options = { cwd: project, env: env("cache-add") };
+    const options = { cwd: project, env: env("cache-install") };
 
     await mkdir(project);
 
@@ -319,9 +353,9 @@ const verify = async (work: string, tarball: string): Promise<Manifest> => {
 
     checkProbe(probe, manifest, "yoyou mcp");
 
-    await checkBunx(entry, manifest, {
+    await checkNpx(entry, manifest, {
       cwd: project,
-      env: env("cache-bunx"),
+      env: env("cache-npx"),
       hits: registry.hits,
     });
 

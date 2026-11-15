@@ -6,9 +6,9 @@
  */
 import { Effect, Schema } from "effect";
 
-import type { Config } from "./config";
-import { ApiError, NetworkError } from "./errors";
-import type { ClientError } from "./errors";
+import type { Config } from "./config.ts";
+import { ApiError, NetworkError } from "./errors.ts";
+import type { ClientError } from "./errors.ts";
 
 const ErrorBody = Schema.Struct({
   error: Schema.String,

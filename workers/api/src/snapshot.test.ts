@@ -6,7 +6,7 @@ import {
   collectFiles,
   contentTypeFor,
   normalizePath,
-} from "./snapshot";
+} from "./snapshot.ts";
 
 const formOf = (entries: Record<string, string>): FormData => {
   const form = new FormData();

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
-import type { Role, TokenKind, Visibility } from "./domain";
-import { StorageError } from "./errors";
+import type { Role, TokenKind, Visibility } from "./domain.ts";
+import { StorageError } from "./errors.ts";
 
 /** D1 の呼び出しを Effect に包む。失敗は StorageError に寄せる。 */
 export const d1 = <A>(operation: string, run: () => Promise<A>) =>

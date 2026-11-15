@@ -1,6 +1,6 @@
 import { getPlatformProxy } from "wrangler";
 
-import type { Env } from "../handler";
+import type { Env } from "../handler.ts";
 
 /** 管理 API と同じマイグレーション SQL を流して、本番と同じスキーマにする。 */
 const migrations = import.meta.glob<string>("../../../api/migrations/*.sql", {

@@ -2,10 +2,10 @@ import { TEST_AUD, TEST_TEAM_DOMAIN } from "@yoyou/access/testing";
 import { Effect } from "effect";
 import { getPlatformProxy } from "wrangler";
 
-import type { Scope } from "../domain";
-import { insertTokenStatement } from "../repo";
-import type { Bindings } from "../sites";
-import { generateToken, generateTokenId, hashToken } from "../token";
+import type { Scope } from "../domain.ts";
+import { insertTokenStatement } from "../repo.ts";
+import type { Bindings } from "../sites.ts";
+import { generateToken, generateTokenId, hashToken } from "../token.ts";
 
 /** 本番と同じマイグレーション SQL をそのまま流す。 */
 const migrations = import.meta.glob<string>("../../migrations/*.sql", {

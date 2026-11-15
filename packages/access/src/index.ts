@@ -18,9 +18,13 @@
  */
 import { Data, Effect, Option, Schema } from "effect";
 
-import { SESSION_COOKIE } from "./session";
+import { SESSION_COOKIE } from "./session.ts";
 
-export { clearSessionCookie, SESSION_COOKIE, sessionCookie } from "./session";
+export {
+  clearSessionCookie,
+  SESSION_COOKIE,
+  sessionCookie,
+} from "./session.ts";
 
 /** チームドメイン（例: myteam.cloudflareaccess.com）と AUD は環境変数で与える。 */
 export interface AccessConfig {

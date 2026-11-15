@@ -13,9 +13,9 @@
  */
 import { Effect, Option, Schema } from "effect";
 
-import { TooManyRequests, UpstreamError } from "../errors";
-import { deltaAndUsage, isErrorJson, SKIP } from "./ai-stream";
-import type { LineResult, StreamFormat, UsageView } from "./ai-stream";
+import { TooManyRequests, UpstreamError } from "../errors.ts";
+import { deltaAndUsage, isErrorJson, SKIP } from "./ai-stream.ts";
+import type { LineResult, StreamFormat, UsageView } from "./ai-stream.ts";
 
 export const OLLAMA_CHAT_URL = "https://ollama.com/api/chat";
 

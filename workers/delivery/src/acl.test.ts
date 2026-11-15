@@ -7,8 +7,8 @@ import {
   previewVisibility,
   roleCanView,
   strongerRole,
-} from "./acl";
-import type { PathInvitation, PathRule } from "./acl";
+} from "./acl.ts";
+import type { PathInvitation, PathRule } from "./acl.ts";
 
 describe(effectiveVisibility, () => {
   const rules: PathRule[] = [

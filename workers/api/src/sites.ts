@@ -1,13 +1,13 @@
 import { Effect } from "effect";
 import type { Schema } from "effect";
 
-import { requireScope } from "./auth";
-import type { Role, Visibility } from "./domain";
-import { Conflict, Forbidden, NotFound } from "./errors";
-import type { AppError } from "./errors";
-import type { Limiter } from "./objects/limiter";
-import type { Room } from "./objects/room";
-import type { Warehouse } from "./objects/warehouse";
+import { requireScope } from "./auth.ts";
+import type { Role, Visibility } from "./domain.ts";
+import { Conflict, Forbidden, NotFound } from "./errors.ts";
+import type { AppError } from "./errors.ts";
+import type { Limiter } from "./objects/limiter.ts";
+import type { Room } from "./objects/room.ts";
+import type { Warehouse } from "./objects/warehouse.ts";
 import {
   abandonRevisionStatement,
   allocateRevision,
@@ -37,17 +37,17 @@ import {
   upsertInvitationStatement,
   upsertPathInvitationStatement,
   upsertPathRuleStatement,
-} from "./repo";
-import type { AuditDetail, PathRuleRow, SiteRow } from "./repo";
+} from "./repo.ts";
+import type { AuditDetail, PathRuleRow, SiteRow } from "./repo.ts";
 import {
   deletePointer,
   deleteSnapshot,
   writePointer,
   writeSnapshot,
-} from "./snapshot";
-import type { UploadFile } from "./snapshot";
-import { hasScope, invitationEmail, matchesNamespace } from "./token";
-import type { Principal } from "./token";
+} from "./snapshot.ts";
+import type { UploadFile } from "./snapshot.ts";
+import { hasScope, invitationEmail, matchesNamespace } from "./token.ts";
+import type { Principal } from "./token.ts";
 
 export interface Bindings {
   readonly BASE_DOMAIN: string;

@@ -5,13 +5,13 @@
  */
 import { Effect, Option, Schema } from "effect";
 
-import type { ActionMap, AdminCommand } from "./admin-commands";
-import { makeClient } from "./api";
-import type { Client, JsonBody } from "./api";
-import { loadConfig } from "./config";
-import type { Env } from "./config";
-import { CommandError, NetworkError } from "./errors";
-import type { ClientError } from "./errors";
+import type { ActionMap, AdminCommand } from "./admin-commands.ts";
+import { makeClient } from "./api.ts";
+import type { Client, JsonBody } from "./api.ts";
+import { loadConfig } from "./config.ts";
+import type { Env } from "./config.ts";
+import { CommandError, NetworkError } from "./errors.ts";
+import type { ClientError } from "./errors.ts";
 import {
   AuditListSchema,
   CreatedInviteLinkSchema,
@@ -31,7 +31,7 @@ import {
   siteDetailText,
   sitesTable,
   tokensTable,
-} from "./views";
+} from "./views.ts";
 
 export interface AdminIo {
   readonly env: Env;

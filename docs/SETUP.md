@@ -18,21 +18,21 @@
 | Access アプリケーション（任意） | 任意（例: `yoyou admin`） | 管理セッションの交換 `api.example.com/v1/session` に掛ける（手順 8。管理 Web UI から管理 API を使うとき） |
 
 個人値（ドメイン・D1 の ID・Access の値）はリポジトリの `wrangler.jsonc` に書かない。
-`.env` に書き、`bun run configure` で各 Worker の `wrangler.local.jsonc` を作ってデプロイに使う。
+`.env` に書き、`npm run configure` で各 Worker の `wrangler.local.jsonc` を作ってデプロイに使う。
 どちらも `.gitignore` 済みでコミットされない。
 
 ## 0. 前提
 
 - Cloudflare のアカウントと、Cloudflare で DNS を管理しているドメイン（ゾーン）
 - R2 を有効にしてあること（ダッシュボードの R2 から有効化する。無料枠あり）
-- [mise](https://mise.jdx.dev/)（Bun などのツールを揃える）
+- [mise](https://mise.jdx.dev/)（Node.js 24 などのツールの版を揃える。mise が無くても、Node.js 24 と npm があれば足りる）
 
 ```bash
 git clone https://github.com/upamune/yoyou.git
 cd yoyou
 mise install
-bun install
-bunx wrangler login          # ブラウザで Cloudflare にログインする
+npm install
+npx wrangler login          # ブラウザで Cloudflare にログインする
 ```
 
 `BASE_DOMAIN` はゾーンの直下（`example.com`）を勧める。Universal SSL の証明書は `*.example.com` の
@@ -42,8 +42,8 @@ bunx wrangler login          # ブラウザで Cloudflare にログインする
 ## 1. R2 と D1 を作る
 
 ```bash
-bunx wrangler r2 bucket create yoyou-sites
-bunx wrangler d1 create yoyou
+npx wrangler r2 bucket create yoyou-sites
+npx wrangler d1 create yoyou
 ```
 
 `d1 create` の出力にある `database_id`（UUID）を控える。手順 4 で `.env` に入れる。
@@ -117,22 +117,22 @@ $EDITOR .env
 | `ADMIN_ACCESS_AUD` / `ADMIN_EMAILS` | 任意。管理セッション（手順 8）を使うときだけ。空なら `POST /v1/session` は 503 |
 
 ```bash
-bun run configure
+npm run configure
 ```
 
 `workers/api/wrangler.local.jsonc` と `workers/delivery/wrangler.local.jsonc` ができる。
 リポジトリの `wrangler.jsonc` に、`database_id`・`vars`・`routes` を差し込み、`workers_dev` を止めたもの。
-`.env` を直したら `bun run configure` で作り直す。
+`.env` を直したら `npm run configure` で作り直す。
 
 ## 5. マイグレーションと両 Worker のデプロイ
 
 ```bash
 cd workers/api
-bunx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
-bunx wrangler deploy --config wrangler.local.jsonc
+npx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
+npx wrangler deploy --config wrangler.local.jsonc
 
 cd ../delivery
-bunx wrangler deploy --config wrangler.local.jsonc
+npx wrangler deploy --config wrangler.local.jsonc
 cd ../..
 ```
 
@@ -145,7 +145,7 @@ API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse` / 
 （[PLATFORM.md](PLATFORM.md) の「AI」）。使わないなら飛ばしてよい（`provider: "ollama"` は 503 になる）。
 
 1. [ollama.com の設定](https://ollama.com/settings/keys)で API キーを作る
-2. `.env` に使ってよいモデルを書き、`bun run configure` で設定を作り直す。名前は
+2. `.env` に使ってよいモデルを書き、`npm run configure` で設定を作り直す。名前は
    `curl https://ollama.com/api/tags -H "Authorization: Bearer <キー>"` で見られるもの（`:cloud` の付かない名前）
 
    ```bash
@@ -157,8 +157,8 @@ API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse` / 
 
    ```bash
    cd workers/api
-   bunx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc
-   bunx wrangler deploy --config wrangler.local.jsonc
+   npx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc
+   npx wrangler deploy --config wrangler.local.jsonc
    ```
 
 ローカルの `mise run dev` で試すときは、`workers/api/.dev.vars`（.gitignore 済み）に `OLLAMA_API_KEY=...` を書く。
@@ -167,11 +167,11 @@ API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse` / 
 
 ```bash
 cd workers/api
-bun run token:bootstrap -- --email you@example.com
+npm run token:bootstrap -- --email you@example.com
 ```
 
 トークンの平文が一度だけ表示されるので、パスワードマネージャなどに保存する。
-続けて表示された `bunx wrangler d1 execute ... --remote --config 'wrangler.local.jsonc' --command '...'` を
+続けて表示された `npx wrangler d1 execute ... --remote --config 'wrangler.local.jsonc' --command '...'` を
 そのまま実行すると、D1 にトークンのハッシュだけが登録される（平文は D1 にも SQL にも残らない）。
 
 - `--email` には Access でログインするときのメールアドレスを入れる。このトークンで作ったサイトの所有者になり、
@@ -188,11 +188,11 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" https://api.example.com/v1/me
 ## 7. 最初のサイトを公開する
 
 CLI（[CLI.md](CLI.md)）は npm の `@upamune/yoyou` として公開する準備ができているが、まだ公開していない。
-それまではリポジトリから Bun で動かす（`bun link` でコマンドにする方法などは
-[RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。公開後は `bun add -g @upamune/yoyou` で入れられる。
+それまではリポジトリから Node.js で動かす（`npm link` でコマンドにする方法などは
+[RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。公開後は `npm install -g @upamune/yoyou` で入れられる。
 
 ```bash
-alias yoyou="bun $PWD/packages/cli/src/cli.ts"
+alias yoyou="node $PWD/packages/cli/src/cli.ts"
 
 yoyou login --api https://api.example.com     # トークンを貼る（~/.config/yoyou/config.json に保存）
 mkdir -p hello && echo '<h1>hello</h1>' > hello/index.html
@@ -227,18 +227,18 @@ curl -X PUT -H "Authorization: Bearer $YOYOU_TOKEN" -H "Content-Type: applicatio
    | Policy | Action `Allow`、Include に **Emails** で管理に使う人のメールアドレス |
 
 2. そのアプリの **Application Audience (AUD) Tag** を `.env` の `ADMIN_ACCESS_AUD` に、admin の権限を与える
-   メールアドレス（カンマ区切り）を `ADMIN_EMAILS` に書き、`bun run configure` して API Worker をデプロイし直す
+   メールアドレス（カンマ区切り）を `ADMIN_EMAILS` に書き、`npm run configure` して API Worker をデプロイし直す
    （`ACCESS_TEAM_DOMAIN` は手順 3 と同じものを使う）
 
 ```bash
-bun run configure
-cd workers/api && bunx wrangler deploy --config wrangler.local.jsonc
+npm run configure
+cd workers/api && npx wrangler deploy --config wrangler.local.jsonc
 ```
 
 - `ADMIN_EMAILS` に入っている人は admin、ポリシーを通ったそれ以外の人は「editor として招待されたサイトだけを扱える」
   権限のセッションを得る。Access のポリシーは「交換できる人」を絞るために使う
 - サイトのログイン用のアプリとは AUD を分ける（サイトを見るためにログインした JWT を、管理の交換に使わせない）。
-  `ADMIN_ACCESS_AUD` が `ACCESS_AUD` と重なっていると `bun run configure` はエラーにし、API Worker も交換を 503 にする
+  `ADMIN_ACCESS_AUD` が `ACCESS_AUD` と重なっていると `npm run configure` はエラーにし、API Worker も交換を 503 にする
 - 管理 Web UI そのものは次の段階で用意する。それまでは、Access を通したブラウザから `POST /v1/session` を
   呼ぶとトークンが返ることで確かめられる
 
@@ -246,12 +246,12 @@ cd workers/api && bunx wrangler deploy --config wrangler.local.jsonc
 
 ```bash
 git pull
-bun install
-bun run configure                                   # .env か wrangler.jsonc が変わったとき
+npm install
+npm run configure                                   # .env か wrangler.jsonc が変わったとき
 cd workers/api
-bunx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
-bunx wrangler deploy --config wrangler.local.jsonc
-cd ../delivery && bunx wrangler deploy --config wrangler.local.jsonc
+npx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
+npx wrangler deploy --config wrangler.local.jsonc
+cd ../delivery && npx wrangler deploy --config wrangler.local.jsonc
 ```
 
 マイグレーションは Worker を更新する前に当てる（新しい Worker は新しい表を前提にする。[COST.md](COST.md) の「更新するときの注意」）。
@@ -261,13 +261,13 @@ cd ../delivery && bunx wrangler deploy --config wrangler.local.jsonc
 | 症状 | 見るところ |
 | --- | --- |
 | どのサイトも 404 | DNS の `*` レコードがプロキシ済みか、配信 Worker のルート（`wrangler.local.jsonc` の `routes`）が付いたか |
-| ログインしても 404 のまま | `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` が Access のアプリと合っているか（`bunx wrangler tail yoyou-delivery` に `access token rejected` が出る）。ログインしたアドレスが所有者か招待済みか |
+| ログインしても 404 のまま | `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` が Access のアプリと合っているか（`npx wrangler tail yoyou-delivery` に `access token rejected` が出る）。ログインしたアドレスが所有者か招待済みか |
 | 「ログインして開く」のあと 404 になり、Access の画面が出ない | Access のアプリの Public hostname が `*.example.com` / `_yoyou/auth` になっているか（`_yoyou/login` ではない） |
 | ページからの `/_yoyou/api/` が 404 | API Worker のルート `*.example.com/_yoyou/api/*` が付いたか |
 | `api.example.com` が証明書エラー・届かない | DNS の `*` レコード、`BASE_DOMAIN` がゾーン直下か（手順 0） |
-| AI の API が 503 | `AI_MODEL` が空になっていないか。`provider: "ollama"` なら、Secret の `OLLAMA_API_KEY` を入れたか（`bunx wrangler secret list --config wrangler.local.jsonc`）、`OLLAMA_MODEL` / `OLLAMA_MODELS` が空でないか |
+| AI の API が 503 | `AI_MODEL` が空になっていないか。`provider: "ollama"` なら、Secret の `OLLAMA_API_KEY` を入れたか（`npx wrangler secret list --config wrangler.local.jsonc`）、`OLLAMA_MODEL` / `OLLAMA_MODELS` が空でないか |
 | 招待リンクを開くと Access の画面で止まる | 手順 3 の Access のポリシーに、リンクを受け取った人のアドレス（かドメイン）が入っているか |
 | `POST /v1/session` が 503 / 401 | 503 は `ADMIN_ACCESS_AUD` が空。401 は Access のアプリ（手順 8）が `api.example.com/v1/session` に掛かっていない（`Cf-Access-Jwt-Assertion` が届かない）か、AUD が違う |
-| `provider: "ollama"` が 502 | キーが正しいか、モデル名が `https://ollama.com/api/tags` にあるか（`bunx wrangler tail yoyou-api` に `upstream error ollama.chat status ...` が出る） |
+| `provider: "ollama"` が 502 | キーが正しいか、モデル名が `https://ollama.com/api/tags` にあるか（`npx wrangler tail yoyou-api` に `upstream error ollama.chat status ...` が出る） |
 
 ログアウトは `https://<site>.example.com/_yoyou/logout`（そのホストの yoyou の Cookie を消し、Access からもログアウトする）。

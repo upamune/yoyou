@@ -9,8 +9,8 @@ import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createApp } from "../app";
-import type { Visibility } from "../domain";
+import { createApp } from "../app.ts";
+import type { Visibility } from "../domain.ts";
 import type {
   AiBinding,
   AiImageInputs,
@@ -19,9 +19,9 @@ import type {
   AiRunOptions,
   Bindings,
   RateLimiter,
-} from "../sites";
-import { startTestEnv } from "../testing/env";
-import type { TestEnv } from "../testing/env";
+} from "../sites.ts";
+import { startTestEnv } from "../testing/env.ts";
+import type { TestEnv } from "../testing/env.ts";
 
 const OWNER = "owner@example.test";
 const VIEWER = "viewer@example.test";

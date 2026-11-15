@@ -6,10 +6,10 @@
  */
 import { Effect, Schema } from "effect";
 
-import { Unauthorized } from "../errors";
-import { d1 } from "../repo";
-import { LOGIN_PATH } from "./viewer";
-import type { PlatformContext } from "./viewer";
+import { Unauthorized } from "../errors.ts";
+import { d1 } from "../repo.ts";
+import { LOGIN_PATH } from "./viewer.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 const MAX_DISPLAY_NAME = 64;
 const CONTROL_CHARACTER = /\p{Cc}/u;

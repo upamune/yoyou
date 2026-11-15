@@ -181,7 +181,7 @@ curl -X POST -H "Cf-Access-Jwt-Assertion: $JWT" https://api.example.com/v1/sessi
   ヘッダだけを見て Cookie は見ない（別サイトから押し込める Cookie で交換させない）。無い・通らなければ 401
 - `ADMIN_ACCESS_AUD` が空なら 503（管理セッションを使わない構成。CLI と API トークンには影響しない）。
   サイトのログイン用の `ACCESS_AUD` と同じ AUD を含んでいても 503（サイトを見るためにログインした JWT で
-  交換させない。`bun run configure` も設定エラーにする）
+  交換させない。`npm run configure` も設定エラーにする）
 - **権限はメールアドレスで決める。** `ADMIN_EMAILS`（カンマ区切り、大文字小文字は区別しない）に入っていれば
   admin（名前空間 `*`）。それ以外の人は `deploy` ＋ `@invited`（editor として招待されたサイトだけを扱える。
   招待した友人に渡す API トークンと同じ）
@@ -241,7 +241,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 
 ## リビジョンの保持
 
-API Worker の vars の `REVISION_RETENTION`（0 以上の整数。`.env` に書いて `bun run configure`）で、
+API Worker の vars の `REVISION_RETENTION`（0 以上の整数。`.env` に書いて `npm run configure`）で、
 デプロイのたびに残すリビジョンの数を決める。既定は `30`。`0` で無制限（何も消さない）。
 
 - 新しい `ready` のリビジョンを N 件と、現行ポインタのリビジョンを残す。それより古い `ready` / `failed` の

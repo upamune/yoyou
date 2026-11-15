@@ -4,8 +4,8 @@
  */
 import { Schema } from "effect";
 
-import { Role, Visibility } from "./api";
-import { renderTable } from "./table";
+import { Role, Visibility } from "./api.ts";
+import { renderTable } from "./table.ts";
 
 const NullableString = Schema.NullOr(Schema.String);
 

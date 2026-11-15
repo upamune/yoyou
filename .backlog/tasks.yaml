@@ -921,3 +921,45 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T14:18:23.618Z
     updated_at: 2026-11-15T15:07:07.318Z
+  - id: task_031
+    title: "ツールチェーン: bun から Node.js 24（npm workspaces）へ移行"
+    description: セルフホストする人が実行・デプロイする経路に bun を要求しない。mise で Node 24 をピン留めし、パッケージマネージャを
+      npm に、configure / bootstrap-token / client のビルド / CLI を Node で動かす。Worker
+      の実行時コードは対象外
+    source_links: []
+    status: done
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - mise.toml から bun を外し Node 24 をピン留めする
+      - bun.lock を package-lock.json に置き換え、package.json のスクリプトを npm workspaces
+        で書き換える
+      - configure は Node 標準と jsonc-parser で wrangler.local.jsonc を生成し、ヘッダの文言を
+        npm 前提にする
+      - configure / token:bootstrap / client のビルドを Node の type stripping で実行できる
+      - CLI（@upamune/yoyou）を Node で動かし、.mcp.json は npx で起動する。release:check も npm
+        / npx で通す
+      - CI は mise と npm ci で format / lint / typecheck / test / build /
+        release:check を通す
+      - SETUP / DELIVERY / RELEASE / CLI / README / .env.example / スキル文書を Node
+        24 と npm の手順に直す
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T15:15:26.770Z
+    updated_at: 2026-11-15T16:00:13.378Z

@@ -22,9 +22,9 @@
  */
 import { Effect } from "effect";
 
-import { requireScope } from "./auth";
-import { Conflict, NotFound } from "./errors";
-import type { AppError, StorageError } from "./errors";
+import { requireScope } from "./auth.ts";
+import { Conflict, NotFound } from "./errors.ts";
+import type { AppError, StorageError } from "./errors.ts";
 import {
   auditStatement,
   batch,
@@ -33,9 +33,9 @@ import {
   findSite,
   markDeletingStatement,
   purgeSiteStatements,
-} from "./repo";
-import type { AuditDetail, SiteRow } from "./repo";
-import type { RequestContext } from "./sites";
+} from "./repo.ts";
+import type { AuditDetail, SiteRow } from "./repo.ts";
+import type { RequestContext } from "./sites.ts";
 
 /** 1 回の呼び出しで R2 から消す一覧のページ数の上限（接頭辞ごと。1 ページ 1,000 件）。 */
 const MAX_PURGE_PAGES = 20;

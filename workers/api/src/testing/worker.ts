@@ -12,14 +12,14 @@
 import { makeKeyStore } from "@yoyou/access";
 import { Schema } from "effect";
 
-import { createApp } from "../app";
-import type { Bindings } from "../sites";
+import { createApp } from "../app.ts";
+import type { Bindings } from "../sites.ts";
 
-export { Limiter } from "../objects/limiter";
+export { Limiter } from "../objects/limiter.ts";
 
-export { Room } from "../objects/room";
+export { Room } from "../objects/room.ts";
 
-export { Warehouse } from "../objects/warehouse";
+export { Warehouse } from "../objects/warehouse.ts";
 
 type TestBindings = Bindings & { readonly TEST_JWKS: string };
 

@@ -1,16 +1,16 @@
 /** AI: チャット・ストリーム（SSE の解析）・画像生成。 */
 import { describe, expect, it } from "vitest";
 
-import type { Usage } from "./ai";
-import { YoyouError } from "./errors";
-import { parseEventBlock } from "./sse";
+import type { Usage } from "./ai.ts";
+import { YoyouError } from "./errors.ts";
+import { parseEventBlock } from "./sse.ts";
 import {
   bodyJson,
   createTestClient,
   errorResponse,
   jsonResponse,
   sseResponse,
-} from "./testing/fakes";
+} from "./testing/fakes.ts";
 
 /** ストリームを最後まで読み、差分と、投げられたエラー（あれば）を返す。 */
 const drain = async (

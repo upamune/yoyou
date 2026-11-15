@@ -1,21 +1,24 @@
 /**
- * 環境変数（リポジトリ直下の .env。Bun が自動で読む）から、両 Worker のデプロイ用設定
- * workers/api/wrangler.local.jsonc と workers/delivery/wrangler.local.jsonc を作る。
+ * 環境変数（リポジトリ直下の .env。npm run configure が node の --env-file-if-exists で読む）から、
+ * 両 Worker のデプロイ用設定 workers/api/wrangler.local.jsonc と workers/delivery/wrangler.local.jsonc を作る。
  *
- *   bun run configure
+ *   npm run configure
  *
  * 以後のデプロイ・マイグレーションは `--config wrangler.local.jsonc` を付けて実行する（docs/SETUP.md）。
  */
+import { readFile, writeFile } from "node:fs/promises";
+
 import { Effect, Schema } from "effect";
 
 import {
   buildLocalConfigs,
+  parseJsonc,
   parseSetupEnv,
   renderLocalConfig,
   SetupError,
   WranglerConfigSchema,
-} from "./local-config";
-import type { WranglerConfig } from "./local-config";
+} from "./local-config.ts";
+import type { WranglerConfig } from "./local-config.ts";
 
 type Worker = "api" | "delivery";
 
@@ -32,17 +35,20 @@ const readConfig = (worker: Worker) =>
         message: `workers/${worker}/wrangler.jsonc を読めない: ${String(cause)}`,
       }),
     try: async () =>
-      Bun.JSONC.parse(
-        await Bun.file(workerFile(worker, "wrangler.jsonc")).text()
-      ),
+      await readFile(workerFile(worker, "wrangler.jsonc"), "utf-8"),
   }).pipe(
-    Effect.flatMap(decodeConfig),
-    Effect.mapError((issue) =>
-      issue instanceof SetupError
-        ? issue
-        : new SetupError({
-            message: `workers/${worker}/wrangler.jsonc の形が想定と違う: ${issue.message}`,
-          })
+    Effect.flatMap((text) =>
+      parseJsonc(text, `workers/${worker}/wrangler.jsonc`)
+    ),
+    Effect.flatMap((value) =>
+      decodeConfig(value).pipe(
+        Effect.mapError(
+          (issue) =>
+            new SetupError({
+              message: `workers/${worker}/wrangler.jsonc の形が想定と違う: ${issue.message}`,
+            })
+        )
+      )
     )
   );
 
@@ -53,7 +59,7 @@ const writeConfig = (worker: Worker, config: WranglerConfig) =>
         message: `workers/${worker}/wrangler.local.jsonc を書けない: ${String(cause)}`,
       }),
     try: async () => {
-      await Bun.write(
+      await writeFile(
         workerFile(worker, "wrangler.local.jsonc"),
         renderLocalConfig(config)
       );

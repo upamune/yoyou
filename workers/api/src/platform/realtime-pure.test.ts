@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { extractDelta, extractText, normalizeStream } from "./ai";
+import { extractDelta, extractText, normalizeStream } from "./ai.ts";
 import {
   admit,
   BURST,
@@ -17,8 +17,8 @@ import {
   PONG,
   RATE_PER_SECOND,
   takeToken,
-} from "./room-protocol";
-import type { AttachmentValue, Bucket, Delivery } from "./room-protocol";
+} from "./room-protocol.ts";
+import type { AttachmentValue, Bucket, Delivery } from "./room-protocol.ts";
 
 const member = (
   id: string,

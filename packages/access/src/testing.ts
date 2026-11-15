@@ -1,5 +1,5 @@
-import { makeKeyStore } from "./index";
-import type { AccessConfig, KeyStore } from "./index";
+import { makeKeyStore } from "./index.ts";
+import type { AccessConfig, KeyStore } from "./index.ts";
 
 /** テスト用の Access 設定（実在しないチームドメイン）。 */
 export const TEST_TEAM_DOMAIN = "test-team.cloudflareaccess.test";

@@ -8,6 +8,8 @@
  */
 import { readAccessConfig } from "@yoyou/access";
 import { Data, Effect, Schema } from "effect";
+import { parse, printParseErrorCode } from "jsonc-parser";
+import type { ParseError } from "jsonc-parser";
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 
@@ -219,7 +221,7 @@ const warningsOf = (env: SetupValues): readonly string[] => [
     : []),
   ...(usesOllama(env)
     ? [
-        'OLLAMA_MODEL / OLLAMA_MODELS を設定しました。キーは .env ではなく `bunx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc`（workers/api で実行）で入れてください。入れるまで provider: "ollama" は 503 です',
+        'OLLAMA_MODEL / OLLAMA_MODELS を設定しました。キーは .env ではなく `npx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc`（workers/api で実行）で入れてください。入れるまで provider: "ollama" は 503 です',
       ]
     : []),
   ...(hasAccess(env)
@@ -381,10 +383,39 @@ export const buildLocalConfigs = (
   });
 };
 
+/** offset（0 始まり）を「行:桁」（1 始まり）にする。 */
+const position = (text: string, offset: number): string => {
+  const lines = text.slice(0, offset).split("\n");
+
+  return `${lines.length}:${(lines.at(-1)?.length ?? 0) + 1}`;
+};
+
+/**
+ * wrangler.jsonc（コメントと末尾のカンマを許す JSON）を読む。
+ * 構文の誤りが 1 つでもあれば、最初の誤りの位置を添えて失敗にする（途中まで読めた値は使わない）。
+ */
+export const parseJsonc = (
+  text: string,
+  file: string
+): Effect.Effect<unknown, SetupError> =>
+  Effect.suspend(() => {
+    const errors: ParseError[] = [];
+    const value: unknown = parse(text, errors, { allowTrailingComma: true });
+    const [first] = errors;
+
+    return first === undefined
+      ? Effect.succeed(value)
+      : Effect.fail(
+          new SetupError({
+            message: `${file} を JSONC として読めない: ${printParseErrorCode(first.error)}（${position(text, first.offset)}）`,
+          })
+        );
+  });
+
 /** 書き出す内容（先頭に生成物である旨のコメントを付けた JSONC）。 */
 export const renderLocalConfig = (config: WranglerConfig): string =>
   [
-    "// bun run configure が .env から生成したファイル。直接編集せず、.env を直して作り直す。",
+    "// npm run configure が .env から生成したファイル。直接編集せず、.env を直して作り直す。",
     "// 個人値（ドメイン・D1 の ID・Access の値）を含むのでコミットしない（.gitignore 済み）。",
     JSON.stringify(config, null, 2),
     "",

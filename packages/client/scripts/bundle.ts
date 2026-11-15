@@ -53,7 +53,7 @@ const etagOf = (script: string): string =>
 export const renderGenerated = (script: string): string =>
   [
     "// 生成物。手で編集しない。",
-    "// 更新は `bun run --cwd packages/client build`（packages/client/scripts/build.ts）。",
+    "// 更新は `npm run build -w @yoyou/client`（packages/client/scripts/build.ts）。",
     "// 元は packages/client/src。ずれていると packages/client/scripts/bundle.test.ts が落ちる。",
     "",
     "/** /_yoyou/client.js で返す同梱クライアント（ES モジュール）。 */",

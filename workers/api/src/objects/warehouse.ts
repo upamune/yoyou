@@ -17,7 +17,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Option, Schema } from "effect";
 
-import { MAX_WAREHOUSE_BYTES } from "./shared";
+import { MAX_WAREHOUSE_BYTES } from "./shared.ts";
 
 export interface WarehouseEntry {
   readonly key: string;

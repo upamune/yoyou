@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * yoyou の CLI。`yoyou deploy <フォルダ>` でフォルダを公開して URL を受け取る。
  *
@@ -10,26 +10,26 @@ import path from "node:path";
 
 import { Cause, Effect, Exit, Option } from "effect";
 
-import { runAdmin } from "./admin";
-import { isAdminName, parseAdmin } from "./admin-commands";
-import type { AdminCommand } from "./admin-commands";
-import { makeClient } from "./api";
-import { parse, runSpec } from "./args";
-import type { Spec } from "./args";
-import { collectDirectory } from "./bundle";
-import type { BundleError } from "./bundle";
-import { loadConfig, normalizeApiUrl, saveConfig } from "./config";
-import type { ConfigError, Env } from "./config";
-import { deployBundle, resolveSiteName } from "./deploy";
-import { UsageError } from "./errors";
-import type { ClientError, CommandError } from "./errors";
-import { initProject } from "./init";
-import type { InitError } from "./init";
-import { clientFromEnv, runMcpServer } from "./mcp";
-import { promptSecret } from "./prompt";
-import type { PromptError } from "./prompt";
-import type { SiteNameError } from "./site-name";
-import { VERSION } from "./version";
+import { isAdminName, parseAdmin } from "./admin-commands.ts";
+import type { AdminCommand } from "./admin-commands.ts";
+import { runAdmin } from "./admin.ts";
+import { makeClient } from "./api.ts";
+import { parse, runSpec } from "./args.ts";
+import type { Spec } from "./args.ts";
+import { collectDirectory } from "./bundle.ts";
+import type { BundleError } from "./bundle.ts";
+import { loadConfig, normalizeApiUrl, saveConfig } from "./config.ts";
+import type { ConfigError, Env } from "./config.ts";
+import { deployBundle, resolveSiteName } from "./deploy.ts";
+import { UsageError } from "./errors.ts";
+import type { ClientError, CommandError } from "./errors.ts";
+import { initProject } from "./init.ts";
+import type { InitError } from "./init.ts";
+import { clientFromEnv, runMcpServer } from "./mcp.ts";
+import { promptSecret } from "./prompt.ts";
+import type { PromptError } from "./prompt.ts";
+import type { SiteNameError } from "./site-name.ts";
+import { VERSION } from "./version.ts";
 
 export const usage = `yoyou - フォルダを投げると URL が返る、Cloudflare 上の小さなホスティング基盤
 

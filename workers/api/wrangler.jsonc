@@ -14,7 +14,7 @@
   // AI を使わないなら、この ai と ratelimits を消すか AI_MODEL を空にする（AI の API は 503 になる）。
   // ローカル（wrangler dev）でも AI はリモートの Workers AI を呼ぶので、Cloudflare へのログインが要る。
   // Ollama Cloud（provider: "ollama"）はキーを Secret の OLLAMA_API_KEY に置く（vars には書かない）:
-  //   bunx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc
+  //   npx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc
   // ローカルでは workers/api/.dev.vars（.gitignore 済み）に OLLAMA_API_KEY=... と書く。
   "ai": { "binding": "AI" },
   "compatibility_date": "2026-11-01",

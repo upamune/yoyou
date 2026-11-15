@@ -14,10 +14,10 @@ import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createHandler } from "./handler";
-import { countingD1 } from "./testing/counting";
-import { startLocalPlatform } from "./testing/platform";
-import type { LocalPlatform } from "./testing/platform";
+import { createHandler } from "./handler.ts";
+import { countingD1 } from "./testing/counting.ts";
+import { startLocalPlatform } from "./testing/platform.ts";
+import type { LocalPlatform } from "./testing/platform.ts";
 
 const BASE_DOMAIN = "example.test";
 const ORIGIN = `https://lunch.${BASE_DOMAIN}`;

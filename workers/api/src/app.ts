@@ -4,8 +4,13 @@ import { Effect } from "effect";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { authenticate, issueToken, listTokenViews, revokeToken } from "./auth";
-import { deleteSite } from "./deletion";
+import {
+  authenticate,
+  issueToken,
+  listTokenViews,
+  revokeToken,
+} from "./auth.ts";
+import { deleteSite } from "./deletion.ts";
 import {
   AuditQuery,
   CreateInviteLinkBody,
@@ -22,8 +27,8 @@ import {
   TokenIdParam,
   TokensQuery,
   VisibilityBody,
-} from "./domain";
-import { Forbidden, toErrorResponse } from "./errors";
+} from "./domain.ts";
+import { Forbidden, toErrorResponse } from "./errors.ts";
 import {
   decode,
   readBody,
@@ -31,16 +36,16 @@ import {
   readOptionalBody,
   respond,
   respondRaw,
-} from "./http";
+} from "./http.ts";
 import {
   createInviteLink,
   listInviteLinks,
   revokeInviteLink,
-} from "./invite-links";
-import type { Fetcher } from "./platform/ollama";
-import { createPlatformApp, PLATFORM_BASE } from "./platform/routes";
-import { listAudit } from "./repo";
-import { exchangeSession, revokeSession } from "./session";
+} from "./invite-links.ts";
+import type { Fetcher } from "./platform/ollama.ts";
+import { createPlatformApp, PLATFORM_BASE } from "./platform/routes.ts";
+import { listAudit } from "./repo.ts";
+import { exchangeSession, revokeSession } from "./session.ts";
 import {
   createSite,
   deleteInvitation,
@@ -53,11 +58,11 @@ import {
   putPathRule,
   rollback,
   setVisibility,
-} from "./sites";
-import type { Bindings, RequestContext } from "./sites";
-import { collectFiles } from "./snapshot";
-import { hasScope } from "./token";
-import type { Principal } from "./token";
+} from "./sites.ts";
+import type { Bindings, RequestContext } from "./sites.ts";
+import { collectFiles } from "./snapshot.ts";
+import { hasScope } from "./token.ts";
+import type { Principal } from "./token.ts";
 
 interface Env {
   Bindings: Bindings;

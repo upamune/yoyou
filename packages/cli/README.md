@@ -9,13 +9,13 @@ yoyou は自分の Cloudflare アカウントに立てる小さなホスティ�
 
 ## 要件
 
-[Bun](https://bun.sh/) 1.3 以上。コマンドは TypeScript のまま配布していて、Bun で動く（Node.js だけでは動かない）。
+[Node.js](https://nodejs.org/) 24（24.2 以上）。起動の判定に `import.meta.main` を使うため。
 
 ## インストール
 
 ```bash
-bun add -g @upamune/yoyou        # yoyou コマンドを入れる
-bunx @upamune/yoyou --help       # 入れずに使う
+npm install -g @upamune/yoyou    # yoyou コマンドを入れる
+npx @upamune/yoyou --help        # 入れずに使う
 ```
 
 ## 使い方
@@ -27,7 +27,7 @@ yoyou init                                    # エージェント用のスキ�
 yoyou mcp                                     # MCP サーバー（stdio）
 ```
 
-`yoyou init` が置く `.mcp.json` は `bunx @upamune/yoyou@<版> mcp` で MCP サーバーを起動する。
+`yoyou init` が置く `.mcp.json` は `npx -y @upamune/yoyou@<版> mcp` で MCP サーバーを起動する。
 版は CLI と同じに固定されるので、CLI を上げたら `yoyou init --force` で書き直す。
 
 コマンド・環境変数・MCP のツールの詳細は

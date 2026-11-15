@@ -18,22 +18,22 @@ import { identifyLogin, readAccessConfig } from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
 import { Effect } from "effect";
 
-import { BadRequest, NotConfigured, Unauthorized } from "./errors";
+import { BadRequest, NotConfigured, Unauthorized } from "./errors.ts";
 import {
   auditStatement,
   batch,
   deleteStaleSessionsStatement,
   insertTokenStatement,
   revokeTokenStatement,
-} from "./repo";
-import type { Bindings } from "./sites";
+} from "./repo.ts";
+import type { Bindings } from "./sites.ts";
 import {
   generatePublicId,
   generateToken,
   hashToken,
   INVITED_NAMESPACE,
-} from "./token";
-import type { Principal } from "./token";
+} from "./token.ts";
+import type { Principal } from "./token.ts";
 
 /** 管理セッションの寿命。 */
 const SESSION_TTL_SECONDS = 15 * 60;

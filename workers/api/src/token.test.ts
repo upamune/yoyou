@@ -9,8 +9,8 @@ import {
   invitationEmail,
   matchesNamespace,
   parseBearer,
-} from "./token";
-import type { Principal } from "./token";
+} from "./token.ts";
+import type { Principal } from "./token.ts";
 
 const principal = (scopes: Principal["scopes"]): Principal => ({
   kind: "api",

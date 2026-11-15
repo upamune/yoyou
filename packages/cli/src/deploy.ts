@@ -7,10 +7,10 @@ import path from "node:path";
 
 import { Effect } from "effect";
 
-import type { Client, DeployResult } from "./api";
-import { hasIndexHtml, toFormData } from "./bundle";
-import type { Bundle } from "./bundle";
-import { checkSiteName, deriveSiteName, SiteNameError } from "./site-name";
+import type { Client, DeployResult } from "./api.ts";
+import { hasIndexHtml, toFormData } from "./bundle.ts";
+import type { Bundle } from "./bundle.ts";
+import { checkSiteName, deriveSiteName, SiteNameError } from "./site-name.ts";
 
 interface DeployOutcome {
   readonly site: string;

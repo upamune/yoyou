@@ -6,17 +6,18 @@
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir dist",
     "dev": "wrangler dev",
-    "token:bootstrap": "bun scripts/bootstrap-token.ts",
+    "token:bootstrap": "node scripts/bootstrap-token.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts && effect-tsgo diagnostics --project tsconfig.json"
   },
   "dependencies": {
-    "@yoyou/access": "workspace:*",
+    "@yoyou/access": "*",
     "effect": "^4.1.4",
     "hono": "4.13.18"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",
-    "@types/bun": "^1.4.4",
+    "@types/node": "^24.19.2",
+    "jsonc-parser": "^3.3.1",
     "wrangler": "4.162.0"
   }
 }

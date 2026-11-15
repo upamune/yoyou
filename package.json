@@ -8,10 +8,10 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "bun run --filter @yoyou/delivery-worker --filter @yoyou/api-worker build",
+    "build": "npm run build -w @yoyou/delivery-worker -w @yoyou/api-worker -w @upamune/yoyou",
     "check": "ultracite check --type-aware",
-    "configure": "bun workers/api/scripts/configure.ts",
-    "dev": "bun run --filter @yoyou/api-worker dev",
+    "configure": "node --env-file-if-exists=.env workers/api/scripts/configure.ts",
+    "dev": "npm run dev -w @yoyou/api-worker",
     "fallow": "fallow audit",
     "fix": "ultracite fix --type-aware",
     "format": "oxfmt",
@@ -20,7 +20,7 @@
     "lint": "oxlint --type-aware",
     "lint:fix": "ultracite fix --type-aware",
     "test": "vitest run",
-    "typecheck": "bun run --filter '*' typecheck"
+    "typecheck": "npm run typecheck --workspaces"
   },
   "devDependencies": {
     "@effect/tsgo": "^0.69.0",
@@ -32,5 +32,12 @@
     "typescript": "7.0.2",
     "ultracite": "8.2.1",
     "vitest": "5.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "workerd": true
   }
 }

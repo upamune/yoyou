@@ -10,7 +10,7 @@ import {
   collectInline,
   MAX_FILES,
   toFormData,
-} from "./bundle";
+} from "./bundle.ts";
 
 const write = async (root: string, file: string, content = "x") => {
   await mkdir(path.dirname(path.join(root, file)), { recursive: true });

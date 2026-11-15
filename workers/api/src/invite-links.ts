@@ -7,9 +7,9 @@
  */
 import { Effect } from "effect";
 
-import type { CreateInviteLinkBody, Role } from "./domain";
-import { BadRequest, Conflict, NotFound } from "./errors";
-import { auditStatement, batch, d1 } from "./repo";
+import type { CreateInviteLinkBody, Role } from "./domain.ts";
+import { BadRequest, Conflict, NotFound } from "./errors.ts";
+import { auditStatement, batch, d1 } from "./repo.ts";
 import {
   auditEntry,
   loadActiveSite,
@@ -17,9 +17,9 @@ import {
   requirePathRule,
   requireShare,
   siteUrl,
-} from "./sites";
-import type { RequestContext } from "./sites";
-import { generatePublicId, generateSecret, hashToken } from "./token";
+} from "./sites.ts";
+import type { RequestContext } from "./sites.ts";
+import { generatePublicId, generateSecret, hashToken } from "./token.ts";
 
 /** 期限を省いたときの有効期間。 */
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
