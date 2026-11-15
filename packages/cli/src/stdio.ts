@@ -1,7 +1,7 @@
 // Stdio / PlatformError は unstable 扱いの API。
 // @effect-diagnostics unstableApiUsage:off
 /**
- * Node / Bun の process の標準入出力を Effect の Stdio にする（MCP の stdio 用）。
+ * Node の process の標準入出力を Effect の Stdio にする（MCP の stdio 用）。
  */
 import { once } from "node:events";
 

@@ -2,8 +2,9 @@
  * npm に載せる @upamune/yoyou の中身の決まり。
  * 単体テスト（package.test.ts）と公開前の通しの確認（release-check.ts）が共有する。
  *
- * 同梱するのは `src`（テストと testing/ を除く）、`templates`、README.md、LICENSE、package.json だけ。
- * 期待する一覧はディスクから求めるので、src にモジュールが増えても書き足す必要はない。
+ * 同梱するのは束ねた CLI（dist/yoyou.js。scripts/build.ts が作る）、`templates`、README.md、LICENSE、
+ * package.json だけ。TypeScript のソースは入れない（Node は node_modules の中の TypeScript を実行しない）。
+ * 期待する一覧はディスクから求めるので、テンプレートが増えても書き足す必要はない。
  */
 import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
@@ -45,7 +46,7 @@ export const readManifest = async (): Promise<Manifest> => {
   return decodeManifest(text);
 };
 
-/** bunx は scope を除いたパッケージ名と同じ名前の bin を起動する。 */
+/** bin の名前は scope を除いたパッケージ名にする（npx はパッケージの bin が 1 つならそれを、複数ならこの名前を起動する）。 */
 export const unscopedName = (name: string): string =>
   name.slice(name.indexOf("/") + 1);
 
@@ -105,30 +106,37 @@ const listFiles = async (dir: string): Promise<string[]> => {
 const isTestOnly = (file: string): boolean =>
   file.endsWith(".test.ts") || file.startsWith("src/testing/");
 
-/** 同梱されるべきファイルの一覧（ディスクから求める）。 */
-export const expectedFiles = async (): Promise<string[]> => {
-  const [sources, templates] = await Promise.all([
-    listFiles("src"),
-    listFiles("templates"),
-  ]);
+/** CLI のソース（テストと testing/ を除く）。束ねる元で、パッケージには入れない。 */
+export const sourceFiles = async (): Promise<string[]> => {
+  const files = await listFiles("src");
 
-  return [
+  return files.filter((file) => !isTestOnly(file)).toSorted();
+};
+
+/** package.json の bin が指す、束ねた CLI（scripts/build.ts の出力）。 */
+export const BUNDLE_PATH = "dist/yoyou.js";
+
+/** 同梱されるべきファイルの一覧（テンプレートはディスクから求める）。 */
+export const expectedFiles = async (): Promise<string[]> =>
+  [
     "LICENSE",
     "README.md",
     "package.json",
-    ...sources.filter((file) => !isTestOnly(file)),
-    ...templates,
+    BUNDLE_PATH,
+    ...(await listFiles("templates")),
   ].toSorted();
-};
 
 const FORBIDDEN = [
-  { pattern: /\.test\.ts$/u, reason: "テスト" },
+  {
+    pattern: /\.ts$/u,
+    reason: "TypeScript のソース（node_modules では Node が実行しない）",
+  },
   { pattern: /(?:^|\/)testing\//u, reason: "テスト用の補助" },
   {
     pattern: /(?:^|\/)\.(?:env|dev\.vars|npmrc)/u,
     reason: "秘密を含みうる設定",
   },
-  { pattern: /(?:^|\/)(?:\.wrangler|dist|node_modules)\//u, reason: "生成物" },
+  { pattern: /(?:^|\/)(?:\.wrangler|node_modules)\//u, reason: "生成物" },
   { pattern: /\.tgz$/u, reason: "パックの成果物" },
 ] as const;
 

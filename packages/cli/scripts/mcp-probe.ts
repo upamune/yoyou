@@ -2,9 +2,14 @@
  * MCP サーバーを MCP クライアントと同じやり方（子プロセスの stdio に改行区切りの JSON-RPC）で起動し、
  * initialize と tools/list に応答するかを確かめる（release-check.ts が使う）。
  *
- * 標準出力に JSON-RPC 以外が 1 行でも出たら失敗にする。初回の bunx はインストールの経過を出すので、
+ * 標準出力に JSON-RPC 以外が 1 行でも出たら失敗にする。初回の npx はインストールの経過を出しうるので、
  * それが標準出力に混ざるとクライアントが壊れるため。
  */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+
 import { Schema } from "effect";
 
 const JsonRpcLine = Schema.fromJsonString(
@@ -72,14 +77,6 @@ const decodeLine = (line: string) => {
   }
 };
 
-/** 溜めた文字列を、改行で終わった行（空行を除く）と残りに分ける。 */
-const splitLines = (text: string) => {
-  const lines = text.split("\n");
-  const rest = lines.pop() ?? "";
-
-  return { lines: lines.filter((line) => line.trim() !== ""), rest };
-};
-
 /** 行を id ごとに記録し、応答（id 1 と 2）が揃ったかを返す。 */
 const record = (
   responses: Map<unknown, string>,
@@ -94,73 +91,87 @@ const record = (
 
 /** 標準出力を行ごとに読んで応答を集める。揃ったら stdin を閉じてサーバーを終わらせる。 */
 const collect = async (
-  stdout: ReadableStream<Uint8Array>,
+  stdout: Readable,
   done: () => void
 ): Promise<ReadonlyMap<unknown, string>> => {
   const responses = new Map<unknown, string>();
-  const decoder = new TextDecoder();
-  let rest = "";
 
-  for await (const chunk of stdout) {
-    const split = splitLines(
-      `${rest}${decoder.decode(chunk, { stream: true })}`
-    );
+  // 改行で終わらない最後の行も 1 行として読む（それも JSON-RPC であること）。
+  const lines = createInterface({
+    crlfDelay: Number.POSITIVE_INFINITY,
+    input: stdout,
+  });
 
-    ({ rest } = split);
-
-    if (record(responses, split.lines)) {
+  for await (const line of lines) {
+    if (line.trim() !== "" && record(responses, [line])) {
       done();
     }
   }
 
-  // 改行で終わらない最後の行も JSON-RPC であること。
-  record(responses, splitLines(`${rest}\n`).lines);
-
   return responses;
 };
 
-const spawnServer = (options: {
+interface ServerOptions {
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs: number;
-}) =>
-  Bun.spawn([options.command, ...options.args], {
+}
+
+/**
+ * MCP サーバーを起動する。exited は終了コード（シグナルで止まったら null）。
+ * timeoutMs を過ぎたら SIGTERM で止める。
+ */
+const spawnServer = (options: ServerOptions) => {
+  const child = spawn(options.command, [...options.args], {
     cwd: options.cwd,
     env: options.env,
-    stderr: "pipe",
-    stdin: "pipe",
-    stdout: "pipe",
+    stdio: ["pipe", "pipe", "pipe"],
     timeout: options.timeoutMs,
   });
 
-export const probeMcp = async (
-  options: Parameters<typeof spawnServer>[0]
-): Promise<McpProbe> => {
-  const child = spawnServer(options);
+  const stderr: Buffer[] = [];
 
-  await Promise.resolve(child.stdin.write(INPUT));
-  await Promise.resolve(child.stdin.flush());
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr.push(chunk);
+  });
+
+  const exited = (async () => {
+    await once(child, "close");
+
+    return child.exitCode;
+  })();
+
+  return {
+    child,
+    exited,
+    stderr: () => Buffer.concat(stderr).toString("utf-8"),
+  };
+};
+
+export const probeMcp = async (options: ServerOptions): Promise<McpProbe> => {
+  const server = spawnServer(options);
+  const { child } = server;
+
+  child.stdin.write(INPUT);
 
   let responses: ReadonlyMap<unknown, string> = new Map();
 
   try {
     responses = await collect(child.stdout, () => {
-      void child.stdin.end();
+      child.stdin.end();
     });
   } catch (error) {
     child.kill();
     throw error;
   }
 
-  const code = await child.exited;
+  const code = await server.exited;
 
   if (code !== 0) {
-    const stderr = await new Response(child.stderr).text();
-
     throw new Error(
-      `MCP サーバーが終了コード ${code} で終わりました\n${stderr}`
+      `MCP サーバーが終了コード ${String(code)} で終わりました\n${server.stderr()}`
     );
   }
 

@@ -14,8 +14,8 @@ import path from "node:path";
 
 import { Data, Effect, Schema } from "effect";
 
-import { readTextIfExists } from "./files";
-import { VERSION } from "./version";
+import { readTextIfExists } from "./files.ts";
+import { VERSION } from "./version.ts";
 
 export class InitError extends Data.TaggedError("InitError")<{
   readonly message: string;
@@ -35,12 +35,13 @@ const MCP_FILE = ".mcp.json";
 const MCP_SERVER_NAME = "yoyou";
 
 /**
- * .mcp.json に書く yoyou の MCP サーバー。npm の @upamune/yoyou を bunx で起動する。
+ * .mcp.json に書く yoyou の MCP サーバー。npm の @upamune/yoyou を npx で起動する
+ * （-y で、初回の取得の確認を出さない）。
  * 版を固定して、置いたスキルの内容とサーバーがずれないようにする（更新は init --force）。
  */
 export const MCP_SERVER_ENTRY = {
-  args: [`@upamune/yoyou@${VERSION}`, "mcp"],
-  command: "bunx",
+  args: ["-y", `@upamune/yoyou@${VERSION}`, "mcp"],
+  command: "npx",
 } as const;
 
 export interface InitResult {

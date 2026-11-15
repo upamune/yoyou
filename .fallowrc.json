@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
+  "entry": ["packages/cli/src/cli.ts"],
   "ignoreDependencies": ["@effect/language-service"],
   "ignoreExports": [
     { "file": "packages/client/src/index.ts", "exports": ["default"] }
