@@ -374,7 +374,11 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
         c,
         decode(FileId)(c.req.param("id")).pipe(
           Effect.flatMap((id) =>
-            serveFile(ctxOf(c), id, c.req.header("If-None-Match"))
+            serveFile(ctxOf(c), id, {
+              ifNoneMatch: c.req.header("If-None-Match"),
+              ifRange: c.req.header("If-Range"),
+              range: c.req.header("Range"),
+            })
           )
         )
       )

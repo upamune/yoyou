@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Visibility } from "../domain";
 import {
   checkUploadLength,
+  parseRange,
   sanitizeContentType,
   sanitizeFileName,
 } from "./files";
@@ -136,5 +137,50 @@ describe(checkUploadLength, () => {
     expect(Exit.isSuccess(Effect.runSyncExit(checkUploadLength(header)))).toBe(
       accepted
     );
+  });
+});
+
+const range = (start: number, end: number) => ({
+  end,
+  kind: "range",
+  start,
+});
+
+describe(parseRange, () => {
+  it.each([
+    ["bytes=0-3", 10, range(0, 3)],
+    ["bytes=4-", 10, range(4, 9)],
+    ["bytes=-3", 10, range(7, 9)],
+    ["bytes=-100", 10, range(0, 9)],
+    ["bytes=5-100", 10, range(5, 9)],
+    ["  bytes=1-2  ", 10, range(1, 2)],
+    ["bytes = 1 - 2", 10, range(1, 2)],
+    ["BYTES=1-2", 10, range(1, 2)],
+  ])("%s (size %d) → 範囲", (header, size, expected) => {
+    expect(parseRange(header, size)).toStrictEqual(expected);
+  });
+
+  it.each([
+    ["bytes=10-", 10],
+    ["bytes=10-12", 10],
+    ["bytes=-0", 10],
+    ["bytes=0-", 0],
+    ["bytes=-5", 0],
+  ])("%s (size %d) → 満たせない", (header, size) => {
+    expect(parseRange(header, size)).toStrictEqual({ kind: "unsatisfiable" });
+  });
+
+  it.each([
+    undefined,
+    "",
+    "bytes=0-1,5-6",
+    "garbage",
+    "bytes=",
+    "bytes=-",
+    "bytes=a-b",
+    "items=0-1",
+    "bytes=5-2",
+  ])("%s は無視する", (header) => {
+    expect(parseRange(header, 10)).toStrictEqual({ kind: "none" });
   });
 });
