@@ -32,8 +32,12 @@
       "bin": {
         "yoyou": "./src/cli.ts",
       },
+      "dependencies": {
+        "effect": "^4.1.4",
+      },
       "devDependencies": {
         "@types/bun": "^1.4.4",
+        "wrangler": "4.162.0",
       },
     },
     "workers/api": {

@@ -18,7 +18,7 @@ Shopify の社内基盤 Quick の体験（デプロイの手軽さと、サイ�
 | `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決する |
 | `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API（[docs/PLATFORM.md](docs/PLATFORM.md)） |
 | `packages/access` | Cloudflare Access の JWT 検証（配信 Worker と API Worker で共有） |
-| `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` など） |
+| `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init`）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |
 
 ## 前提
 
@@ -51,8 +51,18 @@ bun run token:bootstrap -- --email you@example.com
 ```
 
 トークンの平文は手元で生成して一度だけ表示し、D1 にはハッシュだけを保存する。
-2 本目以降（エージェント用など）は、このトークンで `POST /v1/tokens` から発行する。
+2 本目以降（エージェント用など）は、このトークンで `POST /v1/tokens`（MCP なら `issue_token`）から発行する。
 管理 API の一覧は [docs/API.md](docs/API.md)。
+
+## 使う
+
+```bash
+yoyou login --api https://api.<BASE_DOMAIN>    # トークンを ~/.config/yoyou/config.json に保存
+yoyou deploy ./site lunch                       # → https://lunch.<BASE_DOMAIN>/
+yoyou init                                      # エージェント用のスキルと .mcp.json を置く
+```
+
+環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細は [docs/CLI.md](docs/CLI.md)。
 
 ## 開発
 

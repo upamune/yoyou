@@ -1,0 +1,106 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { initProject, MCP_SERVER_ENTRY } from "./init";
+
+const SKILL = path.join(".claude", "skills", "yoyou", "SKILL.md");
+const REFERENCE = path.join(".claude", "skills", "yoyou", "platform-api.md");
+
+interface McpJson {
+  readonly mcpServers: Readonly<Record<string, { readonly command: string }>>;
+  readonly x?: number;
+}
+
+describe(initProject, () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), "yoyou-init-"));
+  });
+
+  afterEach(async () => {
+    await rm(root, { force: true, recursive: true });
+  });
+
+  const init = async (force = false) =>
+    await Effect.runPromise(initProject(root, { force }));
+
+  /** .mcp.json の中身が、この値を 2 スペースで整形したものと一致するか。 */
+  const expectMcpJson = async (expected: McpJson) => {
+    await expect(readFile(path.join(root, ".mcp.json"), "utf-8")).resolves.toBe(
+      `${JSON.stringify(expected, null, 2)}\n`
+    );
+  };
+
+  it("スキルと .mcp.json を置く", async () => {
+    const result = await init();
+
+    expect(result.created).toStrictEqual([SKILL, REFERENCE, ".mcp.json"]);
+
+    const skill = await readFile(path.join(root, SKILL), "utf-8");
+
+    expect(skill).toMatch(/^---\nname: yoyou\ndescription: /u);
+    await expectMcpJson({ mcpServers: { yoyou: MCP_SERVER_ENTRY } });
+  });
+
+  it(".mcp.json にトークンや URL を書かない", async () => {
+    await init();
+
+    const text = await readFile(path.join(root, ".mcp.json"), "utf-8");
+
+    expect(text).not.toMatch(/token|https?:\/\//iu);
+  });
+
+  it("既存の .mcp.json の他のサーバーは残す", async () => {
+    await writeFile(
+      path.join(root, ".mcp.json"),
+      JSON.stringify({ mcpServers: { other: { command: "other" } }, x: 1 })
+    );
+
+    const result = await init();
+
+    expect(result.updated).toStrictEqual([".mcp.json"]);
+    await expectMcpJson({
+      mcpServers: { other: { command: "other" }, yoyou: MCP_SERVER_ENTRY },
+      x: 1,
+    });
+  });
+
+  it("2 回目は何も変えず、手を入れたファイルは --force でだけ置き換える", async () => {
+    await init();
+    await writeFile(path.join(root, SKILL), "edited");
+
+    const again = await init();
+
+    expect(again).toMatchObject({
+      created: [],
+      skipped: [SKILL],
+      unchanged: [REFERENCE, ".mcp.json"],
+    });
+    await expect(readFile(path.join(root, SKILL), "utf-8")).resolves.toBe(
+      "edited"
+    );
+
+    const forced = await init(true);
+
+    expect(forced.updated).toContain(SKILL);
+    await expect(readFile(path.join(root, SKILL), "utf-8")).resolves.not.toBe(
+      "edited"
+    );
+  });
+
+  it("壊れた .mcp.json は変えずにエラーにする", async () => {
+    await writeFile(path.join(root, ".mcp.json"), "{broken");
+
+    await expect(
+      Effect.runPromise(Effect.flip(initProject(root, { force: true })))
+    ).resolves.toMatchObject({ _tag: "InitError" });
+    await expect(readFile(path.join(root, ".mcp.json"), "utf-8")).resolves.toBe(
+      "{broken"
+    );
+  });
+});

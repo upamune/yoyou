@@ -191,7 +191,7 @@ const res = await quick.ai.chat([
 
 - DB API の互換度：本家の `quick.db` 互換 API をそのまま名乗るか、自前命名にするか
 - Warehouse 対応の要否（初期スコープから外すか）
-- エージェント向け IF の主系統：CLI / MCP / 両方
+- ~~エージェント向け IF の主系統：CLI / MCP / 両方~~ → 両方を同じパッケージで提供（`yoyou` CLI と `yoyou mcp`。[CLI.md](CLI.md)）
 
 ## 5. 決定済みリソース
 

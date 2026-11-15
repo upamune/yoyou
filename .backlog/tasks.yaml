@@ -165,7 +165,7 @@ tasks:
   - id: task_007
     title: "CLI: deploy / init コマンドの実装"
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -188,11 +188,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T03:34:09.453Z
-    updated_at: 2026-11-15T03:34:09.453Z
+    updated_at: 2026-11-15T06:15:21.792Z
   - id: task_008
     title: MCP サーバー（エージェント向け IF）
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -215,7 +215,7 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T03:34:09.887Z
-    updated_at: 2026-11-15T03:34:09.887Z
+    updated_at: 2026-11-15T06:15:22.623Z
   - id: task_009
     title: セットアップ手順の整備（R2 / D1 作成、Access 設定、デプロイ）と README 拡充
     source_links: []

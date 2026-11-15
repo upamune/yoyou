@@ -28,7 +28,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["workers/api/src/errors.ts"],
+      files: ["workers/api/src/errors.ts", "packages/cli/src/errors.ts"],
       rules: {
         // AppError の各タグ（Data.TaggedError のクラス）を 1 か所にまとめる。
         "max-classes-per-file": "off",

@@ -66,7 +66,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
   `?activate=false` ならアップロードだけ行い、`/rev/<n>/` でプレビューできる
 - Content-Type は拡張子から決める。`..`・空セグメント・制御文字を含むパスは 400
 - サイト直下の `rev/`（プレビュー）と `_yoyou/`（ログイン導線）以下は配信 Worker が使うため置けない（400）
-- 上限: 1 回 900 ファイル、1 ファイル 25MiB（Workers の 1 リクエストの上限による）
+- 上限: 1 回 900 ファイル、1 ファイル 25MiB。本文全体は Workers のリクエスト本体の上限（100MB）に収める（CLI は合計 95MB で断る）
 
 応答例:
 
