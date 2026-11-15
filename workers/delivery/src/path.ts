@@ -15,7 +15,7 @@ const CONTROL_CHARACTER = /\p{Cc}/u;
 /** 旧リビジョンのプレビュー（/rev/<n>/）。管理 API がサイト直下の rev/ を予約している。 */
 const PREVIEW_DIRECTORY = "rev";
 
-/** 配信 Worker 自身が使う経路（ログイン・ログアウト）。管理 API がサイト直下の _yoyou/ を予約している。 */
+/** 配信 Worker 自身が使う経路（ログイン・ログアウト・同梱クライアント）。管理 API がサイト直下の _yoyou/ を予約している。 */
 const SYSTEM_DIRECTORY = "_yoyou";
 
 const REVISION_PATTERN = /^[1-9]\d{0,8}$/u;
@@ -89,7 +89,9 @@ export type Route =
   /** /_yoyou/auth（Access を掛けるパス。通過したら Cookie を発行して元のページへ戻る）。 */
   | { readonly kind: "auth" }
   /** /_yoyou/logout（このホストの Cookie を消して Access からもログアウトする）。 */
-  | { readonly kind: "logout" };
+  | { readonly kind: "logout" }
+  /** /_yoyou/client.js（同梱クライアント。どのサイトでも同じ中身）。 */
+  | { readonly kind: "client" };
 
 const parsePreview = (rest: readonly string[]): Route | null => {
   const [revision, ...inner] = rest;
@@ -107,6 +109,7 @@ const parsePreview = (rest: readonly string[]): Route | null => {
 
 const SYSTEM_ROUTES: ReadonlyMap<string, Route> = new Map([
   ["auth", { kind: "auth" }],
+  ["client.js", { kind: "client" }],
   ["login", { kind: "login" }],
   ["logout", { kind: "logout" }],
 ]);

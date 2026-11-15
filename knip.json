@@ -6,7 +6,11 @@
       "project": ["src/**/*.ts"]
     },
     "packages/cli": {
-      "project": ["src/**/*.ts"]
+      "project": ["src/**/*.ts", "scripts/**/*.ts"]
+    },
+    "packages/client": {
+      "ignoreIssues": { "src/index.ts": ["duplicates"] },
+      "project": ["src/**/*.ts", "scripts/**/*.ts"]
     },
     "workers/api": {
       "entry": ["scripts/*.ts", "src/testing/worker.ts"],

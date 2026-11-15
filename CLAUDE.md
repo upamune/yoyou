@@ -18,5 +18,7 @@ Shopify Quick の体験を Cloudflare（Workers / R2 / D1 / Access）に再構�
   カスタムバックエンド・cron は提供しない
 - デプロイは「フォルダを投げる」体験を崩さない（ビルド・設定ファイルをサイト側に要求しない）
 - 業務処理と副作用は Effect を返す。`Effect.runPromise` は handler などの境界に置く。
-  外部入力は Effect Schema で検証する
-- 生成ファイル（`dist/`、`.wrangler/`）はコミットしない
+  外部入力は Effect Schema で検証する。例外はサイトに配る `packages/client`
+  （依存なしのブラウザ向けライブラリなので Promise で書く）
+- 生成ファイル（`dist/`、`.wrangler/`）はコミットしない。例外は配信 Worker に束ねる
+  `workers/delivery/src/client-script.generated.ts`（鮮度はテストで守る）

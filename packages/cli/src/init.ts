@@ -2,6 +2,7 @@
  * `yoyou init`: プロジェクトに yoyou のスキルと MCP の定義を置く（SPEC 1.4 / 2）。
  *
  * - .claude/skills/yoyou/: エージェントが yoyou の API を使うためのスキル
+ *   （ページからプラットフォーム API を呼ぶ同梱クライアント /_yoyou/client.js の使い方を含む）
  * - .mcp.json: yoyou の MCP サーバー（`yoyou mcp`）の定義。既存の他のサーバーは残す
  *
  * どちらにもトークンや URL は書かない（コミットされうる場所なので）。
@@ -22,7 +23,13 @@ export class InitError extends Data.TaggedError("InitError")<{
 
 const TEMPLATE_DIR = path.resolve(import.meta.dirname, "../templates");
 
-const SKILL_FILES = ["SKILL.md", "platform-api.md"] as const;
+/** init が置くスキルのファイル（公開前チェックの scripts/release-check.ts も使う）。 */
+export const SKILL_FILES = [
+  "SKILL.md",
+  "client.md",
+  "platform-api.md",
+] as const;
+
 const SKILL_DIR = path.join(".claude", "skills", "yoyou");
 const MCP_FILE = ".mcp.json";
 const MCP_SERVER_NAME = "yoyou";

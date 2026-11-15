@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initProject, MCP_SERVER_ENTRY } from "./init";
 
 const SKILL = path.join(".claude", "skills", "yoyou", "SKILL.md");
+const CLIENT = path.join(".claude", "skills", "yoyou", "client.md");
 const REFERENCE = path.join(".claude", "skills", "yoyou", "platform-api.md");
 
 interface McpJson {
@@ -39,7 +40,12 @@ describe(initProject, () => {
   it("スキルと .mcp.json を置く", async () => {
     const result = await init();
 
-    expect(result.created).toStrictEqual([SKILL, REFERENCE, ".mcp.json"]);
+    expect(result.created).toStrictEqual([
+      SKILL,
+      CLIENT,
+      REFERENCE,
+      ".mcp.json",
+    ]);
 
     const skill = await readFile(path.join(root, SKILL), "utf-8");
 
@@ -79,7 +85,7 @@ describe(initProject, () => {
     expect(again).toMatchObject({
       created: [],
       skipped: [SKILL],
-      unchanged: [REFERENCE, ".mcp.json"],
+      unchanged: [CLIENT, REFERENCE, ".mcp.json"],
     });
     await expect(readFile(path.join(root, SKILL), "utf-8")).resolves.toBe(
       "edited"

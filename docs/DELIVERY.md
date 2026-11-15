@@ -13,6 +13,7 @@ D1 の公開範囲と招待で閲覧を判定してから R2 のファイルを�
 | `/_yoyou/login?next=<path>` | ログインの入口（後述。Access は掛けない） |
 | `/_yoyou/auth?next=<path>&state=<state>` | Access を掛けるパス。入口から送られてくる（後述） |
 | `/_yoyou/logout` | ログアウト（後述） |
+| `/_yoyou/client.js` | 同梱クライアント（[PLATFORM.md](PLATFORM.md) の「同梱クライアント」）。どのサイトでも同じ中身で、D1 を引かずに返す（`ETag` / `Cache-Control: public, max-age=300`、`If-None-Match` が一致すれば 304） |
 
 `rev/` と `_yoyou/` はサイト直下で予約していて、管理 API はその下にファイルを置かせない。
 

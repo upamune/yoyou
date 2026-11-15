@@ -1,6 +1,6 @@
 ---
 name: yoyou
-description: yoyou（Cloudflare 上の小さなホスティング基盤）にサイトを作って公開する。HTML / CSS / JS のフォルダをデプロイすると https://<site>.<ドメイン>/ の URL が返る。サイトの作成・デプロイ・公開範囲の変更・招待、ページから使う DB / ファイル保存 / 閲覧者情報（Identity）の API を使うときに読む。Use when building, deploying, or sharing a site on yoyou.
+description: yoyou（Cloudflare 上の小さなホスティング基盤）にサイトを作って公開する。HTML / CSS / JS のフォルダをデプロイすると https://<site>.<ドメイン>/ の URL が返る。サイトの作成・デプロイ・公開範囲の変更・招待、ページから使う DB / ファイル保存 / AI / Warehouse / WebSocket / 閲覧者情報（Identity）の API（同梱クライアント /_yoyou/client.js）を使うときに読む。Use when building, deploying, or sharing a site on yoyou.
 ---
 
 # yoyou でサイトを作って公開する
@@ -13,8 +13,9 @@ yoyou は「フォルダを投げると URL が返る」ホスティング基盤
 
 1. サイト用のフォルダを作り、`index.html` を置く（例: `site/index.html`）
    - フレームワークやビルドは使わない。ライブラリが要るなら CDN から ES モジュールで読む
-   - データの保存・ファイルのアップロード・閲覧者の情報が要るなら、ページの JS から
-     プラットフォーム API を相対パスで呼ぶ（[platform-api.md](platform-api.md)）
+   - データの保存・ファイルのアップロード・AI・リアルタイム通信・閲覧者の情報が要るなら、
+     同梱クライアントを `<script type="module">` で `import { yoyou } from "/_yoyou/client.js"` して
+     プラットフォーム API を呼ぶ（[client.md](client.md)）。生の `fetch` で呼ぶ書き方は [platform-api.md](platform-api.md)
 2. デプロイする
    - MCP の `deploy` ツール: `{ "site": "lunch", "directory": "site" }`
    - または CLI: `yoyou deploy site lunch`
