@@ -191,6 +191,8 @@ bunx wrangler deploy --config wrangler.local.jsonc
 cd ../delivery && bunx wrangler deploy --config wrangler.local.jsonc
 ```
 
+マイグレーションは Worker を更新する前に当てる（新しい Worker は新しい表を前提にする。[COST.md](COST.md) の「更新するときの注意」）。
+
 ## うまく動かないとき
 
 | 症状 | 見るところ |
