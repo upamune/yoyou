@@ -15,7 +15,8 @@
 | Worker | `yoyou-delivery` | 配信。ルート `*.example.com/*` |
 | Worker | `yoyou-api` | 管理 API（`api.example.com/*`）とプラットフォーム API（`*.example.com/_yoyou/api/*`）。Durable Objects（WebSocket・Warehouse・回数の上限）と Workers AI を使う |
 | Access アプリケーション | 任意（例: `yoyou login`） | ログインのパス `*.example.com/_yoyou/auth` だけに掛ける |
-| Access アプリケーション（任意） | 任意（例: `yoyou admin`） | 管理セッションの交換 `api.example.com/v1/session` に掛ける（手順 8。管理 Web UI から管理 API を使うとき） |
+| Worker（任意） | `yoyou-admin` | 管理 Web UI（`apps/admin`）。ルート `admin.example.com/*`。`/api/*` を `yoyou-api` へサービスバインディングで中継する（手順 9） |
+| Access アプリケーション（任意） | 任意（例: `yoyou admin`） | 管理 Web UI のホスト `admin.example.com` 全体と、管理セッションの交換 `api.example.com/v1/session` に掛ける（手順 8・9） |
 
 個人値（ドメイン・D1 の ID・Access の値）はリポジトリの `wrangler.jsonc` に書かない。
 `.env` に書き、`npm run configure` で各 Worker の `wrangler.local.jsonc` を作ってデプロイに使う。
@@ -61,7 +62,7 @@ Worker のルートが動くには、そのホスト名がプロキシ済みの 
 `100::` はどこにも届かないダミーのアドレスで、リクエストは Worker が返すのでオリジンは要らない。
 
 同じゾーンの `www.example.com` などで別のサイトを動かしているなら注意する。配信 Worker のルート
-`*.example.com/*` がそのホストも拾い、yoyou の予約名（`www` / `api`）は 404 を返す。
+`*.example.com/*` がそのホストも拾い、yoyou の予約名（`www` / `api` / `admin`）は 404 を返す。
 そのホストだけ Worker を外すルート（Worker を「なし」にした `www.example.com/*`）を足すか、
 `BASE_DOMAIN` を別のゾーンにする。
 
@@ -120,7 +121,7 @@ $EDITOR .env
 npm run configure
 ```
 
-`workers/api/wrangler.local.jsonc` と `workers/delivery/wrangler.local.jsonc` ができる。
+`workers/api/wrangler.local.jsonc` と `workers/delivery/wrangler.local.jsonc`（と、管理 Web UI の `apps/admin/wrangler.local.jsonc`）ができる。
 リポジトリの `wrangler.jsonc` に、`database_id`・`vars`・`routes` を差し込み、`workers_dev` を止めたもの。
 `.env` を直したら `npm run configure` で作り直す。
 
@@ -239,8 +240,65 @@ cd workers/api && npx wrangler deploy --config wrangler.local.jsonc
   権限のセッションを得る。Access のポリシーは「交換できる人」を絞るために使う
 - サイトのログイン用のアプリとは AUD を分ける（サイトを見るためにログインした JWT を、管理の交換に使わせない）。
   `ADMIN_ACCESS_AUD` が `ACCESS_AUD` と重なっていると `npm run configure` はエラーにし、API Worker も交換を 503 にする
-- 管理 Web UI そのものは次の段階で用意する。それまでは、Access を通したブラウザから `POST /v1/session` を
-  呼ぶとトークンが返ることで確かめられる
+- ブラウザで管理するなら、続けて手順 9 で管理 Web UI をデプロイする。Access を通したブラウザから
+  `POST https://api.example.com/v1/session` を呼んでトークンが返れば、ここまでは動いている
+
+## 9. 管理 Web UI をデプロイする（任意）
+
+`https://admin.example.com/` で、サイト・リビジョン・公開範囲・招待・招待リンク・トークン・監査ログを扱う
+管理画面（`apps/admin`）を動かす。手順 8 の管理セッションを使うので、先に手順 8 を済ませる。
+
+管理画面は Access のログインだけで使う（トークンを貼る手順は無い）。ページを開くと、管理画面の Worker が
+`/api/v1/session` を API Worker に中継し、Access の JWT を 15 分の管理トークンに換える。以後の呼び出しも同じオリジンの
+`/api/v1/*` を通るので、API Worker に CORS は付けない（[API.md](API.md) の「管理 Web UI からの呼び出し」）。
+
+1. 手順 8 で作った管理用の Access アプリケーション（例: `yoyou admin`）を開き、Public hostname を足す
+
+   | 項目 | 値 |
+   | --- | --- |
+   | Public hostname（追加） | Subdomain `admin`、Domain `example.com`、Path は空（ホスト全体） |
+
+   同じアプリに足すので AUD は変わらず、`ADMIN_ACCESS_AUD` もそのままでよい。管理画面を別の Access アプリにしたなら、
+   そのアプリの AUD を `ADMIN_ACCESS_AUD` にカンマ区切りで足して `npm run configure` し、API Worker をデプロイし直す
+   （サイトのログイン用の `ACCESS_AUD` とは重ねない）
+
+2. ビルドしてデプロイする（`npm run configure` が `apps/admin/wrangler.local.jsonc` にルート `admin.example.com/*` を書く）
+
+   ```bash
+   npm run configure
+   cd apps/admin
+   npx vite build
+   npx wrangler deploy --config wrangler.local.jsonc
+   cd ../..
+   ```
+
+   - 静的アセット（`dist/`）は Workers の静的アセットとして配り、`/api/*` だけを Worker が受けて
+     サービスバインディング（`API` → `yoyou-api`）で API Worker に渡す。API Worker を先にデプロイしておく
+   - ルート `admin.example.com/*` は配信 Worker の `*.example.com/*` より具体的なので、こちらが優先される。
+     `admin` はサイト名に使えない予約名（配信 Worker も `admin.` をサイトとして扱わない）
+   - DNS は手順 2 のワイルドカードのレコードで足りる
+
+3. `https://admin.example.com/` を開く。Access のログインのあと、左下に自分のメールアドレスが出れば使える。
+   `ADMIN_EMAILS` に入っていない人は「editor として招待されたサイト」だけが一覧に出て、トークンと監査ログは出ない
+
+- 管理画面のホストは Access がホスト全体を守る。中継は同じオリジン（`Origin` / `Sec-Fetch-Site`）からの呼び出しだけを通し、
+  別のサイトのページからの `POST /api/v1/session` などは 403 にする（Access の Cookie は別サイトからの fetch にも付くため）
+- 応答には CSP（`script-src 'self'`、`connect-src 'self'`、`frame-ancestors 'none'` など）を付ける（`apps/admin/public/_headers`）
+- 更新は `git pull` のあと同じ `npx vite build` と `npx wrangler deploy --config wrangler.local.jsonc` を繰り返す
+
+### 手元で動かす
+
+手元には Access が無いので、手元の API Worker に発行した admin の API トークンを `YOYOU_DEV_TOKEN` で渡す。
+Vite の開発サーバが `POST /api/v1/session` を受けて、そのトークンを管理セッションの形で返す（開発時だけ。ビルドには入らない）。
+
+```bash
+# 手元の API Worker（CLI.md の「手元の API Worker を相手に動かす」）を http://localhost:8787 で動かしておく
+cd apps/admin
+YOYOU_DEV_TOKEN='<手元の admin トークン>' npx vite     # http://localhost:5173
+```
+
+API Worker の URL が違うなら `YOYOU_API_URL` で渡す。手元の API Worker の AI は Cloudflare へのログインが要るので、
+ログインせずに試すなら `wrangler.jsonc` から `ai` を外した設定で `wrangler dev` する。
 
 ## 更新するとき
 
@@ -252,7 +310,12 @@ cd workers/api
 npx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
 npx wrangler deploy --config wrangler.local.jsonc
 cd ../delivery && npx wrangler deploy --config wrangler.local.jsonc
+cd ../../apps/admin && npx vite build && npx wrangler deploy --config wrangler.local.jsonc   # 管理 Web UI を使っているとき
 ```
+
+サイト名 `admin` は管理 Web UI のための予約名になった。前から `admin` という名前のサイトがあるなら、
+そのサイトは配信されなくなり、デプロイと作成もできない（閲覧と `DELETE /v1/sites/admin` での削除はできる）。
+中身を別の名前のサイトへデプロイし直してから消す。
 
 マイグレーションは Worker を更新する前に当てる（新しい Worker は新しい表を前提にする。[COST.md](COST.md) の「更新するときの注意」）。
 
@@ -268,6 +331,8 @@ cd ../delivery && npx wrangler deploy --config wrangler.local.jsonc
 | AI の API が 503 | `AI_MODEL` が空になっていないか。`provider: "ollama"` なら、Secret の `OLLAMA_API_KEY` を入れたか（`npx wrangler secret list --config wrangler.local.jsonc`）、`OLLAMA_MODEL` / `OLLAMA_MODELS` が空でないか |
 | 招待リンクを開くと Access の画面で止まる | 手順 3 の Access のポリシーに、リンクを受け取った人のアドレス（かドメイン）が入っているか |
 | `POST /v1/session` が 503 / 401 | 503 は `ADMIN_ACCESS_AUD` が空。401 は Access のアプリ（手順 8）が `api.example.com/v1/session` に掛かっていない（`Cf-Access-Jwt-Assertion` が届かない）か、AUD が違う |
+| 管理画面が「管理セッションを始められませんでした」 | 503 なら手順 8 の `ADMIN_ACCESS_AUD` が空。401 なら管理画面のホスト（`admin.example.com`）が `ADMIN_ACCESS_AUD` の Access アプリに入っていない（手順 9-1）。それ以外は API Worker が先にデプロイされているか、`apps/admin/wrangler.jsonc` の `services` が `yoyou-api` を指しているか |
+| 管理画面の API が 403 `Forbidden`（別のオリジン） | ブラウザの拡張などが `Origin` を書き換えていないか。管理画面は同じオリジンからの呼び出しだけを中継する |
 | `provider: "ollama"` が 502 | キーが正しいか、モデル名が `https://ollama.com/api/tags` にあるか（`npx wrangler tail yoyou-api` に `upstream error ollama.chat status ...` が出る） |
 
 ログアウトは `https://<site>.example.com/_yoyou/logout`（そのホストの yoyou の Cookie を消し、Access からもログアウトする）。
