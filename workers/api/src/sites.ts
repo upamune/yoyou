@@ -413,11 +413,20 @@ const ensureFinished = (
         Effect.andThen(Effect.fail(siteBeingDeleted(site)))
       );
 
-/** リビジョンの保持数（REVISION_RETENTION）。0・空・不正なら null（無制限）。 */
-const revisionRetention = (env: Bindings): number | null => {
-  const parsed = Number(env.REVISION_RETENTION?.trim() ?? "");
+/** リビジョンの保持数の既定値（REVISION_RETENTION 未設定のとき）。 */
+const DEFAULT_REVISION_RETENTION = 30;
 
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+/** リビジョンの保持数（REVISION_RETENTION）。未設定・空・不正なら既定の30件、0 なら null（無制限）。 */
+const revisionRetention = (env: Bindings): number | null => {
+  const raw = env.REVISION_RETENTION?.trim();
+
+  if (raw === undefined || raw === "") return DEFAULT_REVISION_RETENTION;
+
+  const parsed = Number(raw);
+
+  if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_REVISION_RETENTION;
+
+  return parsed === 0 ? null : parsed;
 };
 
 /**

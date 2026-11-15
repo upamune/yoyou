@@ -68,7 +68,7 @@
   // 0 で数えない。空なら既定値（docs/PLATFORM.md）。
   //
   // REVISION_RETENTION はリビジョンの保持数。デプロイのたびに新しい ready のリビジョンをこの数だけ残し、
-  // それより古いもの（現行を除く）のスナップショットを R2 から消す。0 で無制限（docs/API.md）。
+  // それより古いもの（現行を除く）のスナップショットを R2 から消す。既定は 30。0 で無制限（docs/API.md）。
   "vars": {
     "ACCESS_AUD": "",
     "ACCESS_TEAM_DOMAIN": "",
@@ -84,7 +84,7 @@
     "RATE_LIMIT_FILES_VIEWER": "600",
     "RATE_LIMIT_WAREHOUSE_SITE": "3000",
     "RATE_LIMIT_WAREHOUSE_VIEWER": "300",
-    "REVISION_RETENTION": "0",
+    "REVISION_RETENTION": "30",
   },
   "workers_dev": true,
 }

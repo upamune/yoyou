@@ -540,15 +540,27 @@ describe("yoyou-api", () => {
       await expect(snapshotKeys(1)).resolves.toBe(2);
     });
 
-    it("0・空・不正なら無制限（何も消さない）", async () => {
+    it("0 なら無制限（何も消さない）", async () => {
       const token = await tokenFor();
 
       await deployKeeping(token, "v1", "0");
-      await deployKeeping(token, "v2", "");
-      await deployKeeping(token, "v3", "x");
-      await deployKeeping(token, "v4", "1.5");
+      await deployKeeping(token, "v2", "0");
+      await deployKeeping(token, "v3", "0");
+      await deployKeeping(token, "v4", "0");
 
       await expect(revisionNumbers()).resolves.toStrictEqual([1, 2, 3, 4]);
+    });
+
+    it("未設定・空・不正なら既定の30件を残す", async () => {
+      const token = await tokenFor();
+
+      for (let i = 1; i <= 31; i++) {
+        await deployTo("lunch", token, { "index.html": `v${i}` });
+      }
+
+      await expect(revisionNumbers()).resolves.toStrictEqual(
+        Array.from({ length: 30 }, (_, i) => i + 2)
+      );
     });
 
     it("付け替え先が ready でなければ現行ポインタは動かない（片付けと前後しても食い違わない）", async () => {

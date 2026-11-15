@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 ## リビジョンの保持
 
 API Worker の vars の `REVISION_RETENTION`（0 以上の整数。`.env` に書いて `bun run configure`）で、
-デプロイのたびに残すリビジョンの数を決める。既定の `0` は無制限（何も消さない）。
+デプロイのたびに残すリビジョンの数を決める。既定は `30`。`0` で無制限（何も消さない）。
 
 - 新しい `ready` のリビジョンを N 件と、現行ポインタのリビジョンを残す。それより古い `ready` / `failed` の
   スナップショットを R2 から消し、リビジョンの行も消す（監査ログに `revision.prune`）
