@@ -13,6 +13,7 @@ import {
 import type { Principal } from "./token";
 
 const principal = (scopes: Principal["scopes"]): Principal => ({
+  kind: "api",
   name: "t",
   namespaces: [],
   ownerEmail: null,

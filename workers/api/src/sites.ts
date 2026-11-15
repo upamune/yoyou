@@ -4,6 +4,7 @@ import type { Schema } from "effect";
 import { requireScope } from "./auth";
 import type { Role, Visibility } from "./domain";
 import { Conflict, Forbidden, NotFound } from "./errors";
+import type { AppError } from "./errors";
 import type { Limiter } from "./objects/limiter";
 import type { Room } from "./objects/room";
 import type { Warehouse } from "./objects/warehouse";
@@ -13,9 +14,12 @@ import {
   auditStatement,
   batch,
   deleteInvitationStatement,
+  deletePathInvitationsOfRuleStatement,
+  deletePathInvitationStatement,
   deleteRetiredRevisionStatement,
   deletePathRuleStatement,
   findInvitationRole,
+  findPathRule,
   findPreviousReadyRevision,
   findRevision,
   findSite,
@@ -31,9 +35,10 @@ import {
   setCurrentRevisionStatement,
   setVisibilityStatement,
   upsertInvitationStatement,
+  upsertPathInvitationStatement,
   upsertPathRuleStatement,
 } from "./repo";
-import type { AuditDetail, SiteRow } from "./repo";
+import type { AuditDetail, PathRuleRow, SiteRow } from "./repo";
 import {
   deletePointer,
   deleteSnapshot,
@@ -52,6 +57,13 @@ export interface Bindings {
   readonly ACCESS_TEAM_DOMAIN?: string;
   /** Access アプリケーションの AUD タグ（カンマ区切りで複数可）。 */
   readonly ACCESS_AUD?: string;
+  /**
+   * 管理セッション（POST /v1/session）: 管理用の Access アプリの AUD タグ（カンマ区切りで複数可）。
+   * 空なら管理セッションは 503。サイトのログイン用（ACCESS_AUD）とは別のアプリにする。
+   */
+  readonly ADMIN_ACCESS_AUD?: string;
+  /** 管理セッション: admin の権限を与えるメールアドレス（カンマ区切り）。それ以外は deploy ＋ @invited。 */
+  readonly ADMIN_EMAILS?: string;
   /** AI: Workers AI のバインディング。無ければ AI は 503。 */
   readonly AI?: AiBinding;
   /** AI: 使うモデル（例: @cf/meta/llama-3.3-70b-instruct-fp8-fast）。空なら AI は 503。 */
@@ -154,10 +166,10 @@ export interface RequestContext {
 /** 新規サイトの既定の公開範囲。エージェントが勝手に公開しても外に漏れない側に倒す。 */
 const DEFAULT_VISIBILITY: Visibility = "private";
 
-const siteUrl = (env: Bindings, site: string): string =>
+export const siteUrl = (env: Bindings, site: string): string =>
   `https://${site}.${env.BASE_DOMAIN}/`;
 
-const auditEntry = (
+export const auditEntry = (
   ctx: RequestContext,
   action: string,
   site: string | null,
@@ -208,7 +220,7 @@ const dropPointerIfReplaced = (ctx: RequestContext, written: SiteRow) =>
     )
   );
 
-const loadSite = (ctx: RequestContext, name: string) =>
+export const loadSite = (ctx: RequestContext, name: string) =>
   findSite(ctx.env.DB, name).pipe(
     Effect.filterOrFail(
       (site): site is SiteRow => site !== null,
@@ -229,7 +241,7 @@ const requireActive = (site: SiteRow) =>
     : Effect.fail(siteBeingDeleted(site.name));
 
 /** 変更の対象にできるサイト（存在して、削除中でない）。 */
-const loadActiveSite = (ctx: RequestContext, name: string) =>
+export const loadActiveSite = (ctx: RequestContext, name: string) =>
   loadSite(ctx, name).pipe(Effect.tap(requireActive));
 
 const outsideNamespace = (site: string) =>
@@ -276,7 +288,7 @@ const canShare = (ctx: RequestContext, site: string): boolean =>
   hasScope(ctx.principal, "share") &&
   matchesNamespace(ctx.principal.namespaces, site);
 
-const requireShare = (ctx: RequestContext, site: string) =>
+export const requireShare = (ctx: RequestContext, site: string) =>
   requireScope(ctx.principal, "share").pipe(
     Effect.andThen(requireNamespace(ctx, site))
   );
@@ -657,8 +669,10 @@ export const rollback = (
   });
 
 interface SharingChange {
-  readonly statement: D1PreparedStatement;
+  readonly statements: readonly D1PreparedStatement[];
   readonly detail: AuditDetail;
+  /** 最後の文が 1 行変えたときだけ監査ログを書く（変わらなければ記録しない）。 */
+  readonly auditOnlyIfChanged?: boolean;
 }
 
 /**
@@ -669,18 +683,22 @@ const changeSharing = (
   ctx: RequestContext,
   name: string,
   action: string,
-  build: (site: SiteRow) => SharingChange
+  build: (site: SiteRow) => Effect.Effect<SharingChange, AppError>
 ) =>
   Effect.gen(function* run() {
     yield* requireShare(ctx, name);
 
     const site = yield* loadActiveSite(ctx, name);
-    const change = build(site);
+    const change = yield* build(site);
 
-    yield* batch(ctx.env.DB, action, [
-      change.statement,
-      audit(ctx, action, name, change.detail),
+    const results = yield* batch(ctx.env.DB, action, [
+      ...change.statements,
+      auditStatement(ctx.env.DB, auditEntry(ctx, action, name, change.detail), {
+        onlyIfChanged: change.auditOnlyIfChanged === true,
+      }),
     ]);
+
+    return results.at(-2)?.meta.changes ?? 0;
   });
 
 export const setVisibility = (
@@ -688,64 +706,148 @@ export const setVisibility = (
   name: string,
   visibility: Visibility
 ) =>
-  changeSharing(ctx, name, "site.visibility", (site) => ({
-    detail: { from: site.visibility, to: visibility },
-    statement: setVisibilityStatement(ctx.env.DB, name, visibility, ctx.now),
-  })).pipe(Effect.as({ site: name, visibility }));
+  changeSharing(ctx, name, "site.visibility", (site) =>
+    Effect.succeed({
+      detail: { from: site.visibility, to: visibility },
+      statements: [
+        setVisibilityStatement(ctx.env.DB, name, visibility, ctx.now),
+      ],
+    })
+  ).pipe(Effect.as({ site: name, visibility }));
 
 export const putPathRule = (
   ctx: RequestContext,
   name: string,
   rule: { readonly path: string; readonly visibility: Visibility }
 ) =>
-  changeSharing(ctx, name, "site.pathRule.put", () => ({
-    detail: rule,
-    statement: upsertPathRuleStatement(
-      ctx.env.DB,
-      name,
-      { pathPrefix: rule.path, visibility: rule.visibility },
-      ctx.now
-    ),
-  })).pipe(Effect.as({ ...rule, site: name }));
+  changeSharing(ctx, name, "site.pathRule.put", () =>
+    Effect.succeed({
+      detail: rule,
+      statements: [
+        upsertPathRuleStatement(
+          ctx.env.DB,
+          name,
+          { pathPrefix: rule.path, visibility: rule.visibility },
+          ctx.now
+        ),
+      ],
+    })
+  ).pipe(Effect.as({ ...rule, site: name }));
 
+/** パス規則を外す。その規則に紐づくパス単位の招待も一緒に消す（招待リンクは対象の消失として扱う）。 */
 export const deletePathRule = (
   ctx: RequestContext,
   name: string,
   path: string
 ) =>
-  changeSharing(ctx, name, "site.pathRule.delete", () => ({
-    detail: { path },
-    statement: deletePathRuleStatement(ctx.env.DB, name, path),
-  }));
+  changeSharing(ctx, name, "site.pathRule.delete", () =>
+    Effect.succeed({
+      detail: { path },
+      statements: [
+        deletePathInvitationsOfRuleStatement(ctx.env.DB, name, path),
+        deletePathRuleStatement(ctx.env.DB, name, path),
+      ],
+    })
+  ).pipe(Effect.asVoid);
 
+const missingPathRule = (site: string, path: string) =>
+  new NotFound({
+    message: `パス規則 ${path} がありません（先に PUT /v1/sites/${site}/path-rules で作る）`,
+  });
+
+/** パス単位の招待・招待リンクの対象になるパス規則（完全一致）。無ければ 404。 */
+export const requirePathRule = (
+  ctx: RequestContext,
+  site: string,
+  path: string
+) =>
+  findPathRule(ctx.env.DB, site, path).pipe(
+    Effect.filterOrFail(
+      (rule): rule is PathRuleRow => rule !== null,
+      () => missingPathRule(site, path)
+    )
+  );
+
+/**
+ * 招待する（既にあればロールを変える）。path を付けると、そのパス規則の配下だけの招待になる。
+ * パス規則が無ければ 404（確かめてから入れるまでの間に外された場合も 404）。
+ */
 export const putInvitation = (
   ctx: RequestContext,
   name: string,
-  invitation: { readonly email: string; readonly role: Role }
-) => {
-  const email = invitation.email.toLowerCase();
-  const { role } = invitation;
+  invitation: {
+    readonly email: string;
+    readonly role: Role;
+    readonly path?: string;
+  }
+) =>
+  Effect.gen(function* put() {
+    const email = invitation.email.toLowerCase();
+    const { role } = invitation;
+    const path = invitation.path ?? null;
 
-  return changeSharing(ctx, name, "site.invitation.put", () => ({
-    detail: { email, role },
-    statement: upsertInvitationStatement(
-      ctx.env.DB,
-      name,
-      { email, role },
-      ctx.now
-    ),
-  })).pipe(Effect.as({ email, role, site: name }));
-};
+    const changed = yield* changeSharing(ctx, name, "site.invitation.put", () =>
+      path === null
+        ? Effect.succeed({
+            detail: { email, path, role },
+            statements: [
+              upsertInvitationStatement(
+                ctx.env.DB,
+                name,
+                { email, role },
+                ctx.now
+              ),
+            ],
+          })
+        : requirePathRule(ctx, name, path).pipe(
+            Effect.as({
+              auditOnlyIfChanged: true,
+              detail: { email, path, role },
+              statements: [
+                upsertPathInvitationStatement(
+                  ctx.env.DB,
+                  name,
+                  { email, path, role },
+                  ctx.now
+                ),
+              ],
+            })
+          )
+    );
 
+    if (path !== null && changed === 0) {
+      return yield* missingPathRule(name, path);
+    }
+
+    return { email, path, role, site: name };
+  });
+
+/** 招待を外す。path を付けるとパス単位の招待を外す（無ければ何もしない）。 */
 export const deleteInvitation = (
   ctx: RequestContext,
   name: string,
-  rawEmail: string
+  rawEmail: string,
+  path: string | null = null
 ) => {
   const email = rawEmail.toLowerCase();
 
-  return changeSharing(ctx, name, "site.invitation.delete", () => ({
-    detail: { email },
-    statement: deleteInvitationStatement(ctx.env.DB, name, email),
-  }));
+  return changeSharing(ctx, name, "site.invitation.delete", () =>
+    Effect.succeed({
+      detail: { email, path },
+      statements: [
+        path === null
+          ? deleteInvitationStatement(ctx.env.DB, name, email)
+          : deletePathInvitationStatement(ctx.env.DB, name, path, email),
+      ],
+    })
+  ).pipe(Effect.asVoid);
 };
+
+/** サイト単位とパス単位の招待の一覧（share 権限）。 */
+export const listSiteInvitations = (ctx: RequestContext, name: string) =>
+  Effect.gen(function* list() {
+    yield* requireShare(ctx, name);
+    yield* loadSite(ctx, name);
+
+    return yield* listInvitations(ctx.env.DB, name);
+  });

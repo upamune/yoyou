@@ -8,15 +8,19 @@ import { authenticate, issueToken, listTokenViews, revokeToken } from "./auth";
 import { deleteSite } from "./deletion";
 import {
   AuditQuery,
+  CreateInviteLinkBody,
   CreateSiteBody,
   CreateTokenBody,
   EmailParam,
   InvitationBody,
+  InvitationQuery,
+  InviteLinkIdParam,
   PathQuery,
   PathRuleBody,
   RollbackBody,
   SiteName,
   TokenIdParam,
+  TokensQuery,
   VisibilityBody,
 } from "./domain";
 import { Forbidden, toErrorResponse } from "./errors";
@@ -28,15 +32,22 @@ import {
   respond,
   respondRaw,
 } from "./http";
+import {
+  createInviteLink,
+  listInviteLinks,
+  revokeInviteLink,
+} from "./invite-links";
 import type { Fetcher } from "./platform/ollama";
 import { createPlatformApp, PLATFORM_BASE } from "./platform/routes";
 import { listAudit } from "./repo";
+import { exchangeSession, revokeSession } from "./session";
 import {
   createSite,
   deleteInvitation,
   deletePathRule,
   deploy,
   getSiteDetail,
+  listSiteInvitations,
   listVisibleSites,
   putInvitation,
   putPathRule,
@@ -186,6 +197,17 @@ const registerSharingRoutes = (app: Hono<Env>) => {
       )
   );
 
+  app.get(
+    "/v1/sites/:site/invitations",
+    async (c) =>
+      await respond(
+        c,
+        siteParam(c).pipe(
+          Effect.flatMap((site) => listSiteInvitations(requestContext(c), site))
+        )
+      )
+  );
+
   app.put(
     "/v1/sites/:site/invitations",
     async (c) =>
@@ -208,8 +230,58 @@ const registerSharingRoutes = (app: Hono<Env>) => {
         Effect.gen(function* run() {
           const site = yield* siteParam(c);
           const email = yield* decode(EmailParam)(c.req.param("email"));
+          const query = yield* decode(InvitationQuery)(c.req.query());
 
-          yield* deleteInvitation(requestContext(c), site, email);
+          yield* deleteInvitation(
+            requestContext(c),
+            site,
+            email,
+            query.path ?? null
+          );
+        })
+      )
+  );
+
+  registerInviteLinkRoutes(app);
+};
+
+const registerInviteLinkRoutes = (app: Hono<Env>) => {
+  app.post(
+    "/v1/sites/:site/invite-links",
+    async (c) =>
+      await respond(
+        c,
+        Effect.gen(function* run() {
+          const site = yield* siteParam(c);
+          const body = yield* readBody(c, CreateInviteLinkBody);
+
+          return yield* createInviteLink(requestContext(c), site, body);
+        }),
+        201
+      )
+  );
+
+  app.get(
+    "/v1/sites/:site/invite-links",
+    async (c) =>
+      await respond(
+        c,
+        siteParam(c).pipe(
+          Effect.flatMap((site) => listInviteLinks(requestContext(c), site))
+        )
+      )
+  );
+
+  app.delete(
+    "/v1/sites/:site/invite-links/:id",
+    async (c) =>
+      await respond(
+        c,
+        Effect.gen(function* run() {
+          const site = yield* siteParam(c);
+          const id = yield* decode(InviteLinkIdParam)(c.req.param("id"));
+
+          yield* revokeInviteLink(requestContext(c), site, id);
         })
       )
   );
@@ -232,6 +304,7 @@ const registerAdminRoutes = (app: Hono<Env>) => {
 
     return c.json({
       id: principal.tokenId,
+      kind: principal.kind,
       name: principal.name,
       namespaces: principal.namespaces,
       ownerEmail: principal.ownerEmail,
@@ -241,7 +314,25 @@ const registerAdminRoutes = (app: Hono<Env>) => {
 
   app.get(
     "/v1/tokens",
-    async (c) => await respond(c, listTokenViews(c.env.DB, c.get("principal")))
+    async (c) =>
+      await respond(
+        c,
+        decode(TokensQuery)(c.req.query()).pipe(
+          Effect.flatMap((query) =>
+            listTokenViews(c.env.DB, c.get("principal"), query.kind)
+          )
+        )
+      )
+  );
+
+  // 管理セッションのログアウト（使っているセッションのトークンを失効させる）。
+  app.delete(
+    "/v1/session",
+    async (c) =>
+      await respond(
+        c,
+        revokeSession(c.env.DB, c.get("principal"), c.get("now"))
+      )
   );
 
   app.post(
@@ -301,22 +392,45 @@ export interface AppOptions {
   readonly upstreamFetch?: Fetcher;
 }
 
+/** Bearer を求めない /v1 の経路（管理セッションの交換。Access の JWT で認証する）。 */
+const SESSION_PATH = "/v1/session";
+
 export const createApp = (options: AppOptions = {}) => {
   const app = new Hono<Env>();
+  const keyStore = options.keyStore ?? makeKeyStore();
 
   // サイトのページから使うプラットフォーム API（DB / File / AI / Warehouse / WebSocket / Identity）。
   // Host（<site>.<BASE_DOMAIN>）で呼び出し元サイトを、Access の JWT で閲覧者を決める。
   app.route(
     PLATFORM_BASE,
     createPlatformApp({
-      keyStore: options.keyStore ?? makeKeyStore(),
+      keyStore,
       upstreamFetch: options.upstreamFetch,
     })
   );
 
   app.get("/health", async (c) => c.json(await Effect.runPromise(health)));
 
+  // 管理セッションの交換: 管理用の Access アプリが付けた Cf-Access-Jwt-Assertion を検証して、
+  // 15 分の Bearer トークンを返す（session.ts）。ここだけ Bearer を求めない。
+  app.post(
+    SESSION_PATH,
+    async (c) =>
+      await respond(
+        c,
+        exchangeSession({
+          env: c.env,
+          keyStore,
+          now: new Date().toISOString(),
+          request: c.req.raw,
+        }),
+        201
+      )
+  );
+
   // 管理 API は Cookie に依存しない Bearer トークンだけで認証する（SPEC 3.6）。
+  // 管理セッションで得たトークンも同じ Bearer として扱う。POST /v1/session は上で先に登録してあり、
+  // そこで応答を返すのでこのミドルウェアは通らない（Hono は登録順に実行する）。
   app.use("/v1/*", async (c, next) => {
     const now = new Date().toISOString();
 

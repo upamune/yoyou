@@ -84,6 +84,8 @@
   "vars": {
     "ACCESS_AUD": "",
     "ACCESS_TEAM_DOMAIN": "",
+    "ADMIN_ACCESS_AUD": "",
+    "ADMIN_EMAILS": "",
     "AI_GATEWAY_CACHE_TTL": "",
     "AI_GATEWAY_ID": "",
     "AI_IMAGE_MODEL": "@cf/black-forest-labs/flux-1-schnell",

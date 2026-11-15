@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import { NamespaceList, ScopeList } from "./domain";
-import type { CreateTokenBody } from "./domain";
+import type { CreateTokenBody, TokenKind } from "./domain";
 import {
   BadRequest,
   Forbidden,
@@ -64,6 +64,7 @@ const decodeGrants = (row: TokenRow) =>
 const toPrincipal = (row: TokenRow) =>
   decodeGrants(row).pipe(
     Effect.map(({ namespaces, scopes }): Principal => ({
+      kind: row.kind,
       name: row.name,
       namespaces,
       ownerEmail: row.ownerEmail,
@@ -123,6 +124,7 @@ const toTokenView = (row: TokenRow) =>
       createdAt: row.createdAt,
       expiresAt: row.expiresAt,
       id: row.id,
+      kind: row.kind,
       lastUsedAt: row.lastUsedAt,
       name: row.name,
       namespaces,
@@ -201,10 +203,15 @@ export const issueToken = (
     };
   });
 
-export const listTokenViews = (db: D1Database, actor: Principal) =>
+/** トークンの一覧（admin）。既定は API トークン、kind: "session" で管理セッション。 */
+export const listTokenViews = (
+  db: D1Database,
+  actor: Principal,
+  kind: TokenKind = "api"
+) =>
   Effect.gen(function* list() {
     yield* requireScope(actor, "admin");
-    const rows = yield* listTokens(db);
+    const rows = yield* listTokens(db, kind);
 
     return yield* Effect.forEach(rows, toTokenView);
   });

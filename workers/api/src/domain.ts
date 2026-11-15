@@ -6,7 +6,11 @@ const RESERVED_SITE_NAMES: ReadonlySet<string> = new Set(["api", "www"]);
 const SITE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const NAMESPACE_PATTERN = /^(?:\*|@invited|[a-z0-9-]{1,63}\*?)$/u;
-const TOKEN_ID_PATTERN = /^tok_[0-9a-f]{16}$/u;
+
+/** API トークン（tok_）と管理セッション（ses_）の ID。 */
+const TOKEN_ID_PATTERN = /^(?:tok|ses)_[0-9a-f]{16}$/u;
+
+const INVITE_LINK_ID_PATTERN = /^lnk_[0-9a-f]{16}$/u;
 const PATH_PREFIX_PATTERN = /^\/[^\s\\]{0,511}$/u;
 
 /** 配信 Worker で当たらなくなる形（途中の空セグメント・"."・".."・制御文字）。 */
@@ -85,7 +89,49 @@ export const PathRuleBody = Schema.Struct({
 
 export const PathQuery = Schema.Struct({ path: PathPrefix });
 
-export const InvitationBody = Schema.Struct({ email: Email, role: RoleSchema });
+/** 招待。path を付けると、そのパス規則（完全一致）の配下だけの招待になる。 */
+export const InvitationBody = Schema.Struct({
+  email: Email,
+  path: Schema.optionalKey(PathPrefix),
+  role: RoleSchema,
+});
+
+/** 招待を外すときのクエリ（path が無ければサイト単位の招待）。 */
+export const InvitationQuery = Schema.Struct({
+  path: Schema.optionalKey(PathPrefix),
+});
+
+/** 招待リンクの使用回数の上限の最大値。 */
+const INVITE_LINK_MAX_USES = 1000;
+
+export const CreateInviteLinkBody = Schema.Struct({
+  expiresAt: Schema.optionalKey(Schema.String),
+  maxUses: Schema.optionalKey(
+    Schema.Int.pipe(
+      Schema.check(
+        Schema.isBetween({ maximum: INVITE_LINK_MAX_USES, minimum: 1 })
+      )
+    )
+  ),
+  path: Schema.optionalKey(PathPrefix),
+  role: RoleSchema,
+});
+
+export const InviteLinkIdParam = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(INVITE_LINK_ID_PATTERN, {
+      message: "招待リンクの ID の形式が不正",
+    })
+  )
+);
+
+const TokenKindSchema = Schema.Literals(["api", "session"]);
+
+export type TokenKind = typeof TokenKindSchema.Type;
+
+export const TokensQuery = Schema.Struct({
+  kind: Schema.optionalKey(TokenKindSchema),
+});
 
 export const EmailParam = Email;
 
