@@ -207,8 +207,8 @@ JSON の応答は `Cache-Control: private, no-store` にする。
 
 ## AI
 
-ブラウザから LLM を呼ぶためのプロキシ（Workers AI）。モデル・キー・上限はプラットフォームの設定で決まり、
-ページは会話を渡すだけ。
+ブラウザから LLM を呼ぶためのプロキシ。中継先は Workers AI（既定）と Ollama Cloud（ollama.com のホスト型 API）。
+キー・使えるモデル・上限はプラットフォームの設定で決まり、ページは会話と、任意で中継先とモデルを渡すだけ。
 
 | メソッド | パス                   | 内容         |
 | -------- | ---------------------- | ------------ |
@@ -221,6 +221,8 @@ JSON の応答は `Cache-Control: private, no-store` にする。
     { "role": "system", "content": "短く答えて" },
     { "role": "user", "content": "今日の候補を 3 つ" }
   ],
+  "provider": "ollama",
+  "model": "gpt-oss:120b",
   "maxTokens": 300,
   "temperature": 0.7,
   "stream": false
@@ -238,11 +240,16 @@ JSON の応答は `Cache-Control: private, no-store` にする。
 ```
 
 - `role` は `system` / `user` / `assistant`。`content` は空でない文字列。1〜50 発言
+- `provider` は中継先で `workers-ai`（省略時）か `ollama`。それ以外は 400
+- `model` はモデル名（1〜200 文字）。省略すると中継先の既定のモデル（Workers AI は `AI_MODEL`、Ollama Cloud は
+  `OLLAMA_MODEL`、それが空なら `OLLAMA_MODELS` の先頭）。中継先ごとの許可リスト（下の「設定」）に無いモデルは 400 で、
+  メッセージに使えるモデルの一覧が載る。任意のモデル名は素通ししない
+- 応答の `model` は実際に使ったモデル
 - `stream: true` なら `text/event-stream` で、差分を `data: {"delta":"..."}`、トークン数を
   `data: {"usage":{...}}`（モデルが返すときだけ）、最後に `data: [DONE]` で送る。
-  モデルごとの応答の形の違いはサーバーが吸収する
-- ストリームの途中で Workers AI が失敗したら（読み出しの失敗、または上流が `{"error": ...}` を返した）、
-  次の event を送って閉じる。`[DONE]` は送らないので、ページは「`[DONE]` の前に閉じた」か
+  中継先・モデルごとの応答の形の違い（Workers AI の SSE、Ollama Cloud の NDJSON）はサーバーが吸収する
+- ストリームの途中で上流が失敗したら（読み出しの失敗、上流が `{"error": ...}` を返した、Ollama Cloud が
+  最後の行（`done: true`）を送らずに閉じた）、次の event を送って閉じる。`[DONE]` は送らないので、ページは「`[DONE]` の前に閉じた」か
   「`event: error` が来た」で失敗を知る（詳細はログにだけ出す）
 
   ```
@@ -252,6 +259,26 @@ JSON の応答は `Cache-Control: private, no-store` にする。
 
 - `usage` はモデルが返さなければ `null`
 - 使えるのはサイトを読めてログインしている人（匿名は 401）
+- 中継先がこの環境で設定されていなければ 503（Ollama Cloud は `OLLAMA_API_KEY` が無いか、モデルが 1 つも無いとき。
+  メッセージに理由が載る）
+
+### Ollama Cloud
+
+`provider: "ollama"` のとき、API Worker が `POST https://ollama.com/api/chat` を呼ぶ
+（[公式の仕様](https://docs.ollama.com/api/chat)）。
+
+- キーは API Worker の Secret `OLLAMA_API_KEY` に置き、`Authorization: Bearer` で付ける。ページ・ブラウザ・
+  応答には出さない（本家 Quick と同じく「キーはサーバー側」）
+- 送るのは `model`・`messages`・`stream`（Ollama の既定は `true` なので毎回明示する）と `options` の
+  `num_predict`（`AI_MAX_TOKENS` で頭打ちにした `maxTokens`）・`temperature` だけ
+- 本文は `message.content` だけを返す。考える途中の文（`message.thinking`）は返さない
+  - 考える途中の文も `num_predict` の内に数えられうるので、思考型のモデル（`gpt-oss` など）を許可するなら
+    `AI_MAX_TOKENS` を大きめにする（小さいと本文が空・途中で切れることがある。ストリームでは考えている間は差分が届かない）
+- Ollama Cloud への呼び出しにタイムアウトは付けない（ページが切断すれば上流も止める）
+- トークン数は `prompt_eval_count` / `eval_count` を `promptTokens` / `completionTokens` にする
+- Ollama Cloud が 429 を返したら（アカウントの利用上限）、429 と `Retry-After`（上流の値。無ければ 60）を返す。
+  それ以外の失敗（キーの誤り・モデルが無い・上流の障害）は 502（詳細はログのみ）
+- AI Gateway（`AI_GATEWAY_*`）は通さない（Workers AI だけに効く）
 
 ### 画像生成
 
@@ -278,21 +305,30 @@ img.src = URL.createObjectURL(await res.blob());
 | 設定 | 既定 | 内容 |
 | --- | --- | --- |
 | `ai` バインディング（`AI`） | wrangler.jsonc にあり | Workers AI。無ければ AI の API は 503 |
-| `AI_MODEL` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 使うモデル。空なら 503（AI を切る） |
+| `AI_MODEL` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | Workers AI の既定のモデル。空なら Workers AI のチャットは 503（AI を切る） |
+| `AI_MODELS` | 空 | `AI_MODEL` のほかにページが `model` で選べる Workers AI のモデル（カンマ区切り）。空なら `AI_MODEL` だけ |
 | `AI_IMAGE_MODEL` | `@cf/black-forest-labs/flux-1-schnell` | 画像生成のモデル。空なら画像生成だけ 503 |
 | `AI_MAX_TOKENS` | `1024` | 1 回の応答の長さの上限。ページの `maxTokens` はこれで頭打ちにする |
 | `AI_GATEWAY_ID` | 空 | 経由させる AI Gateway（キャッシュ・ログ・アカウント全体の上限を Gateway 側で持てる） |
 | `AI_GATEWAY_CACHE_TTL` | 空 | AI Gateway のキャッシュ TTL（秒）。`AI_GATEWAY_ID` があるときだけ有効で、既定は無効（オプトイン）。同じモデル・messages・パラメータのリクエストは Gateway がキャッシュから返すので、閲覧者やサイトをまたいで同じ入力には同じ出力が返る。それが困るなら空のままにする |
 | `ratelimits` の `AI_RATE_LIMIT` | 60 秒に 20 回 | チャットの閲覧者ごと（全サイト合わせて）の回数。超えると 429 と `Retry-After: 60` |
 | `ratelimits` の `AI_IMAGE_RATE_LIMIT` | 60 秒に 5 回 | 画像生成の閲覧者ごと（全サイト合わせて）の回数。チャットとは別の枠 |
+| Secret `OLLAMA_API_KEY` | 無し | Ollama Cloud の API キー（[ollama.com の設定](https://ollama.com/settings/keys)で作る）。無ければ `provider: "ollama"` は 503。vars や `.env` には書かず `wrangler secret put` で入れる |
+| `OLLAMA_MODEL` | 空 | `provider: "ollama"` で `model` を省いたときのモデル（名前は `https://ollama.com/api/tags` のもの。例: `gpt-oss:120b`） |
+| `OLLAMA_MODELS` | 空 | `OLLAMA_MODEL` のほかに選べる Ollama Cloud のモデル（カンマ区切り）。`OLLAMA_MODEL` と両方空なら 503 |
+| `ratelimits` の `OLLAMA_RATE_LIMIT` | 60 秒に 20 回 | Ollama Cloud のチャットの閲覧者ごと（全サイト合わせて）の回数。Workers AI のチャットとは別の枠。この ratelimits を消すと `AI_RATE_LIMIT` の枠を Workers AI と共有する |
+
+`AI_MAX_TOKENS` と本文の上限は中継先によらず同じ。画像生成は Workers AI だけ（`provider` / `model` は取らない）。
 
 ### 濫用の防ぎ方
 
 - 本文は 64KiB まで（`Content-Length` が超えていれば読む前に、無くても読んだあとに 413）
-- 応答の長さは `AI_MAX_TOKENS` まで
+- 応答の長さは `AI_MAX_TOKENS` まで（Ollama Cloud にも同じ上限を `num_predict` で渡す）
+- モデルは中継先ごとの許可リストにあるものだけ（高価なモデルを勝手に使わせない）
 - 回数は Workers の Rate Limiting で閲覧者のメールアドレスごとに数える。サイトごとに数えないのは、
   1 人が多くのサイトを作って上限を増やせないようにするため。Rate Limiting は拠点ごとの近似の
-  カウンタなので、厳密な日次の予算が要るなら AI Gateway の上限や Workers AI の利用額の通知を併用する
+  カウンタなので、厳密な日次の予算が要るなら AI Gateway の上限や Workers AI の利用額の通知、
+  Ollama Cloud のプランの上限を併用する
 - ログインしている人だけが使える（インターネットからの匿名の呼び出しを受けない）
 
 ## Data warehouse
@@ -480,10 +516,10 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | 409 | Warehouse で数値でない値に加算しようとした |
 | 413 | 文書・ファイル・Warehouse の値・AI の本文の大きさ、またはサイトの文書数・ファイルや Warehouse の合計が上限を超えた |
 | 416 | ファイルの `Range` がファイルの外（`Content-Range: bytes */<size>`） |
-| 429 | AI・Database・File・Warehouse の回数の上限（`Retry-After` の秒数だけ待つ） |
+| 429 | AI・Database・File・Warehouse の回数の上限、Ollama Cloud のアカウントの利用上限（`Retry-After` の秒数だけ待つ） |
 | 500 | D1 / R2 / Durable Object の失敗（詳細はログのみ） |
-| 502 | Workers AI の失敗・想定外の応答（詳細はログのみ） |
-| 503 | その機能がこの環境で設定されていない（AI のモデル、Durable Object のバインディング） |
+| 502 | Workers AI・Ollama Cloud の失敗・想定外の応答（詳細はログのみ） |
+| 503 | その機能がこの環境で設定されていない（AI のモデル、Ollama Cloud のキー、Durable Object のバインディング） |
 
 ## 同梱クライアント（/_yoyou/client.js）
 
@@ -509,7 +545,7 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | Identity | `yoyou.identity.get()` / `yoyou.identity.setDisplayName(name)` / `yoyou.login(next?)` / `yoyou.logout()` |
 | Database | `yoyou.db.collections()`、`yoyou.db.collection(name)` の `list` / `create` / `get`（無ければ `null`）/ `set` / `update` / `delete` / `query` / `subscribe` |
 | File uploads | `yoyou.files.upload(file, { name? })` / `list` / `url(id)` / `delete` |
-| AI | `yoyou.ai.chat(input, opts?)` / `yoyou.ai.stream(input, opts?)`（差分の文字列の AsyncIterable）/ `yoyou.ai.image(prompt, { seed? })`（Blob） |
+| AI | `yoyou.ai.chat(input, opts?)` / `yoyou.ai.stream(input, opts?)`（差分の文字列の AsyncIterable。`opts` の `provider` / `model` で中継先とモデルを選ぶ）/ `yoyou.ai.image(prompt, { seed? })`（Blob） |
 | Data warehouse | `yoyou.warehouse.get`（無ければ `null`）/ `set` / `increment(key, by?)` / `delete` / `list({ prefix, cursor, limit })` |
 | WebSocket | `yoyou.rooms.join(name, handlers)` → `Room`（`send` / `sendTo` / `close`、`self` / `peers` / `canSend` / `connected`） |
 
@@ -562,6 +598,10 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 
   // AI
   const { message } = await yoyou.ai.chat("お昼の候補を 3 つ");
+  await yoyou.ai.chat("要約して", {
+    provider: "ollama",
+    model: "gpt-oss:120b",
+  });
   for await (const delta of yoyou.ai.stream("要約して"))
     output.textContent += delta;
 

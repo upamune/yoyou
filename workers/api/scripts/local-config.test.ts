@@ -128,6 +128,23 @@ describe(parseSetupEnv, () => {
     expect(settings.warnings.join("\n")).toContain("Universal SSL");
   });
 
+  it("Ollama のモデルを設定したら、キーを Secret で入れる旨を警告する（キーは読まない）", async () => {
+    const withOllama = await settingsOf({
+      ...ENV,
+      OLLAMA_API_KEY: "should-not-be-read",
+      OLLAMA_MODEL: "gpt-oss:120b",
+    });
+
+    const without = await settingsOf({ ...ENV, OLLAMA_MODELS: " " });
+
+    expect(withOllama.warnings).toHaveLength(1);
+    expect(withOllama.warnings[0]).toContain(
+      "wrangler secret put OLLAMA_API_KEY"
+    );
+    expect(JSON.stringify(withOllama.env)).not.toContain("should-not-be-read");
+    expect(without.warnings).toStrictEqual([]);
+  });
+
   it("空の ZONE_NAME は未指定と同じ", async () => {
     await expect(settingsOf({ ...ENV, ZONE_NAME: " " })).resolves.toMatchObject(
       {
@@ -184,6 +201,22 @@ describe(buildLocalConfigs, () => {
       AI_MAX_TOKENS: "1024",
       AI_MODEL: "",
     });
+  });
+
+  it("モデルの許可リストと Ollama のモデルは API Worker にだけ渡す", async () => {
+    const { api, delivery } = await build(BASE, {
+      ...ENV,
+      AI_MODELS: "@cf/a,@cf/b",
+      OLLAMA_MODEL: "gpt-oss:120b",
+      OLLAMA_MODELS: "gpt-oss:20b",
+    });
+
+    expect(api.vars).toMatchObject({
+      AI_MODELS: "@cf/a,@cf/b",
+      OLLAMA_MODEL: "gpt-oss:120b",
+      OLLAMA_MODELS: "gpt-oss:20b",
+    });
+    expect(delivery.vars).not.toHaveProperty("OLLAMA_MODEL");
   });
 
   it("回数の上限は指定したものだけ API Worker に上書きし、空は既定値のまま、0 は数えない", async () => {

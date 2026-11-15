@@ -1,15 +1,19 @@
 /**
- * AI: ブラウザから LLM を呼ぶためのプロキシ（Workers AI。SPEC 1.3 / 2）。
+ * AI: ブラウザから LLM を呼ぶためのプロキシ（Workers AI と Ollama Cloud。SPEC 1.3 / 2）。
  *
- * モデル・キー・上限はすべてプラットフォーム側の設定（AI バインディングと環境変数）で決まり、
- * サイトのページは会話（messages）を渡すだけ。費用がかかるので、使えるのはサイトを読めて
+ * キー・使えるモデル・上限はすべてプラットフォーム側の設定（AI バインディング・環境変数・Secret）で決まり、
+ * サイトのページは会話（messages）と、任意で中継先（provider）とモデル（model）を渡すだけ。
+ * モデルは中継先ごとの許可リスト（Workers AI は AI_MODEL と AI_MODELS、Ollama Cloud は OLLAMA_MODEL と
+ * OLLAMA_MODELS）にあるものだけを通し、任意のモデル名は素通ししない。Ollama Cloud のキー（OLLAMA_API_KEY）は
+ * API Worker の Secret に置き、ページには渡さない（ollama.ts）。費用がかかるので、使えるのはサイトを読めて
  * ログインしている閲覧者（書き込みと同じ線引き）だけにし、次の上限を置く。
  *
  * - 本文の大きさ（MAX_CHAT_BYTES）とメッセージ数（MAX_MESSAGES）
  * - 応答の長さ（AI_MAX_TOKENS。ページが maxTokens で求めても、これより長くはしない）
- * - 回数（AI_RATE_LIMIT。閲覧者ごと、全サイト合わせて。wrangler.jsonc の ratelimits で決める）
+ * - 回数（AI_RATE_LIMIT。閲覧者ごと、全サイト合わせて。wrangler.jsonc の ratelimits で決める。
+ *   Ollama Cloud は OLLAMA_RATE_LIMIT があればその枠で数える）
  *
- * 応答はモデルによって形が違うので、本文の文字列（とトークン数）だけを取り出して揃える。
+ * 応答は中継先とモデルによって形が違うので、本文の文字列（とトークン数）だけを取り出して揃える。
  * stream: true なら Server-Sent Events で、差分を data: {"delta": "..."} で送り、
  * 最後に data: [DONE] を送る。上流が途中で失敗したら、[DONE] の代わりに
  * event: error（data は {"error":"UpstreamError","message":"upstream service failed"}）を送って閉じる。
@@ -20,6 +24,7 @@
 import { Effect, Option, Schema } from "effect";
 
 import {
+  BadRequest,
   NotConfigured,
   PayloadTooLarge,
   TooManyRequests,
@@ -35,6 +40,15 @@ import type {
   Bindings,
   RateLimiter,
 } from "../sites";
+import { deltaAndUsage, isErrorJson, normalizeLines, SKIP } from "./ai-stream";
+import type { LineResult, UsageView } from "./ai-stream";
+import {
+  callOllama,
+  OLLAMA_STREAM,
+  ollamaRequest,
+  readOllamaResult,
+} from "./ollama";
+import type { Fetcher } from "./ollama";
 import { requireWrite } from "./viewer";
 import type { PlatformContext } from "./viewer";
 
@@ -63,6 +77,9 @@ const Message = Schema.Struct({
   role: Schema.Literals(["system", "user", "assistant"]),
 });
 
+/** モデル名の最大文字数（許可リストと突き合わせるだけなので、長い名前は断る）。 */
+const MAX_MODEL_LENGTH = 200;
+
 const ChatBody = Schema.Struct({
   maxTokens: Schema.optionalKey(
     Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
@@ -70,6 +87,12 @@ const ChatBody = Schema.Struct({
   messages: Schema.Array(Message).pipe(
     Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_MESSAGES))
   ),
+  model: Schema.optionalKey(
+    Schema.String.pipe(
+      Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_MODEL_LENGTH))
+    )
+  ),
+  provider: Schema.optionalKey(Schema.Literals(["workers-ai", "ollama"])),
   stream: Schema.optionalKey(Schema.Boolean),
   temperature: Schema.optionalKey(
     Schema.Finite.pipe(
@@ -231,11 +254,6 @@ const decodeUsageLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(WithUsage)
 );
 
-interface UsageView {
-  readonly completionTokens: number;
-  readonly promptTokens: number;
-}
-
 /** トークン数を応答の形（camelCase）にする。モデルが返さなければ null。 */
 const usageFrom = (
   decoded: Option.Option<typeof WithUsage.Type>
@@ -266,31 +284,6 @@ export const extractDelta = (payload: string): string | null =>
         : (value.choices[0].delta.content ?? null),
   });
 
-type StreamEvent = { readonly delta: string } | { readonly usage: UsageView };
-
-const sse = (event: StreamEvent): string =>
-  `data: ${JSON.stringify(event)}\n\n`;
-
-/** 上流が失敗したときにページへ送る event（詳細は載せない）。 */
-const ERROR_EVENT = `event: error\ndata: ${JSON.stringify({
-  error: "UpstreamError",
-  message: "upstream service failed",
-})}\n\n`;
-
-/** 上流が data の中でエラーを返したときの形（{ "error": ... }）。 */
-const decodeErrorLine = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.Unknown }))
-);
-
-interface LineResult {
-  /** 送り直す event の列。 */
-  readonly out: string;
-  /** 上流がエラーを返した（以降は読まない）。 */
-  readonly failed: boolean;
-}
-
-const SKIP: LineResult = { failed: false, out: "" };
-
 /** SSE の 1 行から data の中身を取り出す。data でない行・空・[DONE] は null。 */
 const payloadOf = (line: string): string | null => {
   const payload = line.startsWith("data:")
@@ -305,8 +298,7 @@ const isErrorPayload = (
   payload: string,
   delta: string | null,
   usage: UsageView | null
-) =>
-  delta === null && usage === null && Option.isSome(decodeErrorLine(payload));
+) => delta === null && usage === null && isErrorJson(payload);
 
 /** data（JSON の文字列）を、送り直す event の列にする。 */
 const translatePayload = (payload: string): LineResult => {
@@ -316,15 +308,10 @@ const translatePayload = (payload: string): LineResult => {
   if (isErrorPayload(payload, delta, usage)) {
     console.error("ai.stream: upstream returned an error payload", payload);
 
-    return { failed: true, out: "" };
+    return { end: "failed", out: "" };
   }
 
-  return {
-    failed: false,
-    out:
-      (delta === null || delta === "" ? "" : sse({ delta })) +
-      (usage === null ? "" : sse({ usage })),
-  };
+  return { out: deltaAndUsage(delta, usage) };
 };
 
 /** Server-Sent Events の 1 行（data: ...）を、送り直す event の列にする。 */
@@ -334,134 +321,24 @@ const translateLine = (line: string): LineResult => {
   return payload === null ? SKIP : translatePayload(payload);
 };
 
-/** 上流を 1 回読む。読めなければログに残して null（呼び出し側がエラーの event にする）。 */
-const readChunk = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
-  try {
-    return await reader.read();
-  } catch (error) {
-    console.error("ai.stream: upstream read failed", error);
-
-    return null;
-  }
-};
-
-/** 上流を止める。止められなくても（もう終わっている等）構わない。 */
-const cancelQuietly = async (
-  reader: ReadableStreamDefaultReader<Uint8Array>
-) => {
-  try {
-    await reader.cancel();
-  } catch {
-    // 既に終わっている・壊れている上流は止めなくてよい。
-  }
-};
-
 /**
  * Workers AI のストリーム（モデルごとの形の SSE）を、{ delta } / { usage } と
  * 最後の [DONE] だけの SSE に揃える。上流が途中で失敗したら event: error を送って閉じる（[DONE] は送らない）。
+ * Workers AI は [DONE] を送らずに閉じることもあるので、閉じたら [DONE] を送る。
  */
 export const normalizeStream = (
   source: ReadableStream<Uint8Array>
-): ReadableStream<Uint8Array> => {
-  const reader = source.getReader();
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  let buffer = "";
+): ReadableStream<Uint8Array> =>
+  normalizeLines(source, { endOfInput: "done", translateLine });
 
-  /** 溜めた行を送り直す。上流のエラーに当たったら failed（それまでの out は有効）。 */
-  const drain = (final: boolean): LineResult => {
-    const lines = buffer.split(/\r?\n/u);
-    buffer = final ? "" : (lines.pop() ?? "");
-
-    let out = "";
-
-    for (const line of lines) {
-      const result = translateLine(line);
-
-      out += result.out;
-
-      if (result.failed) {
-        return { failed: true, out };
-      }
-    }
-
-    return { failed: false, out };
-  };
-
-  /** 最後の event を送って閉じる。 */
-  const finish = async (
-    controller: ReadableStreamDefaultController<Uint8Array>,
-    text: string,
-    cancelUpstream: boolean
-  ) => {
-    controller.enqueue(encoder.encode(text));
-    controller.close();
-
-    if (cancelUpstream) {
-      await cancelQuietly(reader);
-    }
-  };
-
-  /** 上流を 1 回読んで進める。何も送れなかった（行が途中など）なら false。 */
-  const step = async (
-    controller: ReadableStreamDefaultController<Uint8Array>
-  ): Promise<boolean> => {
-    const chunk = await readChunk(reader);
-
-    if (chunk === null) {
-      await finish(controller, ERROR_EVENT, false);
-
-      return true;
-    }
-
-    buffer += chunk.done
-      ? decoder.decode()
-      : decoder.decode(chunk.value, { stream: true });
-
-    const { failed, out } = drain(chunk.done);
-
-    if (failed) {
-      await finish(controller, out + ERROR_EVENT, true);
-
-      return true;
-    }
-
-    if (chunk.done) {
-      await finish(controller, `${out}data: [DONE]\n\n`, false);
-
-      return true;
-    }
-
-    if (out === "") {
-      return false;
-    }
-
-    controller.enqueue(encoder.encode(out));
-
-    return true;
-  };
-
-  // enqueue しないまま pull を終えると次の pull が呼ばれないので、送れるまで読み続ける。
-  const pull = async (
-    controller: ReadableStreamDefaultController<Uint8Array>
-  ): Promise<void> => {
-    if (!(await step(controller))) {
-      await pull(controller);
-    }
-  };
-
-  return new ReadableStream<Uint8Array>({
-    cancel: async () => {
-      await cancelQuietly(reader);
-    },
-    pull,
-  });
-};
+/** 応答の長さ。ページの maxTokens は AI_MAX_TOKENS で頭打ちにする。 */
+const maxTokensFor = (config: { readonly maxTokens: number }, body: Chat) =>
+  Math.min(body.maxTokens ?? config.maxTokens, config.maxTokens);
 
 /** Workers AI に渡す入力。maxTokens は AI_MAX_TOKENS で頭打ちにする。 */
 const inputsFor = (config: AiConfig, chat: Chat, stream: boolean): AiInputs => {
   const inputs: AiInputs = {
-    max_tokens: Math.min(chat.maxTokens ?? config.maxTokens, config.maxTokens),
+    max_tokens: maxTokensFor(config, chat),
     messages: chat.messages,
     stream,
   };
@@ -512,19 +389,129 @@ const STREAM_HEADERS = {
   "content-type": "text/event-stream; charset=utf-8",
 };
 
-/**
- * チャット補完。stream なら SSE の Response、そうでなければ
- * { message: { role, content }, model, usage } を JSON で返す。
- */
-export const chat = (ctx: PlatformContext, body: Chat) =>
-  Effect.gen(function* complete() {
-    const config = yield* prepare(
-      ctx,
-      ctx.env.AI_MODEL,
-      ctx.env.AI_RATE_LIMIT,
-      "ai"
+const JSON_HEADERS = { "cache-control": "private, no-store" };
+
+const chatJson = (model: string, content: string, usage: UsageView | null) =>
+  Response.json(
+    { message: { content, role: "assistant" }, model, usage },
+    { headers: JSON_HEADERS }
+  );
+
+// --- 中継先とモデルの選び方 -------------------------------------------------
+
+/** カンマ区切りのモデル名の並び（空・重複は除く）。 */
+const modelList = (...raws: readonly (string | undefined)[]) => [
+  ...new Set(
+    raws.flatMap((raw) =>
+      (raw ?? "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name !== "")
+    )
+  ),
+];
+
+/** 求められたモデルが許可リストにあるか。無指定なら既定（allowed の先頭）。 */
+const pickModel = (
+  label: string,
+  requested: string | undefined,
+  allowed: readonly string[]
+): Effect.Effect<string, BadRequest> => {
+  const model = requested ?? allowed[0] ?? "";
+
+  return allowed.includes(model)
+    ? Effect.succeed(model)
+    : Effect.fail(
+        new BadRequest({
+          message: `${label} ではモデル ${model} を使えません（使えるのは ${allowed.join(", ")}）`,
+        })
+      );
+};
+
+interface WorkersAiTarget {
+  readonly provider: "workers-ai";
+  readonly config: AiConfig;
+}
+
+interface OllamaTarget {
+  readonly provider: "ollama";
+  readonly apiKey: string;
+  readonly model: string;
+  readonly maxTokens: number;
+}
+
+type ChatTarget = OllamaTarget | WorkersAiTarget;
+
+/** Workers AI。使えるモデルは AI_MODEL（既定）と AI_MODELS。 */
+const workersAiTarget = (env: Bindings, requested: string | undefined) =>
+  Effect.gen(function* target() {
+    const config = yield* readAiConfig(env, env.AI_MODEL);
+
+    const model = yield* pickModel(
+      "Workers AI",
+      requested,
+      modelList(config.model, env.AI_MODELS)
     );
 
+    return { config: { ...config, model }, provider: "workers-ai" } as const;
+  });
+
+const ollamaOff = (message: string) =>
+  Effect.fail(new NotConfigured({ message }));
+
+/**
+ * Ollama Cloud。キー（OLLAMA_API_KEY）が無ければ 503。使えるモデルは OLLAMA_MODEL（既定）と OLLAMA_MODELS で、
+ * どちらも空なら 503。
+ */
+const ollamaTarget = (
+  env: Bindings,
+  requested: string | undefined
+): Effect.Effect<OllamaTarget, BadRequest | NotConfigured> => {
+  const apiKey = (env.OLLAMA_API_KEY ?? "").trim();
+  const allowed = modelList(env.OLLAMA_MODEL, env.OLLAMA_MODELS);
+
+  if (apiKey === "") {
+    return ollamaOff(
+      "Ollama Cloud は設定されていません（API Worker に OLLAMA_API_KEY がありません）"
+    );
+  }
+
+  if (allowed.length === 0) {
+    return ollamaOff(
+      "Ollama Cloud のモデルが設定されていません（OLLAMA_MODEL / OLLAMA_MODELS）"
+    );
+  }
+
+  return pickModel("Ollama Cloud", requested, allowed).pipe(
+    Effect.map((model): OllamaTarget => ({
+      apiKey,
+      maxTokens: positiveInt(env.AI_MAX_TOKENS, DEFAULT_MAX_TOKENS),
+      model,
+      provider: "ollama",
+    }))
+  );
+};
+
+const chatTarget = (
+  env: Bindings,
+  body: Chat
+): Effect.Effect<ChatTarget, BadRequest | NotConfigured> =>
+  body.provider === "ollama"
+    ? ollamaTarget(env, body.model)
+    : workersAiTarget(env, body.model);
+
+/**
+ * 回数を数える枠。Ollama は OLLAMA_RATE_LIMIT があればその枠、無ければ Workers AI と同じ AI_RATE_LIMIT の枠で数える。
+ */
+const chatRate = (env: Bindings, target: ChatTarget) =>
+  target.provider === "ollama" && env.OLLAMA_RATE_LIMIT !== undefined
+    ? { limiter: env.OLLAMA_RATE_LIMIT, prefix: "ollama" }
+    : { limiter: env.AI_RATE_LIMIT, prefix: "ai" };
+
+// --- 中継 -------------------------------------------------------------------
+
+const chatWorkersAi = (config: AiConfig, body: Chat) =>
+  Effect.gen(function* complete() {
     const stream = body.stream === true;
     const result = yield* runModel(config, inputsFor(config, body, stream));
 
@@ -547,14 +534,58 @@ export const chat = (ctx: PlatformContext, body: Chat) =>
       });
     }
 
-    return Response.json(
-      {
-        message: { content, role: "assistant" },
-        model: config.model,
-        usage: usageFrom(decodeUsage(result)),
-      },
-      { headers: { "cache-control": "private, no-store" } }
+    return chatJson(config.model, content, usageFrom(decodeUsage(result)));
+  });
+
+const chatOllama = (target: OllamaTarget, body: Chat, fetcher: Fetcher) =>
+  Effect.gen(function* complete() {
+    const stream = body.stream === true;
+
+    const response = yield* callOllama(
+      fetcher,
+      target.apiKey,
+      ollamaRequest({
+        maxTokens: maxTokensFor(target, body),
+        messages: body.messages,
+        model: target.model,
+        stream,
+        temperature: body.temperature,
+      })
     );
+
+    if (stream) {
+      return response.body === null
+        ? yield* new UpstreamError({
+            cause: "ストリームの本文が無い",
+            operation: "ollama.stream",
+          })
+        : new Response(normalizeLines(response.body, OLLAMA_STREAM), {
+            headers: STREAM_HEADERS,
+          });
+    }
+
+    const result = yield* readOllamaResult(response);
+
+    return chatJson(target.model, result.content, result.usage);
+  });
+
+/**
+ * チャット補完。本文の provider / model で中継先とモデルを選ぶ（無指定なら Workers AI の AI_MODEL）。
+ * stream なら SSE の Response、そうでなければ { message: { role, content }, model, usage } を JSON で返す。
+ */
+export const chat = (ctx: PlatformContext, body: Chat, fetcher: Fetcher) =>
+  Effect.gen(function* complete() {
+    yield* requireWrite(ctx.access);
+
+    const target = yield* chatTarget(ctx.env, body);
+    const { limiter, prefix } = chatRate(ctx.env, target);
+
+    // requireWrite を通ったので email はある。
+    yield* checkRate(limiter, prefix, ctx.access.email ?? "");
+
+    return target.provider === "ollama"
+      ? yield* chatOllama(target, body, fetcher)
+      : yield* chatWorkersAi(target.config, body);
   });
 
 // --- 画像生成 ---------------------------------------------------------------

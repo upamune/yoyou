@@ -52,6 +52,7 @@ import {
   uploadFile,
 } from "./files";
 import { getIdentity, ProfileBody, putProfile } from "./identity";
+import type { Fetcher } from "./ollama";
 import { ListParams, QueryBody } from "./query";
 import { checkPlatformRate, limitedApiOf, makeRateLeases } from "./rate-limit";
 import type { RateLeases } from "./rate-limit";
@@ -90,7 +91,11 @@ export interface PlatformOptions {
   readonly keyStore: KeyStore;
   /** 回数の上限の前借りと断りの記憶（isolate 内で使い回す。省略で新しく作る）。 */
   readonly rateLeases?: RateLeases;
+  /** 外部の AI（Ollama Cloud）を呼ぶ fetch（テストでは差し替える。省略でグローバルの fetch）。 */
+  readonly upstreamFetch?: Fetcher;
 }
+
+const globalFetch: Fetcher = async (url, init) => await fetch(url, init);
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -430,8 +435,8 @@ const readText = (c: PlatformAppContext) =>
     try: async () => await c.req.text(),
   });
 
-const registerAiRoutes = (app: Hono<PlatformEnv>) => {
-  // 本文は { messages, maxTokens?, temperature?, stream? }。
+const registerAiRoutes = (app: Hono<PlatformEnv>, fetcher: Fetcher) => {
+  // 本文は { messages, maxTokens?, temperature?, stream?, provider?, model? }。
   // 匿名なら本文を読む前に 401 にする（読むだけでも Worker のメモリを使わせない）。
   app.post(
     "/ai/chat",
@@ -442,7 +447,7 @@ const registerAiRoutes = (app: Hono<PlatformEnv>) => {
           Effect.andThen(checkChatLength(c.req.header("Content-Length"))),
           Effect.andThen(readText(c)),
           Effect.flatMap(parseChat),
-          Effect.flatMap((body) => chat(ctxOf(c), body))
+          Effect.flatMap((body) => chat(ctxOf(c), body, fetcher))
         )
       )
   );
@@ -624,7 +629,7 @@ export const createPlatformApp = (options: PlatformOptions) => {
   registerIdentityRoutes(app);
   registerDatabaseRoutes(app);
   registerFileRoutes(app);
-  registerAiRoutes(app);
+  registerAiRoutes(app, options.upstreamFetch ?? globalFetch);
   registerWarehouseRoutes(app);
   registerRoomRoutes(app);
 

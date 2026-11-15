@@ -107,6 +107,7 @@ $EDITOR .env
 | `ACCESS_TEAM_DOMAIN` | 手順 3-1 のチームドメイン（例: `myteam.cloudflareaccess.com`） |
 | `ACCESS_AUD` | 手順 3-4 の AUD タグ |
 | `AI_MODEL` など | 任意。書かなければ `workers/api/wrangler.jsonc` の既定値。`AI_MODEL=` と空にすると AI を止める |
+| `OLLAMA_MODEL` / `OLLAMA_MODELS` | 任意。Ollama Cloud を中継先に使うときだけ（手順 5-1）。キー（`OLLAMA_API_KEY`）は `.env` に書かない |
 
 ```bash
 bun run configure
@@ -129,7 +130,31 @@ cd ../..
 ```
 
 API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse` / `Limiter`）と AI の呼び出し回数の上限
-（`AI_RATE_LIMIT` / `AI_IMAGE_RATE_LIMIT`）も作られる。どちらの Worker も、以後の更新は同じ `wrangler deploy` を繰り返す。
+（`AI_RATE_LIMIT` / `AI_IMAGE_RATE_LIMIT` / `OLLAMA_RATE_LIMIT`）も作られる。どちらの Worker も、以後の更新は同じ `wrangler deploy` を繰り返す。
+
+### 5-1. Ollama Cloud を使う（任意）
+
+ページから `provider: "ollama"` で Ollama Cloud（ollama.com のホスト型 API）のモデルを呼べるようにする
+（[PLATFORM.md](PLATFORM.md) の「AI」）。使わないなら飛ばしてよい（`provider: "ollama"` は 503 になる）。
+
+1. [ollama.com の設定](https://ollama.com/settings/keys)で API キーを作る
+2. `.env` に使ってよいモデルを書き、`bun run configure` で設定を作り直す。名前は
+   `curl https://ollama.com/api/tags -H "Authorization: Bearer <キー>"` で見られるもの（`:cloud` の付かない名前）
+
+   ```bash
+   OLLAMA_MODEL=gpt-oss:120b        # model を省いたときのモデル
+   OLLAMA_MODELS=gpt-oss:20b        # ほかに選べるモデル（カンマ区切り）
+   ```
+
+3. キーを API Worker の Secret に入れ、デプロイし直す（キーはリポジトリにも `.env` にも置かない）
+
+   ```bash
+   cd workers/api
+   bunx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc
+   bunx wrangler deploy --config wrangler.local.jsonc
+   ```
+
+ローカルの `mise run dev` で試すときは、`workers/api/.dev.vars`（.gitignore 済み）に `OLLAMA_API_KEY=...` を書く。
 
 ## 6. 最初の管理トークンを発行する
 
@@ -202,6 +227,7 @@ cd ../delivery && bunx wrangler deploy --config wrangler.local.jsonc
 | 「ログインして開く」のあと 404 になり、Access の画面が出ない | Access のアプリの Public hostname が `*.example.com` / `_yoyou/auth` になっているか（`_yoyou/login` ではない） |
 | ページからの `/_yoyou/api/` が 404 | API Worker のルート `*.example.com/_yoyou/api/*` が付いたか |
 | `api.example.com` が証明書エラー・届かない | DNS の `*` レコード、`BASE_DOMAIN` がゾーン直下か（手順 0） |
-| AI の API が 503 | `AI_MODEL` が空になっていないか |
+| AI の API が 503 | `AI_MODEL` が空になっていないか。`provider: "ollama"` なら、Secret の `OLLAMA_API_KEY` を入れたか（`bunx wrangler secret list --config wrangler.local.jsonc`）、`OLLAMA_MODEL` / `OLLAMA_MODELS` が空でないか |
+| `provider: "ollama"` が 502 | キーが正しいか、モデル名が `https://ollama.com/api/tags` にあるか（`bunx wrangler tail yoyou-api` に `upstream error ollama.chat status ...` が出る） |
 
 ログアウトは `https://<site>.example.com/_yoyou/logout`（そのホストの yoyou の Cookie を消し、Access からもログアウトする）。

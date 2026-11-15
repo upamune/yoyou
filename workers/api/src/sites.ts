@@ -56,6 +56,8 @@ export interface Bindings {
   readonly AI?: AiBinding;
   /** AI: 使うモデル（例: @cf/meta/llama-3.3-70b-instruct-fp8-fast）。空なら AI は 503。 */
   readonly AI_MODEL?: string;
+  /** AI: AI_MODEL のほかにページが model で選べる Workers AI のモデル（カンマ区切り。空なら AI_MODEL だけ）。 */
+  readonly AI_MODELS?: string;
   /** AI: 画像生成に使うモデル（例: @cf/black-forest-labs/flux-1-schnell）。空なら画像生成は 503。 */
   readonly AI_IMAGE_MODEL?: string;
   /** AI: 1 回の応答の最大トークン数の上限（既定 1024）。 */
@@ -68,6 +70,14 @@ export interface Bindings {
   readonly AI_RATE_LIMIT?: RateLimiter;
   /** AI: 画像生成の呼び出し回数の上限（Rate Limiting バインディング。チャットとは別に数える）。 */
   readonly AI_IMAGE_RATE_LIMIT?: RateLimiter;
+  /** AI（Ollama Cloud）: API キー（Secret。ページには渡さない）。無ければ provider: "ollama" は 503。 */
+  readonly OLLAMA_API_KEY?: string;
+  /** AI（Ollama Cloud）: model を指定しないときのモデル（例: gpt-oss:120b）。 */
+  readonly OLLAMA_MODEL?: string;
+  /** AI（Ollama Cloud）: OLLAMA_MODEL のほかに選べるモデル（カンマ区切り）。OLLAMA_MODEL と両方空なら 503。 */
+  readonly OLLAMA_MODELS?: string;
+  /** AI（Ollama Cloud）: 閲覧者ごとの回数の上限（Rate Limiting バインディング）。無ければ AI_RATE_LIMIT の枠で数える。 */
+  readonly OLLAMA_RATE_LIMIT?: RateLimiter;
   /** WebSocket: ルームの Durable Object。無ければ WebSocket は 503。 */
   readonly ROOMS?: DurableObjectNamespace<Room>;
   /** Data warehouse: サイトごとのキー・バリューの Durable Object。無ければ 503。 */

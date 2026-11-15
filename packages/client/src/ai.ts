@@ -1,4 +1,4 @@
-/** AI（チャット補完・ストリーム・画像生成）。モデルとキーはプラットフォームが決める。 */
+/** AI（チャット補完・ストリーム・画像生成）。キーと使えるモデル（許可リスト）はプラットフォームが決める。 */
 import { badResponse, errorFromBody, YoyouError } from "./errors";
 import { isJsonObject, isString, parseJson, trusted } from "./json";
 import type { JsonObject } from "./json";
@@ -27,7 +27,14 @@ export interface ChatResult {
   readonly usage: Usage | null;
 }
 
+/** チャットの提供元。省略すると Workers AI。 */
+export type AiProvider = "ollama" | "workers-ai";
+
 export interface ChatOptions {
+  /** 提供元。省略すると Workers AI。ollama はプラットフォームが設定しているときだけ使える（未設定は 503）。 */
+  readonly provider?: AiProvider;
+  /** モデル名。省略すると提供元の既定。プラットフォームの許可リストにないと 400。 */
+  readonly model?: string;
   readonly maxTokens?: number;
   readonly temperature?: number;
   readonly signal?: AbortSignal;
@@ -70,6 +77,8 @@ const chatRequest = (
     JSON.stringify({
       maxTokens: options.maxTokens,
       messages: isText(input) ? [{ content: input, role: "user" }] : input,
+      model: options.model,
+      provider: options.provider,
       stream,
       temperature: options.temperature,
     })
