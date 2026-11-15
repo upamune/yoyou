@@ -13,6 +13,11 @@ export default defineConfig({
     ".backlog/**",
   ],
   options: { typeAware: true },
+  rules: {
+    // Effect.forEach(items, f) を Array#forEach の thisArg 渡しと誤認する。
+    // Effect の診断（allOfMapToForEach）は逆に Effect.forEach を求めるので無効化する。
+    "unicorn/no-array-method-this-argument": "off",
+  },
   overrides: [
     {
       files: ["workers/api/src/app.ts"],
@@ -20,6 +25,13 @@ export default defineConfig({
         // Hono の middleware の next は Node 式コールバックではなく、
         // 戻り値が void の dispatch 関数なので callback-return は誤検知。
         "node/callback-return": "off",
+      },
+    },
+    {
+      files: ["workers/api/src/errors.ts"],
+      rules: {
+        // AppError の各タグ（Data.TaggedError のクラス）を 1 か所にまとめる。
+        "max-classes-per-file": "off",
       },
     },
   ],

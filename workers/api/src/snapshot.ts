@@ -1,0 +1,239 @@
+import { Effect } from "effect";
+
+import { BadRequest, PayloadTooLarge, StorageError } from "./errors";
+
+/**
+ * 1 回のデプロイで受け付けるファイル数の上限。
+ * Workers の 1 リクエストあたりのサブリクエスト上限（無料プラン 1000）に
+ * D1 の呼び出し分の余裕を残した値。
+ */
+export const MAX_FILES = 900;
+
+/** 1 ファイルの上限（Workers のリクエスト本体上限 100MB より十分小さく）。 */
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_PATH_LENGTH = 512;
+const UPLOAD_CONCURRENCY = 8;
+
+export interface UploadFile {
+  /** 先頭スラッシュなしの正規化済みパス（例: "index.html"、"assets/app.js"）。 */
+  readonly path: string;
+  readonly body: Blob;
+}
+
+const CONTENT_TYPES = new Map([
+  ["avif", "image/avif"],
+  ["css", "text/css; charset=utf-8"],
+  ["csv", "text/csv; charset=utf-8"],
+  ["gif", "image/gif"],
+  ["htm", "text/html; charset=utf-8"],
+  ["html", "text/html; charset=utf-8"],
+  ["ico", "image/x-icon"],
+  ["jpeg", "image/jpeg"],
+  ["jpg", "image/jpeg"],
+  ["js", "text/javascript; charset=utf-8"],
+  ["json", "application/json"],
+  ["map", "application/json"],
+  ["md", "text/markdown; charset=utf-8"],
+  ["mjs", "text/javascript; charset=utf-8"],
+  ["mp3", "audio/mpeg"],
+  ["mp4", "video/mp4"],
+  ["otf", "font/otf"],
+  ["pdf", "application/pdf"],
+  ["png", "image/png"],
+  ["svg", "image/svg+xml"],
+  ["ttf", "font/ttf"],
+  ["txt", "text/plain; charset=utf-8"],
+  ["wasm", "application/wasm"],
+  ["webm", "video/webm"],
+  ["webmanifest", "application/manifest+json"],
+  ["webp", "image/webp"],
+  ["woff", "font/woff"],
+  ["woff2", "font/woff2"],
+  ["xml", "application/xml"],
+]);
+
+/** 拡張子から Content-Type を決める（アップロード側の申告は信用しない）。 */
+export const contentTypeFor = (path: string): string => {
+  const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
+
+  return CONTENT_TYPES.get(extension) ?? "application/octet-stream";
+};
+
+/** 制御文字（Unicode の Cc: C0・DEL・C1）。 */
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+/** 旧リビジョンのプレビュー（/rev/<n>/）に使うため、サイト直下の rev/ は予約する。 */
+const RESERVED_TOP_DIRECTORY = "rev";
+
+const isUnsafeSegment = (segment: string): boolean =>
+  segment === "" || segment === "." || segment === "..";
+
+/**
+ * アップロードされたファイルの相対パスを正規化する。
+ * "./" や先頭の "/" は落とし、".." ・空セグメント・バックスラッシュ・
+ * 制御文字を含むものは null（拒否）を返す。
+ */
+export const normalizePath = (raw: string): string | null => {
+  const trimmed = raw.replace(/^(?:\.\/|\/)+/u, "");
+
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_PATH_LENGTH ||
+    trimmed.includes("\\") ||
+    CONTROL_CHARACTER.test(trimmed)
+  ) {
+    return null;
+  }
+
+  const segments = trimmed.split("/");
+
+  if (segments[0] === RESERVED_TOP_DIRECTORY && segments.length > 1) {
+    return null;
+  }
+
+  return segments.some(isUnsafeSegment) ? null : trimmed;
+};
+
+const toUploadFile = (
+  name: string,
+  value: File | string
+): Effect.Effect<UploadFile, BadRequest | PayloadTooLarge> => {
+  const path = normalizePath(name);
+
+  if (path === null) {
+    return Effect.fail(new BadRequest({ message: `不正なパス: ${name}` }));
+  }
+
+  if (!(value instanceof Blob)) {
+    return Effect.fail(
+      new BadRequest({ message: `${path} はファイルとして送ってください` })
+    );
+  }
+
+  if (value.size > MAX_FILE_BYTES) {
+    return Effect.fail(
+      new PayloadTooLarge({ message: `${path} が上限サイズを超えています` })
+    );
+  }
+
+  return Effect.succeed({ body: value, path });
+};
+
+/**
+ * multipart/form-data からファイル群を取り出す。
+ * フィールド名をサイト内の相対パスとして扱う（例: "assets/app.js"）。
+ */
+export const collectFiles = (
+  form: FormData
+): Effect.Effect<readonly UploadFile[], BadRequest | PayloadTooLarge> =>
+  Effect.gen(function* collect() {
+    const entries = [...form.entries()];
+
+    if (entries.length === 0) {
+      return yield* new BadRequest({ message: "ファイルがありません" });
+    }
+
+    if (entries.length > MAX_FILES) {
+      return yield* new PayloadTooLarge({
+        message: `ファイル数の上限は ${MAX_FILES} です`,
+      });
+    }
+
+    const files = yield* Effect.forEach(entries, ([name, value]) =>
+      toUploadFile(name, value)
+    );
+
+    const paths = new Set(files.map((file) => file.path));
+
+    if (paths.size !== files.length) {
+      return yield* new BadRequest({
+        message: "同じパスのファイルが重複しています",
+      });
+    }
+
+    return files;
+  });
+
+const r2 = <A>(operation: string, run: () => Promise<A>) =>
+  Effect.tryPromise({
+    catch: (cause) => new StorageError({ cause, operation }),
+    try: run,
+  });
+
+const revisionPrefix = (site: string, revision: number): string =>
+  `sites/${site}/revisions/${revision}/`;
+
+/** リビジョンのファイル群を R2 に書く。番号は採番済みで一意なので上書きは起きない。 */
+export const writeSnapshot = (
+  bucket: R2Bucket,
+  site: string,
+  revision: number,
+  files: readonly UploadFile[]
+): Effect.Effect<void, StorageError> =>
+  Effect.forEach(
+    files,
+    (file) =>
+      r2(
+        "snapshot.put",
+        async () =>
+          await bucket.put(
+            `${revisionPrefix(site, revision)}${file.path}`,
+            file.body,
+            { httpMetadata: { contentType: contentTypeFor(file.path) } }
+          )
+      ),
+    { concurrency: UPLOAD_CONCURRENCY, discard: true }
+  );
+
+/** 失敗したリビジョンの書きかけを消す（ベストエフォート）。 */
+const deletePage = (
+  bucket: R2Bucket,
+  prefix: string,
+  cursor: string | undefined
+): Effect.Effect<void, StorageError> =>
+  Effect.gen(function* page() {
+    const listed = yield* r2(
+      "snapshot.list",
+      async () => await bucket.list({ cursor, prefix })
+    );
+
+    const keys = listed.objects.map((object) => object.key);
+
+    if (keys.length > 0) {
+      yield* r2("snapshot.delete", async () => {
+        await bucket.delete(keys);
+      });
+    }
+
+    if (listed.truncated) {
+      yield* deletePage(bucket, prefix, listed.cursor);
+    }
+  });
+
+export const deleteSnapshot = (
+  bucket: R2Bucket,
+  site: string,
+  revision: number
+): Effect.Effect<void, StorageError> =>
+  deletePage(bucket, revisionPrefix(site, revision), undefined);
+
+/** 配信 Worker が読む現行ポインタ（sites/<site>/current.json）を書く。 */
+export const writePointer = (
+  bucket: R2Bucket,
+  site: string,
+  revision: number
+): Effect.Effect<void, StorageError> =>
+  r2(
+    "pointer.put",
+    async () =>
+      await bucket.put(
+        `sites/${site}/current.json`,
+        JSON.stringify({ revision }),
+        {
+          httpMetadata: {
+            cacheControl: "no-store",
+            contentType: "application/json",
+          },
+        }
+      )
+  ).pipe(Effect.asVoid);

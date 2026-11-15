@@ -4,7 +4,7 @@ tasks:
     title: "配信 Worker: サブドメイン解決と現行リビジョン配信、ACL（public/invited/private）判定"
     source_links: []
     status: ready
-    priority: P2
+    priority: P1
     labels: []
     repo_targets: []
     acceptance_criteria: []
@@ -26,11 +26,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T03:34:06.783Z
-    updated_at: 2026-11-15T03:34:06.783Z
+    updated_at: 2026-11-15T04:14:48.362Z
   - id: task_002
     title: "管理 API: サイト作成とデプロイ受け付け（R2 へ不変スナップショット保存とポインタ切替、ロールバック）"
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -53,11 +53,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T03:34:07.197Z
-    updated_at: 2026-11-15T03:34:07.197Z
+    updated_at: 2026-11-15T04:14:35.462Z
   - id: task_003
     title: "管理 API: エージェント用トークン発行・名前空間制限と監査ログ"
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -80,7 +80,7 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T03:34:07.637Z
-    updated_at: 2026-11-15T03:34:07.637Z
+    updated_at: 2026-11-15T04:14:36.300Z
   - id: task_004
     title: "プラットフォーム API: Database（D1 上のドキュメント型 API）"
     source_links: []
@@ -243,3 +243,34 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T03:34:10.311Z
     updated_at: 2026-11-15T03:34:10.311Z
+  - id: task_010
+    title: "配信 Worker: /rev/<n>/ プレビュー経路とパスの percent-decode"
+    description: 管理 API は previewUrl に /rev/<n>/ を返し、サイト直下の rev/ を予約済み。配信側で
+      /rev/<n>/ を sites/<site>/revisions/<n>/ に解決する（ready のリビジョンのみ）。URL.pathname
+      は percent-encoded なので、セグメントごとに decodeURIComponent してから R2 キーを作る（デコード後の /
+      .. NUL は拒否）。task_001 の ACL と合わせて公開前に必須。
+    source_links: []
+    status: ready
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria: []
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T04:14:37.961Z
+    updated_at: 2026-11-15T04:14:37.961Z

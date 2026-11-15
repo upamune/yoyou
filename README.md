@@ -37,6 +37,19 @@ Cloudflare 側に R2 バケット（`yoyou-sites`）と D1 データベース（
 環境変数（`.env.example` 参照）で与える。シークレットは `wrangler secret` で入れ、
 リポジトリには絶対にコミットしない。
 
+D1 にスキーマを入れ、最初の管理トークンを作る:
+
+```bash
+cd workers/api
+bunx wrangler d1 migrations apply yoyou --remote   # ローカルは --local
+bun run token:bootstrap -- --email you@example.com
+# 表示された wrangler d1 execute コマンドを実行して登録する
+```
+
+トークンの平文は手元で生成して一度だけ表示し、D1 にはハッシュだけを保存する。
+2 本目以降（エージェント用など）は、このトークンで `POST /v1/tokens` から発行する。
+管理 API の一覧は [docs/API.md](docs/API.md)。
+
 ## 開発
 
 ```bash

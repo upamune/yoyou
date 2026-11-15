@@ -1,0 +1,487 @@
+import { Effect } from "effect";
+
+import { requireScope } from "./auth";
+import type { Role, Visibility } from "./domain";
+import { Conflict, Forbidden, NotFound } from "./errors";
+import {
+  allocateRevision,
+  auditStatement,
+  batch,
+  deleteInvitationStatement,
+  deletePathRuleStatement,
+  findInvitationRole,
+  findPreviousReadyRevision,
+  findRevision,
+  findSite,
+  finishRevisionStatement,
+  insertSiteStatement,
+  listEditableSiteNames,
+  listInvitations,
+  listPathRules,
+  listRevisions,
+  listSites,
+  setCurrentRevisionStatement,
+  setVisibilityStatement,
+  upsertInvitationStatement,
+  upsertPathRuleStatement,
+} from "./repo";
+import type { AuditDetail, SiteRow } from "./repo";
+import { deleteSnapshot, writePointer, writeSnapshot } from "./snapshot";
+import type { UploadFile } from "./snapshot";
+import { hasScope, invitationEmail, matchesNamespace } from "./token";
+import type { Principal } from "./token";
+
+export interface Bindings {
+  readonly BASE_DOMAIN: string;
+  readonly DB: D1Database;
+  readonly SITES: R2Bucket;
+}
+
+/** 1 リクエスト分の実行文脈。 */
+export interface RequestContext {
+  readonly env: Bindings;
+  readonly principal: Principal;
+  readonly now: string;
+}
+
+/** 新規サイトの既定の公開範囲。エージェントが勝手に公開しても外に漏れない側に倒す。 */
+const DEFAULT_VISIBILITY: Visibility = "private";
+
+const siteUrl = (env: Bindings, site: string): string =>
+  `https://${site}.${env.BASE_DOMAIN}/`;
+
+const auditEntry = (
+  ctx: RequestContext,
+  action: string,
+  site: string | null,
+  detail: AuditDetail
+) => ({
+  action,
+  actorEmail: ctx.principal.ownerEmail,
+  at: ctx.now,
+  detail,
+  site,
+  tokenId: ctx.principal.tokenId,
+});
+
+const audit = (
+  ctx: RequestContext,
+  action: string,
+  site: string | null,
+  detail: AuditDetail = {}
+) => auditStatement(ctx.env.DB, auditEntry(ctx, action, site, detail));
+
+/**
+ * D1 の現行リビジョン（正）を R2 のポインタへ書き出す。
+ * 書いた値ではなく D1 を読み直して書くので、デプロイ・ロールバックが並行しても
+ * 後から書いた側が D1 の最新値に揃える。失敗時は同じリビジョンへの
+ * ロールバックを再実行すれば揃え直せる。
+ */
+const syncPointer = (ctx: RequestContext, name: string) =>
+  findSite(ctx.env.DB, name).pipe(
+    Effect.flatMap((site) => {
+      const revision = site?.currentRevision ?? null;
+
+      return revision === null
+        ? Effect.void
+        : writePointer(ctx.env.SITES, name, revision);
+    })
+  );
+
+const loadSite = (ctx: RequestContext, name: string) =>
+  findSite(ctx.env.DB, name).pipe(
+    Effect.filterOrFail(
+      (site): site is SiteRow => site !== null,
+      () => new NotFound({ message: `site ${name} not found` })
+    )
+  );
+
+const outsideNamespace = (site: string) =>
+  new Forbidden({ message: `このトークンは ${site} に書き込めません` });
+
+const requireNamespace = (ctx: RequestContext, site: string) =>
+  matchesNamespace(ctx.principal.namespaces, site)
+    ? Effect.void
+    : Effect.fail(outsideNamespace(site));
+
+/** トークンが招待経由を有効化していて、その宛先にこのサイトの editor 招待があるか。 */
+const isInvitedEditor = (ctx: RequestContext, site: string) => {
+  const email = invitationEmail(ctx.principal);
+
+  if (email === null) {
+    return Effect.succeed(false);
+  }
+
+  return findInvitationRole(ctx.env.DB, site, email).pipe(
+    Effect.map((role) => role === "editor")
+  );
+};
+
+/**
+ * デプロイ・ロールバック・閲覧の権限: deploy スコープ ＋
+ * （名前空間に入っている、または @invited を持ち ownerEmail が editor として招待されている）。
+ */
+const requireDeploy = (ctx: RequestContext, site: string) =>
+  requireScope(ctx.principal, "deploy").pipe(
+    Effect.andThen(
+      matchesNamespace(ctx.principal.namespaces, site)
+        ? Effect.succeed(true)
+        : isInvitedEditor(ctx, site)
+    ),
+    Effect.filterOrFail(
+      (allowed) => allowed,
+      () => outsideNamespace(site)
+    ),
+    Effect.asVoid
+  );
+
+/** 公開範囲・招待の変更権限: share スコープ ＋ 名前空間。editor 招待では変えられない。 */
+const canShare = (ctx: RequestContext, site: string): boolean =>
+  hasScope(ctx.principal, "share") &&
+  matchesNamespace(ctx.principal.namespaces, site);
+
+const requireShare = (ctx: RequestContext, site: string) =>
+  requireScope(ctx.principal, "share").pipe(
+    Effect.andThen(requireNamespace(ctx, site))
+  );
+
+/** サイトを作る。既にあれば何もしない。作成と監査ログは同じ batch で原子的に書く。 */
+const createSiteRecord = (
+  ctx: RequestContext,
+  name: string,
+  visibility: Visibility
+) =>
+  batch(ctx.env.DB, "sites.create", [
+    insertSiteStatement(
+      ctx.env.DB,
+      { name, ownerEmail: ctx.principal.ownerEmail, visibility },
+      ctx.now
+    ),
+    auditStatement(
+      ctx.env.DB,
+      auditEntry(ctx, "site.create", name, { visibility }),
+      { onlyIfChanged: true }
+    ),
+  ]).pipe(Effect.map(([insert]) => (insert?.meta.changes ?? 0) > 0));
+
+const toSiteView = (env: Bindings, site: SiteRow) => ({
+  createdAt: site.createdAt,
+  currentRevision: site.currentRevision,
+  name: site.name,
+  ownerEmail: site.ownerEmail,
+  updatedAt: site.updatedAt,
+  url: siteUrl(env, site.name),
+  visibility: site.visibility,
+});
+
+export const createSite = (
+  ctx: RequestContext,
+  input: { readonly name: string; readonly visibility?: Visibility }
+) =>
+  Effect.gen(function* create() {
+    yield* requireScope(ctx.principal, "deploy");
+    yield* requireNamespace(ctx, input.name);
+
+    const created = yield* createSiteRecord(
+      ctx,
+      input.name,
+      input.visibility ?? DEFAULT_VISIBILITY
+    );
+
+    if (!created) {
+      return yield* new Conflict({
+        message: `site ${input.name} already exists`,
+      });
+    }
+
+    return toSiteView(ctx.env, yield* loadSite(ctx, input.name));
+  });
+
+/** トークンから見えるサイト（名前空間内＋ editor 招待）。 */
+export const listVisibleSites = (ctx: RequestContext) =>
+  Effect.gen(function* list() {
+    yield* requireScope(ctx.principal, "deploy");
+
+    const email = invitationEmail(ctx.principal);
+
+    const editable = new Set(
+      email === null ? [] : yield* listEditableSiteNames(ctx.env.DB, email)
+    );
+
+    const sites = yield* listSites(ctx.env.DB);
+
+    return sites
+      .filter(
+        (site) =>
+          editable.has(site.name) ||
+          matchesNamespace(ctx.principal.namespaces, site.name)
+      )
+      .map((site) => toSiteView(ctx.env, site));
+  });
+
+export const getSiteDetail = (ctx: RequestContext, name: string) =>
+  Effect.gen(function* detail() {
+    yield* requireDeploy(ctx, name);
+
+    const site = yield* loadSite(ctx, name);
+
+    const [revisions, pathRules] = yield* Effect.all([
+      listRevisions(ctx.env.DB, name),
+      listPathRules(ctx.env.DB, name),
+    ]);
+
+    // 招待先のメールアドレスは、共有設定を変えられるトークンにだけ見せる。
+    const invitations = canShare(ctx, name)
+      ? yield* listInvitations(ctx.env.DB, name)
+      : null;
+
+    return { ...toSiteView(ctx.env, site), invitations, pathRules, revisions };
+  });
+
+/** デプロイ先のサイトを用意する。無ければ名前空間の範囲で自動作成する。 */
+const ensureDeployableSite = (ctx: RequestContext, name: string) =>
+  Effect.gen(function* ensure() {
+    yield* requireScope(ctx.principal, "deploy");
+
+    if ((yield* findSite(ctx.env.DB, name)) === null) {
+      yield* requireNamespace(ctx, name);
+      yield* createSiteRecord(ctx, name, DEFAULT_VISIBILITY);
+    } else {
+      yield* requireDeploy(ctx, name);
+    }
+  });
+
+const uploadRevision = (
+  ctx: RequestContext,
+  site: string,
+  revision: number,
+  files: readonly UploadFile[]
+) =>
+  writeSnapshot(ctx.env.SITES, site, revision, files).pipe(
+    Effect.onError(() =>
+      Effect.all([
+        batch(ctx.env.DB, "revisions.fail", [
+          finishRevisionStatement(ctx.env.DB, site, revision, {
+            fileCount: 0,
+            status: "failed",
+            totalBytes: 0,
+          }),
+        ]),
+        deleteSnapshot(ctx.env.SITES, site, revision),
+      ]).pipe(Effect.ignore)
+    )
+  );
+
+/**
+ * デプロイ: ファイル群を新しいリビジョンとして R2 に不変保存し、
+ * activate なら現行ポインタを切り替える。
+ */
+export const deploy = (
+  ctx: RequestContext,
+  site: string,
+  files: readonly UploadFile[],
+  options: { readonly activate: boolean }
+) =>
+  Effect.gen(function* run() {
+    yield* ensureDeployableSite(ctx, site);
+
+    const revision = yield* allocateRevision(
+      ctx.env.DB,
+      site,
+      ctx.principal.tokenId,
+      ctx.now
+    );
+
+    yield* uploadRevision(ctx, site, revision, files);
+
+    const fileCount = files.length;
+    const totalBytes = files.reduce((sum, file) => sum + file.body.size, 0);
+
+    const finish = finishRevisionStatement(ctx.env.DB, site, revision, {
+      fileCount,
+      status: "ready",
+      totalBytes,
+    });
+
+    const record = audit(ctx, "revision.deploy", site, {
+      activate: options.activate,
+      fileCount,
+      revision,
+      totalBytes,
+    });
+
+    const statements = options.activate
+      ? [
+          finish,
+          setCurrentRevisionStatement(ctx.env.DB, site, revision, ctx.now),
+        ]
+      : [finish];
+
+    yield* batch(ctx.env.DB, "revisions.finish", [...statements, record]);
+
+    if (options.activate) {
+      yield* syncPointer(ctx, site);
+    }
+
+    return {
+      active: options.activate,
+      fileCount,
+      previewUrl: `${siteUrl(ctx.env, site)}rev/${revision}/`,
+      revision,
+      site,
+      totalBytes,
+      url: siteUrl(ctx.env, site),
+    };
+  });
+
+const resolveRollbackTarget = (
+  ctx: RequestContext,
+  site: SiteRow,
+  requested: number | undefined
+) =>
+  Effect.gen(function* resolve() {
+    if (requested !== undefined) {
+      return yield* findRevision(ctx.env.DB, site.name, requested);
+    }
+
+    if (site.currentRevision === null) {
+      return null;
+    }
+
+    return yield* findPreviousReadyRevision(
+      ctx.env.DB,
+      site.name,
+      site.currentRevision
+    );
+  });
+
+/**
+ * ロールバック: 現行ポインタを既存の ready リビジョンへ戻す。
+ * revision 省略時は現行の 1 つ前の ready リビジョン。
+ */
+export const rollback = (
+  ctx: RequestContext,
+  name: string,
+  requested: number | undefined
+) =>
+  Effect.gen(function* run() {
+    yield* requireDeploy(ctx, name);
+
+    const site = yield* loadSite(ctx, name);
+    const target = yield* resolveRollbackTarget(ctx, site, requested);
+
+    if (target === null || target.status !== "ready") {
+      return yield* new NotFound({
+        message: "切り替え可能なリビジョンがありません",
+      });
+    }
+
+    yield* batch(ctx.env.DB, "revisions.rollback", [
+      setCurrentRevisionStatement(ctx.env.DB, name, target.number, ctx.now),
+      audit(ctx, "revision.rollback", name, {
+        from: site.currentRevision,
+        to: target.number,
+      }),
+    ]);
+    yield* syncPointer(ctx, name);
+
+    return {
+      previous: site.currentRevision,
+      revision: target.number,
+      site: name,
+    };
+  });
+
+interface SharingChange {
+  readonly statement: D1PreparedStatement;
+  readonly detail: AuditDetail;
+}
+
+/**
+ * 共有設定（公開範囲・パス規則・招待）の変更の共通部分:
+ * share 権限を確認し、変更と監査ログを同じ batch で原子的に書く。
+ */
+const changeSharing = (
+  ctx: RequestContext,
+  name: string,
+  action: string,
+  build: (site: SiteRow) => SharingChange
+) =>
+  Effect.gen(function* run() {
+    yield* requireShare(ctx, name);
+
+    const site = yield* loadSite(ctx, name);
+    const change = build(site);
+
+    yield* batch(ctx.env.DB, action, [
+      change.statement,
+      audit(ctx, action, name, change.detail),
+    ]);
+  });
+
+export const setVisibility = (
+  ctx: RequestContext,
+  name: string,
+  visibility: Visibility
+) =>
+  changeSharing(ctx, name, "site.visibility", (site) => ({
+    detail: { from: site.visibility, to: visibility },
+    statement: setVisibilityStatement(ctx.env.DB, name, visibility, ctx.now),
+  })).pipe(Effect.as({ site: name, visibility }));
+
+export const putPathRule = (
+  ctx: RequestContext,
+  name: string,
+  rule: { readonly path: string; readonly visibility: Visibility }
+) =>
+  changeSharing(ctx, name, "site.pathRule.put", () => ({
+    detail: rule,
+    statement: upsertPathRuleStatement(
+      ctx.env.DB,
+      name,
+      { pathPrefix: rule.path, visibility: rule.visibility },
+      ctx.now
+    ),
+  })).pipe(Effect.as({ ...rule, site: name }));
+
+export const deletePathRule = (
+  ctx: RequestContext,
+  name: string,
+  path: string
+) =>
+  changeSharing(ctx, name, "site.pathRule.delete", () => ({
+    detail: { path },
+    statement: deletePathRuleStatement(ctx.env.DB, name, path),
+  }));
+
+export const putInvitation = (
+  ctx: RequestContext,
+  name: string,
+  invitation: { readonly email: string; readonly role: Role }
+) => {
+  const email = invitation.email.toLowerCase();
+  const { role } = invitation;
+
+  return changeSharing(ctx, name, "site.invitation.put", () => ({
+    detail: { email, role },
+    statement: upsertInvitationStatement(
+      ctx.env.DB,
+      name,
+      { email, role },
+      ctx.now
+    ),
+  })).pipe(Effect.as({ email, role, site: name }));
+};
+
+export const deleteInvitation = (
+  ctx: RequestContext,
+  name: string,
+  rawEmail: string
+) => {
+  const email = rawEmail.toLowerCase();
+
+  return changeSharing(ctx, name, "site.invitation.delete", () => ({
+    detail: { email },
+    statement: deleteInvitationStatement(ctx.env.DB, name, email),
+  }));
+};

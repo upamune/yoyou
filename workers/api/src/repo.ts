@@ -1,0 +1,482 @@
+import { Effect } from "effect";
+
+import type { Role, Visibility } from "./domain";
+import { StorageError } from "./errors";
+
+/** D1 の呼び出しを Effect に包む。失敗は StorageError に寄せる。 */
+const d1 = <A>(operation: string, run: () => Promise<A>) =>
+  Effect.tryPromise({
+    catch: (cause) => new StorageError({ cause, operation }),
+    try: run,
+  });
+
+export interface SiteRow {
+  readonly name: string;
+  readonly visibility: Visibility;
+  readonly ownerEmail: string | null;
+  readonly currentRevision: number | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+type RevisionStatus = "failed" | "ready" | "uploading";
+
+export interface RevisionRow {
+  readonly number: number;
+  readonly status: RevisionStatus;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+  readonly tokenId: string | null;
+  readonly createdAt: string;
+}
+
+export interface TokenRow {
+  readonly id: string;
+  readonly name: string;
+  readonly ownerEmail: string | null;
+  /** JSON 文字列（domain.NamespaceList で検証して使う）。 */
+  readonly namespaces: string;
+  /** JSON 文字列（domain.ScopeList で検証して使う）。 */
+  readonly scopes: string;
+  readonly createdAt: string;
+  readonly expiresAt: string | null;
+  readonly lastUsedAt: string | null;
+  readonly revokedAt: string | null;
+}
+
+export interface InvitationRow {
+  readonly email: string;
+  readonly role: Role;
+  readonly createdAt: string;
+}
+
+export interface PathRuleRow {
+  readonly pathPrefix: string;
+  readonly visibility: Visibility;
+  readonly createdAt: string;
+}
+
+/** 監査ログの detail に入れてよい値（JSON にそのまま落とせるもの）。 */
+type AuditValue = boolean | number | string | null | readonly string[];
+
+export type AuditDetail = Readonly<Record<string, AuditValue>>;
+
+export interface AuditEntry {
+  readonly at: string;
+  readonly tokenId: string | null;
+  readonly actorEmail: string | null;
+  readonly action: string;
+  readonly site: string | null;
+  readonly detail: AuditDetail;
+}
+
+interface AuditRow extends Omit<AuditEntry, "detail"> {
+  readonly id: number;
+  readonly detail: string;
+}
+
+const SITE_COLUMNS = `name, visibility, owner_email AS ownerEmail,
+  current_revision AS currentRevision, created_at AS createdAt, updated_at AS updatedAt`;
+
+const REVISION_COLUMNS = `number, status, file_count AS fileCount,
+  total_bytes AS totalBytes, token_id AS tokenId, created_at AS createdAt`;
+
+const TOKEN_COLUMNS = `id, name, owner_email AS ownerEmail, namespaces, scopes,
+  created_at AS createdAt, expires_at AS expiresAt,
+  last_used_at AS lastUsedAt, revoked_at AS revokedAt`;
+
+/** サイト単位の一覧クエリ（? にサイト名を 1 つだけ束縛する）。 */
+const allBySite = <Row>(
+  db: D1Database,
+  operation: string,
+  sql: string,
+  site: string
+) =>
+  d1(operation, async () => await db.prepare(sql).bind(site).all<Row>()).pipe(
+    Effect.map((result) => result.results)
+  );
+
+// --- audit ---------------------------------------------------------------
+
+const AUDIT_INSERT = `INSERT INTO audit_log (at, token_id, actor_email, action, site, detail)
+  SELECT ?, ?, ?, ?, ?, ?`;
+
+/**
+ * 監査ログの INSERT 文。業務の更新と同じ batch に入れて原子的に記録する。
+ * onlyIfChanged なら直前の文が 1 行変更したときだけ書く
+ * （「作られたときだけ記録する」を 1 つの batch で表すため）。
+ */
+export const auditStatement = (
+  db: D1Database,
+  entry: AuditEntry,
+  options: { readonly onlyIfChanged?: boolean } = {}
+): D1PreparedStatement =>
+  db
+    .prepare(
+      options.onlyIfChanged === true
+        ? `${AUDIT_INSERT} WHERE changes() = 1`
+        : AUDIT_INSERT
+    )
+    .bind(
+      entry.at,
+      entry.tokenId,
+      entry.actorEmail,
+      entry.action,
+      entry.site,
+      JSON.stringify(entry.detail)
+    );
+
+/** 複数の文を 1 トランザクションで実行する。結果は文の順に返る。 */
+export const batch = (
+  db: D1Database,
+  operation: string,
+  statements: readonly D1PreparedStatement[]
+) => d1(operation, async () => await db.batch([...statements]));
+
+export const listAudit = (
+  db: D1Database,
+  filter: { readonly site: string | null; readonly limit: number }
+) =>
+  d1(
+    "audit.list",
+    async () =>
+      await db
+        .prepare(
+          `SELECT id, at, token_id AS tokenId, actor_email AS actorEmail,
+                action, site, detail
+           FROM audit_log
+          WHERE ?1 IS NULL OR site = ?1
+          ORDER BY id DESC
+          LIMIT ?2`
+        )
+        .bind(filter.site, filter.limit)
+        .all<AuditRow>()
+  ).pipe(Effect.map((result) => result.results));
+
+// --- tokens --------------------------------------------------------------
+
+export const findTokenByHash = (db: D1Database, tokenHash: string) =>
+  d1(
+    "tokens.findByHash",
+    async () =>
+      await db
+        .prepare(`SELECT ${TOKEN_COLUMNS} FROM tokens WHERE token_hash = ?`)
+        .bind(tokenHash)
+        .first<TokenRow>()
+  );
+
+export const touchToken = (db: D1Database, id: string, at: string) =>
+  d1(
+    "tokens.touch",
+    async () =>
+      await db
+        .prepare("UPDATE tokens SET last_used_at = ? WHERE id = ?")
+        .bind(at, id)
+        .run()
+  ).pipe(Effect.asVoid);
+
+export interface NewToken {
+  readonly id: string;
+  readonly name: string;
+  readonly tokenHash: string;
+  readonly ownerEmail: string | null;
+  readonly namespaces: readonly string[];
+  readonly scopes: readonly string[];
+  readonly createdAt: string;
+  readonly expiresAt: string | null;
+}
+
+export const insertTokenStatement = (
+  db: D1Database,
+  token: NewToken
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO tokens
+         (id, name, token_hash, owner_email, namespaces, scopes, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      token.id,
+      token.name,
+      token.tokenHash,
+      token.ownerEmail,
+      JSON.stringify(token.namespaces),
+      JSON.stringify(token.scopes),
+      token.createdAt,
+      token.expiresAt
+    );
+
+export const listTokens = (db: D1Database) =>
+  d1(
+    "tokens.list",
+    async () =>
+      await db
+        .prepare(`SELECT ${TOKEN_COLUMNS} FROM tokens ORDER BY created_at`)
+        .all<TokenRow>()
+  ).pipe(Effect.map((result) => result.results));
+
+export const findTokenById = (db: D1Database, id: string) =>
+  d1(
+    "tokens.findById",
+    async () =>
+      await db
+        .prepare(`SELECT ${TOKEN_COLUMNS} FROM tokens WHERE id = ?`)
+        .bind(id)
+        .first<TokenRow>()
+  );
+
+export const revokeTokenStatement = (
+  db: D1Database,
+  id: string,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      "UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"
+    )
+    .bind(at, id);
+
+// --- sites ---------------------------------------------------------------
+
+export const findSite = (db: D1Database, name: string) =>
+  d1(
+    "sites.find",
+    async () =>
+      await db
+        .prepare(`SELECT ${SITE_COLUMNS} FROM sites WHERE name = ?`)
+        .bind(name)
+        .first<SiteRow>()
+  );
+
+export const listSites = (db: D1Database) =>
+  d1(
+    "sites.list",
+    async () =>
+      await db
+        .prepare(`SELECT ${SITE_COLUMNS} FROM sites ORDER BY name`)
+        .all<SiteRow>()
+  ).pipe(Effect.map((result) => result.results));
+
+/** 既にあれば何もしない（作られたかは meta.changes で分かる）。 */
+export const insertSiteStatement = (
+  db: D1Database,
+  site: Pick<SiteRow, "name" | "ownerEmail" | "visibility">,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO sites (name, visibility, owner_email, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (name) DO NOTHING`
+    )
+    .bind(site.name, site.visibility, site.ownerEmail, at, at);
+
+export const setVisibilityStatement = (
+  db: D1Database,
+  site: string,
+  visibility: Visibility,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare("UPDATE sites SET visibility = ?, updated_at = ? WHERE name = ?")
+    .bind(visibility, at, site);
+
+export const setCurrentRevisionStatement = (
+  db: D1Database,
+  site: string,
+  revision: number,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      "UPDATE sites SET current_revision = ?, updated_at = ? WHERE name = ?"
+    )
+    .bind(revision, at, site);
+
+// --- revisions -----------------------------------------------------------
+
+/**
+ * 次のリビジョン番号を採番して uploading で確保する。
+ * 単一文で MAX+1 を取るので、同時デプロイでも番号は重複しない
+ * （競合した側は主キー違反で失敗する）。
+ */
+export const allocateRevision = (
+  db: D1Database,
+  site: string,
+  tokenId: string,
+  at: string
+) =>
+  d1(
+    "revisions.allocate",
+    async () =>
+      await db
+        .prepare(
+          `INSERT INTO revisions (site, number, status, token_id, created_at)
+         SELECT ?1, COALESCE(MAX(number), 0) + 1, 'uploading', ?2, ?3
+           FROM revisions WHERE site = ?1
+         RETURNING number`
+        )
+        .bind(site, tokenId, at)
+        .first<{ number: number }>()
+  ).pipe(
+    Effect.flatMap((row) =>
+      row === null
+        ? Effect.fail(
+            new StorageError({
+              cause: "no row returned",
+              operation: "revisions.allocate",
+            })
+          )
+        : Effect.succeed(row.number)
+    )
+  );
+
+export const finishRevisionStatement = (
+  db: D1Database,
+  site: string,
+  revision: number,
+  result: Pick<RevisionRow, "fileCount" | "status" | "totalBytes">
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `UPDATE revisions SET status = ?, file_count = ?, total_bytes = ?
+        WHERE site = ? AND number = ?`
+    )
+    .bind(result.status, result.fileCount, result.totalBytes, site, revision);
+
+export const findRevision = (db: D1Database, site: string, revision: number) =>
+  d1(
+    "revisions.find",
+    async () =>
+      await db
+        .prepare(
+          `SELECT ${REVISION_COLUMNS} FROM revisions WHERE site = ? AND number = ?`
+        )
+        .bind(site, revision)
+        .first<RevisionRow>()
+  );
+
+/** before より前で最新の ready リビジョン（ロールバック先の既定）。 */
+export const findPreviousReadyRevision = (
+  db: D1Database,
+  site: string,
+  before: number
+) =>
+  d1(
+    "revisions.findPreviousReady",
+    async () =>
+      await db
+        .prepare(
+          `SELECT ${REVISION_COLUMNS} FROM revisions
+          WHERE site = ? AND number < ? AND status = 'ready'
+          ORDER BY number DESC LIMIT 1`
+        )
+        .bind(site, before)
+        .first<RevisionRow>()
+  );
+
+export const listRevisions = (db: D1Database, site: string) =>
+  allBySite<RevisionRow>(
+    db,
+    "revisions.list",
+    `SELECT ${REVISION_COLUMNS} FROM revisions WHERE site = ? ORDER BY number DESC`,
+    site
+  );
+
+// --- invitations ---------------------------------------------------------
+
+export const findInvitationRole = (
+  db: D1Database,
+  site: string,
+  email: string
+) =>
+  d1(
+    "invitations.find",
+    async () =>
+      await db
+        .prepare(
+          "SELECT role FROM site_invitations WHERE site = ? AND email = ?"
+        )
+        .bind(site, email)
+        .first<{ role: Role }>()
+  ).pipe(Effect.map((row) => row?.role ?? null));
+
+/** email に editor 招待があるサイト名の一覧。 */
+export const listEditableSiteNames = (db: D1Database, email: string) =>
+  d1(
+    "invitations.listEditable",
+    async () =>
+      await db
+        .prepare(
+          "SELECT site FROM site_invitations WHERE email = ? AND role = 'editor'"
+        )
+        .bind(email)
+        .all<{ site: string }>()
+  ).pipe(Effect.map((result) => result.results.map((row) => row.site)));
+
+export const listInvitations = (db: D1Database, site: string) =>
+  allBySite<InvitationRow>(
+    db,
+    "invitations.list",
+    `SELECT email, role, created_at AS createdAt
+           FROM site_invitations WHERE site = ? ORDER BY email`,
+    site
+  );
+
+export const upsertInvitationStatement = (
+  db: D1Database,
+  site: string,
+  invitation: Pick<InvitationRow, "email" | "role">,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO site_invitations (site, email, role, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (site, email) DO UPDATE SET role = excluded.role`
+    )
+    .bind(site, invitation.email, invitation.role, at);
+
+export const deleteInvitationStatement = (
+  db: D1Database,
+  site: string,
+  email: string
+): D1PreparedStatement =>
+  db
+    .prepare("DELETE FROM site_invitations WHERE site = ? AND email = ?")
+    .bind(site, email);
+
+// --- path rules ----------------------------------------------------------
+
+export const listPathRules = (db: D1Database, site: string) =>
+  allBySite<PathRuleRow>(
+    db,
+    "pathRules.list",
+    `SELECT path_prefix AS pathPrefix, visibility, created_at AS createdAt
+           FROM site_path_rules WHERE site = ? ORDER BY path_prefix`,
+    site
+  );
+
+export const upsertPathRuleStatement = (
+  db: D1Database,
+  site: string,
+  rule: Pick<PathRuleRow, "pathPrefix" | "visibility">,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO site_path_rules (site, path_prefix, visibility, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (site, path_prefix) DO UPDATE SET visibility = excluded.visibility`
+    )
+    .bind(site, rule.pathPrefix, rule.visibility, at);
+
+export const deletePathRuleStatement = (
+  db: D1Database,
+  site: string,
+  pathPrefix: string
+): D1PreparedStatement =>
+  db
+    .prepare("DELETE FROM site_path_rules WHERE site = ? AND path_prefix = ?")
+    .bind(site, pathPrefix);
