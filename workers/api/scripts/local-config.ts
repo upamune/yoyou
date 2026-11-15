@@ -77,8 +77,11 @@ const SetupEnv = Schema.Struct({
   AI_IMAGE_MODEL: Schema.optionalKey(Schema.String),
   AI_MAX_TOKENS: Schema.optionalKey(MaxTokens),
   AI_MODEL: Schema.optionalKey(Schema.String),
+  AI_MODELS: Schema.optionalKey(Schema.String),
   BASE_DOMAIN: Hostname,
   D1_DATABASE_ID: DatabaseId,
+  OLLAMA_MODEL: Schema.optionalKey(Schema.String),
+  OLLAMA_MODELS: Schema.optionalKey(Schema.String),
   RATE_LIMIT_DB_SITE: Schema.optionalKey(RateLimit),
   RATE_LIMIT_DB_VIEWER: Schema.optionalKey(RateLimit),
   RATE_LIMIT_FILES_SITE: Schema.optionalKey(RateLimit),
@@ -99,8 +102,11 @@ const KEYS = [
   "AI_IMAGE_MODEL",
   "AI_MAX_TOKENS",
   "AI_MODEL",
+  "AI_MODELS",
   "BASE_DOMAIN",
   "D1_DATABASE_ID",
+  "OLLAMA_MODEL",
+  "OLLAMA_MODELS",
   ...RATE_LIMIT_KEYS,
   "REVISION_RETENTION",
   "ZONE_NAME",
@@ -173,7 +179,16 @@ const problemOf = (env: SetupValues): string | null => {
   return null;
 };
 
+/** Ollama Cloud のモデルを設定したか（キーは Secret なので、入れ忘れを知らせる）。 */
+const usesOllama = (env: SetupValues): boolean =>
+  `${env.OLLAMA_MODEL ?? ""}${env.OLLAMA_MODELS ?? ""}`.trim() !== "";
+
 const warningsOf = (env: SetupValues): readonly string[] => [
+  ...(usesOllama(env)
+    ? [
+        'OLLAMA_MODEL / OLLAMA_MODELS を設定しました。キーは .env ではなく `bunx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc`（workers/api で実行）で入れてください。入れるまで provider: "ollama" は 503 です',
+      ]
+    : []),
   ...(hasAccess(env)
     ? []
     : [
@@ -265,6 +280,9 @@ const apiVars = (env: SetupValues): Record<string, string> =>
         "AI_IMAGE_MODEL",
         "AI_MAX_TOKENS",
         "AI_MODEL",
+        "AI_MODELS",
+        "OLLAMA_MODEL",
+        "OLLAMA_MODELS",
         ...RATE_LIMIT_KEYS,
         "REVISION_RETENTION",
       ] as const

@@ -28,6 +28,7 @@ import {
   respond,
   respondRaw,
 } from "./http";
+import type { Fetcher } from "./platform/ollama";
 import { createPlatformApp, PLATFORM_BASE } from "./platform/routes";
 import { listAudit } from "./repo";
 import {
@@ -296,6 +297,8 @@ const registerAdminRoutes = (app: Hono<Env>) => {
 export interface AppOptions {
   /** Access の公開鍵の取得とキャッシュ（テストではネットワークに出ない実装に差し替える）。 */
   readonly keyStore?: KeyStore;
+  /** 外部の AI（Ollama Cloud）を呼ぶ fetch（テストではネットワークに出ない実装に差し替える）。 */
+  readonly upstreamFetch?: Fetcher;
 }
 
 export const createApp = (options: AppOptions = {}) => {
@@ -305,7 +308,10 @@ export const createApp = (options: AppOptions = {}) => {
   // Host（<site>.<BASE_DOMAIN>）で呼び出し元サイトを、Access の JWT で閲覧者を決める。
   app.route(
     PLATFORM_BASE,
-    createPlatformApp({ keyStore: options.keyStore ?? makeKeyStore() })
+    createPlatformApp({
+      keyStore: options.keyStore ?? makeKeyStore(),
+      upstreamFetch: options.upstreamFetch,
+    })
   );
 
   app.get("/health", async (c) => c.json(await Effect.runPromise(health)));
