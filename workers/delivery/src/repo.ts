@@ -1,11 +1,12 @@
 /**
  * 配信に必要な D1 の読み取り（スキーマは workers/api/migrations）。
  * 配信 Worker は D1 を読むだけで、書き込みは管理 API に限る。
+ * 例外は招待リンクの参加（join.ts。使用回数を進めて招待を加える 1 つの batch）だけ。
  */
 import { Data, Effect, Schema } from "effect";
 import { flow } from "effect/Function";
 
-import type { PathRule, Role, Visibility } from "./acl";
+import type { PathInvitation, PathRule, Role, Visibility } from "./acl";
 
 /** D1 / R2 の呼び出し失敗。詳細はログにだけ出す。 */
 class StorageError extends Data.TaggedError("StorageError")<{
@@ -18,10 +19,15 @@ export const storage = <A>(operation: string, run: () => Promise<A>) =>
     Effect.mapError((cause) => new StorageError({ cause, operation }))
   );
 
-/** 先に引いておいた招待（loadSite に渡した候補のメールアドレスと、そのロール）。 */
-interface PrefetchedInvitation {
-  readonly email: string;
+/** あるメールアドレスの招待（サイト単位のロールと、パス単位の招待）。 */
+export interface Invitations {
   readonly role: Role | null;
+  readonly paths: readonly PathInvitation[];
+}
+
+/** 先に引いておいた招待（loadSite に渡した候補のメールアドレスと、その招待）。 */
+interface PrefetchedInvitation extends Invitations {
+  readonly email: string;
 }
 
 export interface SiteRecord {
@@ -57,11 +63,15 @@ const PathRuleRows = Schema.Array(
   Schema.Struct({ pathPrefix: Schema.String, visibility: VisibilitySchema })
 );
 
-const RoleRows = Schema.Array(
-  Schema.Struct({ role: Schema.Literals(["viewer", "editor"]) })
+export const RoleLiteral = Schema.Literals(["viewer", "editor"]);
+
+const RoleRows = Schema.Array(Schema.Struct({ role: RoleLiteral }));
+
+const PathInvitationRows = Schema.Array(
+  Schema.Struct({ pathPrefix: Schema.String, role: RoleLiteral })
 );
 
-const decodeRows = <S extends Schema.Decoder<unknown>>(
+export const decodeRows = <S extends Schema.Decoder<unknown>>(
   schema: S,
   operation: string
 ) =>
@@ -72,6 +82,9 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(
 
 const INVITATION_SQL =
   "SELECT role FROM site_invitations WHERE site = ? AND email = ?";
+
+const PATH_INVITATION_SQL = `SELECT path_prefix AS pathPrefix, role
+  FROM site_path_invitations WHERE site = ? AND email = ?`;
 
 export interface LoadSiteOptions {
   /** プレビュー（/rev/<n>/）のリビジョン。現行の表示なら null（その文は流さない）。 */
@@ -89,15 +102,26 @@ const optionalStatement = <A>(
   build: (value: A) => D1PreparedStatement
 ): D1PreparedStatement[] => (value === null ? [] : [build(value)]);
 
+/** サイト単位とパス単位の招待を引く 2 文（結果は decodeInvitations で読む）。 */
+export const invitationStatements = (
+  db: D1Database,
+  site: string,
+  email: string
+): D1PreparedStatement[] => [
+  db.prepare(INVITATION_SQL).bind(site, email),
+  db.prepare(PATH_INVITATION_SQL).bind(site, email),
+];
+
 /** loadSite の batch に入れる文（サイト・パス規則は必ず、プレビュー・招待は必要なときだけ）。 */
 const siteStatements = (
   db: D1Database,
   site: string,
   options: LoadSiteOptions
 ) => ({
-  invitation: optionalStatement(options.candidateEmail, (email) =>
-    db.prepare(INVITATION_SQL).bind(site, email)
-  ),
+  invitation:
+    options.candidateEmail === null
+      ? []
+      : invitationStatements(db, site, options.candidateEmail),
   preview: optionalStatement(options.previewRevision, (revision) =>
     db
       .prepare(
@@ -121,7 +145,22 @@ const siteStatements = (
     .bind(site),
 });
 
-/** batch の結果を文の並び（サイト, パス規則, プレビュー?, 招待?）に沿って取り出す。 */
+/** batch の 1 文の行（無ければ空）。 */
+const rowsOf = (result: D1Result | undefined): unknown[] =>
+  result?.results ?? [];
+
+/** 招待の 2 文（サイト単位・パス単位）の結果。引かなかったなら null。 */
+const invitationResults = (
+  results: readonly D1Result[]
+): InvitationResults | null => {
+  const [site, paths] = results;
+
+  return site === undefined
+    ? null
+    : { paths: rowsOf(paths), site: rowsOf(site) };
+};
+
+/** batch の結果を文の並び（サイト, パス規則, プレビュー?, 招待（サイト・パス）?）に沿って取り出す。 */
 const runSiteBatch = async (
   db: D1Database,
   statements: ReturnType<typeof siteStatements>
@@ -134,24 +173,31 @@ const runSiteBatch = async (
   ]);
 
   const [siteResult, rulesResult, ...rest] = results;
-  const [previewResult] = rest.slice(0, statements.preview.length);
-  const [invitationResult] = rest.slice(statements.preview.length);
+  const previews = rest.slice(0, statements.preview.length);
 
   return {
-    invitations:
-      statements.invitation.length === 0
-        ? null
-        : (invitationResult?.results ?? []),
-    previewReady: (previewResult?.results.length ?? 0) > 0,
-    rules: rulesResult?.results ?? [],
-    sites: siteResult?.results ?? [],
+    invitations: invitationResults(rest.slice(statements.preview.length)),
+    previewReady: previews.some((result) => rowsOf(result).length > 0),
+    rules: rowsOf(rulesResult),
+    sites: rowsOf(siteResult),
   };
 };
 
-const decodeInvitations = (rows: unknown[] | null) =>
-  rows === null
-    ? Effect.succeed(null)
-    : decodeRows(RoleRows, "site.load")(rows);
+interface InvitationResults {
+  readonly site: unknown[];
+  readonly paths: unknown[];
+}
+
+export const decodeInvitations = (
+  results: InvitationResults,
+  operation: string
+): Effect.Effect<Invitations, StorageError> =>
+  Effect.all({
+    paths: decodeRows(PathInvitationRows, operation)(results.paths),
+    site: decodeRows(RoleRows, operation)(results.site),
+  }).pipe(
+    Effect.map(({ paths, site }) => ({ paths, role: site[0]?.role ?? null }))
+  );
 
 /**
  * サイト・パス規則と、必要なら（プレビューの）リビジョンの状態・候補の招待を 1 往復で読む。
@@ -168,7 +214,10 @@ export const loadSite = (
   ).pipe(
     Effect.flatMap((result) =>
       Effect.all({
-        invitations: decodeInvitations(result.invitations),
+        invitations:
+          result.invitations === null
+            ? Effect.succeed(null)
+            : decodeInvitations(result.invitations, "site.load"),
         rules: decodeRows(PathRuleRows, "site.load")(result.rules),
         sites: decodeRows(SiteRows, "site.load")(result.sites),
       }).pipe(
@@ -183,7 +232,7 @@ export const loadSite = (
                 invitation:
                   email === null || invitations === null
                     ? null
-                    : { email, role: invitations[0]?.role ?? null },
+                    : { email, ...invitations },
                 pathRules: rules,
                 previewReady: result.previewReady,
               };
@@ -192,18 +241,16 @@ export const loadSite = (
     )
   );
 
-/** email（正規化済み）のこのサイトでの招待ロール。無ければ null。 */
-export const findInvitationRole = (
-  db: D1Database,
-  site: string,
-  email: string
-) =>
+/** email（正規化済み）のこのサイトでの招待（サイト単位のロールとパス単位の招待）。1 往復。 */
+export const findInvitations = (db: D1Database, site: string, email: string) =>
   storage(
     "invitation.find",
-    async () => await db.prepare(INVITATION_SQL).bind(site, email).all()
+    async () => await db.batch(invitationStatements(db, site, email))
   ).pipe(
-    Effect.flatMap((result) =>
-      decodeRows(RoleRows, "invitation.find")(result.results)
-    ),
-    Effect.map(([row]) => row?.role ?? null)
+    Effect.flatMap(([siteResult, pathResult]) =>
+      decodeInvitations(
+        { paths: pathResult?.results ?? [], site: siteResult?.results ?? [] },
+        "invitation.find"
+      )
+    )
   );

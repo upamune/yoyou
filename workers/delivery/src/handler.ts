@@ -23,11 +23,12 @@ import { Effect } from "effect";
 
 import {
   effectiveVisibility,
+  invitedRole,
   isOwner,
   previewVisibility,
   roleCanView,
 } from "./acl";
-import type { PathRule, Visibility } from "./acl";
+import type { PathInvitation, PathRule, Visibility } from "./acl";
 import { serveClientScript } from "./client-script";
 import {
   CACHE_STATUS_HEADER,
@@ -37,6 +38,8 @@ import {
   toStored,
   usableIfNoneMatch,
 } from "./edge-cache";
+import { join } from "./join";
+import type { JoinError } from "./join";
 import { parseSiteSubdomain } from "./lib";
 import {
   clearLoginStateCookie,
@@ -48,6 +51,7 @@ import {
 import {
   AUTH_PATH,
   decodePathPrefix,
+  joinPath,
   LOGIN_PATH,
   objectKey,
   parseRoute,
@@ -55,7 +59,7 @@ import {
   safeNextUrl,
 } from "./path";
 import type { Route } from "./path";
-import { findInvitationRole, loadSite, storage } from "./repo";
+import { findInvitations, loadSite, storage } from "./repo";
 import type { SiteRecord } from "./repo";
 
 export interface Env {
@@ -145,11 +149,13 @@ const viewerEmail = (ctx: RequestContext): Effect.Effect<string | null> =>
     : identifyViewer(ctx.request, ctx.access, ctx.keyStore, ctx.nowSeconds);
 
 /**
- * パス規則を、書かれたままの形とデコードした形の両方で当てる。アドレスバーから
+ * パス規則（とパス単位の招待）を、書かれたままの形とデコードした形の両方で当てる。アドレスバーから
  * コピーした percent-encoded の規則も当たり、ファイル名に文字どおり "%20" などを含む
  * サイトでも規則が外れない（どちらで書かれたか曖昧なので、両方に効かせる）。
  */
-const ruleForms = (rules: readonly PathRule[]): readonly PathRule[] =>
+const ruleForms = <R extends PathInvitation | PathRule>(
+  rules: readonly R[]
+): readonly R[] =>
   rules.flatMap((rule) => {
     const decoded = decodePathPrefix(rule.pathPrefix);
 
@@ -158,11 +164,15 @@ const ruleForms = (rules: readonly PathRule[]): readonly PathRule[] =>
       : [rule, { ...rule, pathPrefix: decoded }];
   });
 
-/** 公開範囲に照らして、この閲覧者に見せてよいか。public なら閲覧者を調べない。 */
+/**
+ * 公開範囲に照らして、この閲覧者に見せてよいか。public なら閲覧者を調べない。
+ * 招待はサイト単位のものと、filePath に当たるパス単位のもののうち強いロールで判定する。
+ */
 const canView = (
   ctx: RequestContext,
   record: SiteRecord,
-  visibility: Visibility
+  visibility: Visibility,
+  filePath: string
 ) =>
   Effect.gen(function* check() {
     if (visibility === "public") {
@@ -180,10 +190,16 @@ const canView = (
     }
 
     // loadSite で先に引いた招待は、検証したメールアドレスと一致したときだけ使う。
-    const role =
+    const invitations =
       record.invitation?.email === email
-        ? record.invitation.role
-        : yield* findInvitationRole(ctx.env.DB, ctx.site, email);
+        ? record.invitation
+        : yield* findInvitations(ctx.env.DB, ctx.site, email);
+
+    const role = invitedRole(
+      invitations.role,
+      ruleForms(invitations.paths),
+      filePath
+    );
 
     return roleCanView(visibility, role);
   });
@@ -379,7 +395,7 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
     const effective =
       preview === null ? visibility : previewVisibility(visibility);
 
-    if (!(yield* canView(ctx, record, effective))) {
+    if (!(yield* canView(ctx, record, effective, filePath))) {
       return notFound(ctx.access, ctx.url);
     }
 
@@ -503,6 +519,127 @@ const logout = (ctx: RequestContext) => {
   );
 };
 
+const JOIN_ERRORS: Readonly<
+  Record<
+    JoinError,
+    { readonly status: number; readonly title: string; readonly detail: string }
+  >
+> = {
+  exhausted: {
+    detail: "発行した人に、新しいリンクか招待を頼んでください。",
+    status: 410,
+    title: "この招待リンクは使用回数の上限に達しています",
+  },
+  expired: {
+    detail: "発行した人に、新しいリンクを頼んでください。",
+    status: 410,
+    title: "この招待リンクは有効期限が切れています",
+  },
+  "not-found": {
+    detail: "URL が正しいか、発行した人に確かめてください。",
+    status: 404,
+    title: "招待リンクが見つかりません",
+  },
+  revoked: {
+    detail: "発行した人がこのリンクを取り消しました。",
+    status: 410,
+    title: "この招待リンクは取り消されています",
+  },
+  "target-gone": {
+    detail: "招待先のサイトかパスが削除されました。",
+    status: 410,
+    title: "招待先のページはもうありません",
+  },
+  unavailable: {
+    detail:
+      "このサイトではログインが設定されていないため、招待リンクを使えません。",
+    status: 503,
+    title: "招待リンクを使えません",
+  },
+};
+
+/** 招待リンクの応答の共通ヘッダ。URL のトークンを Referer で外に出さない。 */
+const JOIN_HEADERS = { "referrer-policy": "no-referrer" };
+
+const joinError = (error: JoinError): Response => {
+  const { detail, status, title } = JOIN_ERRORS[error];
+
+  return new Response(
+    `<!doctype html><html lang="ja"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1><p>${detail}</p></html>`,
+    {
+      headers: {
+        ...NO_STORE_HEADERS,
+        ...JOIN_HEADERS,
+        "content-type": "text/html; charset=utf-8",
+        "x-yoyou-join-error": error,
+      },
+      status,
+    }
+  );
+};
+
+/**
+ * ブラウザが画面の遷移として開いたか（Sec-Fetch-Mode: navigate かつ Sec-Fetch-Dest: document）。
+ * 全サイトは同じ親ドメインの下（same-site）にあり SameSite=Lax の Cookie が付くので、別サイトの
+ * `<img>`・`fetch`・`<iframe>` から閲覧者を黙って参加させられないよう、それ以外は断る。
+ * メールやチャットのリンクから開くのは遷移なので通る。ヘッダの無いブラウザ以外のクライアントは通す。
+ */
+const isTopLevelNavigation = (request: Request): boolean => {
+  const mode = request.headers.get("Sec-Fetch-Mode");
+  const dest = request.headers.get("Sec-Fetch-Dest");
+
+  return (
+    (mode === null || mode === "navigate") &&
+    (dest === null || dest === "document")
+  );
+};
+
+/**
+ * /_yoyou/join/<token>: 招待リンクの参加（join.ts）。未ログインならログインの入口へ送り、
+ * ログインのあとこの URL に戻す。参加できたら（すでに招待されていても）対象のページへ 302。
+ * GET だけで書き込み、HEAD（リンクのプレビューなど）では何もしない。
+ */
+const joinLink = (ctx: RequestContext, token: string) =>
+  Effect.gen(function* run() {
+    if (ctx.access === null) {
+      return joinError("unavailable");
+    }
+
+    if (ctx.request.method !== "GET") {
+      return plain(405, "Method Not Allowed", { allow: "GET" });
+    }
+
+    if (!isTopLevelNavigation(ctx.request)) {
+      return plain(403, "Forbidden");
+    }
+
+    const email = yield* viewerEmail(ctx);
+
+    const outcome = yield* join({
+      db: ctx.env.DB,
+      email,
+      now: new Date(ctx.nowSeconds * 1000).toISOString(),
+      site: ctx.site,
+      token,
+    });
+
+    if (outcome.kind === "error") {
+      return joinError(outcome.error);
+    }
+
+    const response =
+      outcome.kind === "login"
+        ? redirect(
+            `${ctx.url.origin}${LOGIN_PATH}?next=${encodeURIComponent(joinPath(token))}`,
+            302
+          )
+        : redirect(safeNextUrl(outcome.link.path ?? "/", ctx.url.origin), 302);
+
+    response.headers.set("referrer-policy", JOIN_HEADERS["referrer-policy"]);
+
+    return response;
+  });
+
 const dispatch = (ctx: RequestContext, route: Route) => {
   if (route.kind === "redirect") {
     return Effect.succeed(redirect(`${route.location}${ctx.url.search}`, 301));
@@ -522,6 +659,10 @@ const dispatch = (ctx: RequestContext, route: Route) => {
 
   if (route.kind === "client") {
     return Effect.sync(() => serveClientScript(ctx.request));
+  }
+
+  if (route.kind === "join") {
+    return joinLink(ctx, route.token);
   }
 
   return serveContent(ctx, route);
