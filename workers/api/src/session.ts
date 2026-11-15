@@ -14,7 +14,7 @@
  *   交換（session.issue）と失効（session.revoke）を監査ログに残し、セッションでの変更は
  *   監査ログの token_id が ses_… になる
  */
-import { identifyLogin, readAccessConfig } from "@yoyou/access";
+import { identifyLogin, readAccessConfig, sharesAudience } from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
 import { Effect } from "effect";
 
@@ -40,22 +40,6 @@ const SESSION_TTL_SECONDS = 15 * 60;
 
 /** 期限を過ぎてからこれだけ経った行を、次の交換のときに消す。 */
 const SESSION_RETENTION_MS = 24 * 60 * 60 * 1000;
-
-const audiences = (raw: string | undefined): readonly string[] =>
-  (raw ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-
-/** 管理用の AUD とサイトのログイン用の AUD（どちらもカンマ区切り）に共通のものがあるか。 */
-const sharesAudience = (
-  admin: string | undefined,
-  site: string | undefined
-): boolean => {
-  const siteAudiences = new Set(audiences(site));
-
-  return audiences(admin).some((aud) => siteAudiences.has(aud));
-};
 
 /** ADMIN_EMAILS（カンマ区切り）。大文字小文字は区別しない。 */
 export const parseAdminEmails = (

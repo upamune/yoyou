@@ -4,6 +4,7 @@ import { Effect, Exit, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildAdminConfig,
   buildLocalConfigs,
   WranglerConfigSchema,
   parseJsonc,
@@ -227,6 +228,30 @@ describe(buildLocalConfigs, () => {
       { pattern: "api.example.test/*", zone_name: "example.test" },
       { pattern: "*.example.test/_yoyou/api/*", zone_name: "example.test" },
     ]);
+  });
+
+  it("管理 Web UI の Worker は admin. にルートを張り、ほかの設定（アセット・サービスバインディング）は残す", async () => {
+    const settings = await Effect.runPromise(
+      parseSetupEnv({ ...ENV, ZONE_NAME: "example.test" })
+    );
+
+    const admin = buildAdminConfig(
+      {
+        assets: { directory: "./dist" },
+        name: "yoyou-admin",
+        services: [{ binding: "API", service: "yoyou-api" }],
+        workers_dev: true,
+      },
+      settings
+    );
+
+    expect(admin).toStrictEqual({
+      assets: { directory: "./dist" },
+      name: "yoyou-admin",
+      routes: [{ pattern: "admin.example.test/*", zone_name: "example.test" }],
+      services: [{ binding: "API", service: "yoyou-api" }],
+      workers_dev: false,
+    });
   });
 
   it("AI の変数は指定したものだけ上書きし、空の AI_MODEL は AI を止める", async () => {
