@@ -9,12 +9,17 @@
  * 参加できるのはサイトを読める人（公開範囲と招待で決まる。viewer.ts）。送信できるのは
  * そのうちログインしている人だけ（Database の読み書きと同じ線引き）。閲覧者の確認は
  * 接続のときに 1 回だけ行う（接続中に招待を外しても、その接続は再接続まで残る）。
+ *
+ * 変更通知は、購読の登録表（D1 の db_subscriptions。migrations/0004）に行があるコレクションにだけ送る
+ * （購読者のいないコレクションへの書き込みで Durable Object を呼ばない。docs/COST.md）。
+ * 登録表の期限は、そのコレクションのどの購読の接続の寿命よりも SUBSCRIPTION_MARGIN_MS 以上あとにする。
  */
 import { Effect, Schema } from "effect";
 
-import { NotConfigured, StorageError } from "../errors";
+import { NotConfigured, NotFound, StorageError } from "../errors";
 import type { Room } from "../objects/room";
 import { ATTACHMENT_HEADER } from "../objects/shared";
+import { batch, d1 } from "../repo";
 import type { Bindings } from "../sites";
 import { findDisplayName } from "./identity";
 import { randomId } from "./random";
@@ -56,27 +61,136 @@ const stubOf = (
   name: string
 ) => namespace.get(namespace.idFromName(objectName(kind, site, name)));
 
+/**
+ * 購読の登録表の期限と、接続の寿命の差。Worker と Durable Object の時計がずれても、
+ * 登録表が先に切れて通知を取りこぼさないように空ける。
+ */
+const SUBSCRIPTION_MARGIN_MS = 60 * 1000;
+
+/** 登録表の期限の残りがこれより短くなったら延ばす（延ばす書き込みを接続のたびにしない）。 */
+const SUBSCRIPTION_REFRESH_MS = CONNECTION_TTL_MS / 2;
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** 登録の batch で読む行（D1 の行も形を確かめてから使う）。 */
+const decodeRegistration = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    profiles: Schema.Array(Schema.Struct({ displayName: Schema.String })),
+    subscriptions: Schema.Array(Schema.Struct({ expiresAt: Schema.String })),
+  })
+);
+
+const SUBSCRIPTION_EXPIRY_SQL =
+  "SELECT expires_at AS expiresAt FROM db_subscriptions WHERE site = ? AND collection = ?";
+
+const PROFILE_SQL =
+  "SELECT display_name AS displayName FROM profiles WHERE site = ? AND email = ?";
+
+/**
+ * db の購読: 表示名を読み、登録表の期限を（残りが短ければ）延ばして、その期限を返す。1 往復。
+ * 削除中のサイトには登録しない（期限が読めなければ 404）。
+ */
+const registerSubscription = (
+  ctx: PlatformContext,
+  collection: string,
+  email: string | null
+) => {
+  const { DB: db } = ctx.env;
+  const { site } = ctx.access;
+  const now = Date.parse(ctx.now);
+
+  return batch(db, "subscriptions.register", [
+    db
+      .prepare(
+        `INSERT INTO db_subscriptions (site, collection, expires_at)
+         SELECT ?1, ?2, ?3
+          WHERE EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND deleting_at IS NULL)
+         ON CONFLICT (site, collection) DO UPDATE SET expires_at = excluded.expires_at
+          WHERE db_subscriptions.expires_at < ?4`
+      )
+      .bind(
+        site,
+        collection,
+        iso(now + CONNECTION_TTL_MS + SUBSCRIPTION_MARGIN_MS),
+        iso(now + SUBSCRIPTION_REFRESH_MS + SUBSCRIPTION_MARGIN_MS)
+      ),
+    db.prepare(SUBSCRIPTION_EXPIRY_SQL).bind(site, collection),
+    ...(email === null ? [] : [db.prepare(PROFILE_SQL).bind(site, email)]),
+  ]).pipe(
+    Effect.flatMap(([, registered, profile]) =>
+      decodeRegistration({
+        profiles: profile?.results ?? [],
+        subscriptions: registered?.results ?? [],
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new StorageError({ cause, operation: "subscriptions.register" })
+        )
+      )
+    ),
+    Effect.flatMap(({ profiles, subscriptions }) => {
+      const [row] = subscriptions;
+
+      return row === undefined
+        ? Effect.fail(new NotFound({ message: "not found" }))
+        : Effect.succeed({
+            displayName: profiles[0]?.displayName ?? null,
+            subscribedUntil: Date.parse(row.expiresAt) - SUBSCRIPTION_MARGIN_MS,
+          });
+    })
+  );
+};
+
+/** 表示名と、接続の寿命の上限（db の購読なら登録表の期限まで）。 */
+const peerInfo = (
+  ctx: PlatformContext,
+  kind: RoomKind,
+  name: string,
+  email: string | null
+) => {
+  if (kind === "db") {
+    return registerSubscription(ctx, name, email);
+  }
+
+  return (
+    email === null
+      ? Effect.succeed(null)
+      : findDisplayName(ctx.env.DB, ctx.access.site, email)
+  ).pipe(
+    Effect.map((displayName) => ({
+      displayName,
+      subscribedUntil: Number.POSITIVE_INFINITY,
+    }))
+  );
+};
+
 /** 接続する閲覧者の情報（Durable Object が接続に付けて持つ）。 */
 const attachmentFor = (
   ctx: PlatformContext,
   request: Request,
   kind: RoomKind,
+  name: string,
   filter: SubscriptionFilterValue | undefined
 ) =>
   Effect.gen(function* attach() {
     const { email } = ctx.access;
 
-    const displayName =
-      email === null
-        ? null
-        : yield* findDisplayName(ctx.env.DB, ctx.access.site, email);
+    const { displayName, subscribedUntil } = yield* peerInfo(
+      ctx,
+      kind,
+      name,
+      email
+    );
 
     // 匿名は接続元の IP で数える（Cloudflare が付ける。無い環境ではまとめて 1 人とみなす）。
     const viewer = viewerKey(email, request);
 
     const attachment: AttachmentValue = {
       canSend: kind === "room" && ctx.access.canWrite,
-      expiresAt: Date.parse(ctx.now) + CONNECTION_TTL_MS,
+      expiresAt: Math.min(
+        Date.parse(ctx.now) + CONNECTION_TTL_MS,
+        subscribedUntil
+      ),
       incarnation: ctx.access.incarnation,
       kind,
       peer: { displayName, email, id: randomId() },
@@ -101,7 +215,7 @@ export const connectRoom = (
 ) =>
   Effect.gen(function* connect() {
     const namespace = yield* roomsOf(ctx.env);
-    const attachment = yield* attachmentFor(ctx, request, kind, filter);
+    const attachment = yield* attachmentFor(ctx, request, kind, name, filter);
 
     const headers = new Headers({
       [ATTACHMENT_HEADER]: JSON.stringify(attachment),
@@ -140,39 +254,83 @@ export interface DbNotice {
   readonly data: unknown;
 }
 
+/** 登録表の期限（無ければ null）。 */
+const subscriptionExpiry = (env: Bindings, site: string, collection: string) =>
+  d1(
+    "subscriptions.find",
+    async () =>
+      await env.DB.prepare(SUBSCRIPTION_EXPIRY_SQL)
+        .bind(site, collection)
+        .first<{ expiresAt: string }>()
+  ).pipe(Effect.map((row) => row?.expiresAt ?? null));
+
+/** 期限の過ぎた登録を消す（その間に新しい購読が期限を延ばしていたら消さない）。 */
+const dropExpiredSubscription = (
+  env: Bindings,
+  site: string,
+  collection: string,
+  seen: string
+) =>
+  d1(
+    "subscriptions.drop",
+    async () =>
+      await env.DB.prepare(
+        "DELETE FROM db_subscriptions WHERE site = ? AND collection = ? AND expires_at = ?"
+      )
+        .bind(site, collection, seen)
+        .run()
+  );
+
 /**
  * コレクションの購読者に変更を知らせる。書き込みはもう終わっているので、失敗しても
  * 書き込みの応答には影響させない（ログにだけ出す）。ROOMS が無ければ何もしない。
+ *
+ * 登録表に行が無ければ Durable Object を呼ばない（購読者がいない）。期限の過ぎた行は、
+ * 一度だけ通知して期限の過ぎた接続を閉じさせ（閉じれば購読者は繋ぎ直して登録し直す）、それから消す。
  */
 export const publishDbEvent = (
   env: Bindings,
   access: Pick<SiteAccess, "incarnation" | "site">,
   collection: string,
-  notice: DbNotice
+  notice: DbNotice,
+  now: string
 ) => {
   const namespace = env.ROOMS;
 
-  return namespace === undefined
-    ? Effect.void
-    : Effect.tryPromise({
-        catch: (cause) =>
-          new StorageError({ cause, operation: "rooms.publish" }),
-        try: async () =>
-          await stubOf(namespace, "db", access.site, collection).publish(
-            JSON.stringify({ collection, ...notice.event }),
-            JSON.stringify(notice.data ?? null),
-            access.incarnation
-          ),
-      }).pipe(
-        Effect.tapError((failure) =>
-          Effect.sync(() => {
-            console.error(
-              "db event publish failed",
-              failure.operation,
-              failure.cause
-            );
-          })
+  if (namespace === undefined) {
+    return Effect.void;
+  }
+
+  return Effect.gen(function* publish() {
+    const expiresAt = yield* subscriptionExpiry(env, access.site, collection);
+
+    if (expiresAt === null) {
+      return;
+    }
+
+    yield* Effect.tryPromise({
+      catch: (cause) => new StorageError({ cause, operation: "rooms.publish" }),
+      try: async () =>
+        await stubOf(namespace, "db", access.site, collection).publish(
+          JSON.stringify({ collection, ...notice.event }),
+          JSON.stringify(notice.data ?? null),
+          access.incarnation
         ),
-        Effect.ignore
-      );
+    });
+
+    if (Date.parse(expiresAt) <= Date.parse(now)) {
+      yield* dropExpiredSubscription(env, access.site, collection, expiresAt);
+    }
+  }).pipe(
+    Effect.tapError((failure) =>
+      Effect.sync(() => {
+        console.error(
+          "db event publish failed",
+          failure.operation,
+          failure.cause
+        );
+      })
+    ),
+    Effect.ignore
+  );
 };

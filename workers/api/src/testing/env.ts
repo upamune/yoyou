@@ -32,6 +32,7 @@ export const migrationStatements = (): string[] =>
 /** 外部キーの子から順に消す。 */
 const TABLES = [
   "db_documents",
+  "db_subscriptions",
   "site_files",
   "profiles",
   "audit_log",

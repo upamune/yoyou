@@ -21,12 +21,15 @@ const PRUNE_THRESHOLD = 10_000;
 export class Limiter extends DurableObject {
   private readonly counters = new Map<string, RateCounter>();
 
-  /** rules をすべて 1 回ずつ数える（RPC）。上限に達していれば数えずに断る。 */
-  hit(rules: readonly RateRule[], now: number): RateDecision {
+  /**
+   * rules をすべて want 回（残りの範囲で、少なくとも 1 回）ずつ数える（RPC）。
+   * 上限に達していれば数えずに断る。want は API Worker の前借り（platform/rate-limit.ts）。
+   */
+  hit(rules: readonly RateRule[], now: number, want = 1): RateDecision {
     if (this.counters.size > PRUNE_THRESHOLD) {
       prune(this.counters, now);
     }
 
-    return consume(this.counters, rules, now);
+    return consume(this.counters, rules, now, Math.max(1, Math.floor(want)));
   }
 }
