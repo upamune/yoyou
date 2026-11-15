@@ -30,7 +30,7 @@
       "name": "@upamune/yoyou",
       "version": "0.1.0",
       "bin": {
-        "yoyou": "./src/cli.ts",
+        "yoyou": "src/cli.ts",
       },
       "dependencies": {
         "effect": "^4.1.4",
@@ -38,6 +38,14 @@
       "devDependencies": {
         "@types/bun": "^1.4.4",
         "wrangler": "4.162.0",
+      },
+    },
+    "packages/client": {
+      "name": "@yoyou/client",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/bun": "^1.4.4",
+        "esbuild": "0.28.2",
       },
     },
     "workers/api": {
@@ -531,6 +539,8 @@
     "@yoyou/access": ["@yoyou/access@workspace:packages/access"],
 
     "@yoyou/api-worker": ["@yoyou/api-worker@workspace:workers/api"],
+
+    "@yoyou/client": ["@yoyou/client@workspace:packages/client"],
 
     "@yoyou/delivery-worker": ["@yoyou/delivery-worker@workspace:workers/delivery"],
 

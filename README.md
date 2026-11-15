@@ -28,7 +28,8 @@ Shopify の社内基盤 [Quick](https://shopify.engineering/quick) の体験を�
 - **公開範囲** — サイト単位・パス単位で `public`（誰でも）／ `invited`（招待したメールアドレスだけ）／
   `private`（自分と editor だけ）。閲覧者は Cloudflare Access のメール認証（One-time PIN）でログインする
 - **サイト側 API** — 固定の 6 点だけ: Database / File uploads / AI / Data warehouse / WebSocket / Identity
-  （[docs/PLATFORM.md](docs/PLATFORM.md)）。カスタムバックエンドや cron は足さない
+  （[docs/PLATFORM.md](docs/PLATFORM.md)）。カスタムバックエンドや cron は足さない。
+  ページからは `import { yoyou } from "/_yoyou/client.js"` で読める同梱クライアントで呼べる（ビルド不要）
 - **エージェント向け** — `yoyou init` でスキルと MCP の定義を置けば、エージェントに「作って公開して」と頼める。
   エージェントごとに書けるサイトを絞ったトークンを発行し、誰が何を公開したかを監査ログに残す
 
@@ -52,13 +53,27 @@ bun run configure                       # → workers/*/wrangler.local.jsonc（�
 
 ## 使う
 
+CLI は npm の `@upamune/yoyou`（実行には [Bun](https://bun.sh/) が要る）。
+
+```bash
+bun add -g @upamune/yoyou     # 公開後。入れずに使うなら bunx @upamune/yoyou <コマンド>
+```
+
+npm にはまだ公開していない。それまではリポジトリから動かす（`alias yoyou="bun $PWD/packages/cli/src/cli.ts"`、
+ほかの方法は [docs/RELEASE.md](docs/RELEASE.md#公開前に手元で使う)）。
+
 ```bash
 yoyou login --api https://api.example.com    # トークンを ~/.config/yoyou/config.json に保存
 yoyou deploy ./site lunch                     # → https://lunch.example.com/
 yoyou init                                    # エージェント用のスキルと .mcp.json を置く
+yoyou sites                                   # 書けるサイトの一覧（show / create / delete もある）
+yoyou rollback lunch                          # 現行リビジョンを 1 つ前に戻す
+yoyou visibility set lunch invited            # 公開範囲を変える
+yoyou invites add lunch alice@example.com     # 招待する
+yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # トークンを発行する（admin）
 ```
 
-環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細は [docs/CLI.md](docs/CLI.md)、
+環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細（管理コマンドと MCP ツールの対応を含む）は [docs/CLI.md](docs/CLI.md)、
 管理 API（公開範囲・招待・トークン・ロールバック）は [docs/API.md](docs/API.md)。
 
 ## 構成
@@ -68,13 +83,15 @@ yoyou init                                    # エージェント用のスキ�
 | `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決し、公開範囲を判定する（[docs/DELIVERY.md](docs/DELIVERY.md)） |
 | `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API（[docs/PLATFORM.md](docs/PLATFORM.md)） |
 | `packages/access` | Cloudflare Access の JWT 検証とログイン Cookie（配信 Worker と API Worker で共有） |
-| `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init`）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |
+| `packages/client` | ページから使う同梱クライアント。配信 Worker が `/_yoyou/client.js` で配る（[docs/PLATFORM.md](docs/PLATFORM.md)） |
+| `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init` と管理コマンド）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |
 
 ## 開発
 
 ```bash
 mise run dev          # API Worker の dev サーバ
 mise run ci           # format / lint / typecheck / test / build の一式
+mise run release:check  # CLI の公開前の確認（パック → インストール → 起動。公開手順は docs/RELEASE.md）
 ```
 
 タスク管理は backlog（`npm:backlog`）で行う。`backlog task list` で一覧、

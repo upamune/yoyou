@@ -3,6 +3,10 @@
 ページと同じオリジンの `/_yoyou/api/` にある。キーも設定も要らず、相対パスで `fetch` するだけ。
 どのサイトのデータかはサーバーが Host で決め、閲覧者はログイン（Cloudflare Access）で決まる。
 
+**ふだんは同梱クライアント（`import { yoyou } from "/_yoyou/client.js"`）を使う（[client.md](client.md)）。**
+エラーの扱い・購読やルームの繋ぎ直し・AI のストリームの解析をまとめて引き受ける。
+このファイルは、クライアントが使っている HTTP / WebSocket の中身と、生の `fetch` で呼ぶときの書き方の補足。
+
 ## 読み書きできる人
 
 | サイトの visibility | 読める               | 書ける         |

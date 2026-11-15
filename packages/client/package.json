@@ -1,0 +1,18 @@
+{
+  "name": "@yoyou/client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "サイトのページから yoyou のプラットフォーム API を呼ぶブラウザ向けクライアント（配信 Worker が /_yoyou/client.js で配る）。",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit --project scripts && effect-tsgo diagnostics --project tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "esbuild": "0.28.2"
+  }
+}

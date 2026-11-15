@@ -6,6 +6,7 @@ export default defineConfig({
       "workers/*/src/**/*.test.ts",
       "workers/*/scripts/**/*.test.ts",
       "packages/*/src/**/*.test.ts",
+      "packages/*/scripts/**/*.test.ts",
     ],
   },
 });

@@ -155,7 +155,9 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" https://api.example.com/v1/me
 
 ## 7. 最初のサイトを公開する
 
-CLI（[CLI.md](CLI.md)）は npm に公開されるまで、リポジトリから Bun で動かす。
+CLI（[CLI.md](CLI.md)）は npm の `@upamune/yoyou` として公開する準備ができているが、まだ公開していない。
+それまではリポジトリから Bun で動かす（`bun link` でコマンドにする方法などは
+[RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。公開後は `bun add -g @upamune/yoyou` で入れられる。
 
 ```bash
 alias yoyou="bun $PWD/packages/cli/src/cli.ts"

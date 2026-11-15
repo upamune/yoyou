@@ -89,6 +89,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 `POST /v1/sites/:site/rollback` はポインタを既存の `ready` リビジョンへ付け替えるだけで、
 ファイルは動かさない。`revision` を省略すると現行の 1 つ前。指定すれば前進にも使える。
 本文は空か JSON（壊れた JSON は 400）。
+応答は `{ site, revision, previous, url }`（`previous` は切り替える前の現行リビジョン、無ければ `null`）。
 
 現行ポインタは D1 が正で、配信 Worker も D1 を読む（公開範囲の判定で D1 を引くため）。
 R2 の `current.json` は D1 を読み直して書き出す控え。

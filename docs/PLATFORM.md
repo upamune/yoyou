@@ -19,6 +19,8 @@ https://<site>.<BASE_DOMAIN>/_yoyou/api/...
 - サイト直下の `_yoyou/` はデプロイで置けない（管理 API が 400 を返す）ので、サイトのファイルと衝突しない
 - 同一オリジンなので、ページからは `fetch("/_yoyou/api/db/posts")` のように相対パスで呼べ、
   ログイン済みのブラウザが送る `__Host-yoyou-access` Cookie（ホスト限定）もそのまま届く
+- ページからは同梱クライアント（`/_yoyou/client.js`。下の「同梱クライアント」）で呼ぶのが基本。
+  生の `fetch` / `WebSocket` でも呼べる
 
 ## 呼び出し元サイトと閲覧者の同定
 
@@ -472,7 +474,108 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | 502 | Workers AI の失敗・想定外の応答（詳細はログのみ） |
 | 503 | その機能がこの環境で設定されていない（AI のモデル、Durable Object のバインディング） |
 
+## 同梱クライアント（/_yoyou/client.js）
+
+ページの JS からこの API を呼ぶための、依存なしの小さなクライアント（`packages/client`）。
+配信 Worker がどのサイトでも `/_yoyou/client.js` で配るので、サイト側はビルドもインストールも要らず、
+プラットフォームと版が常に一致する。
+
+```html
+<script type="module">
+  import { yoyou } from "/_yoyou/client.js";
+</script>
+```
+
+| 何を | どうなっているか |
+| --- | --- |
+| 中身 | `packages/client/src` を esbuild で 1 つの ES モジュール（ES2022、minify なし）に束ねたもの。`yoyou`（既定のクライアント。default export も同じ）・`createClient(options)`・`YoyouError` を export する |
+| 配り方 | 束ねた文字列を `workers/delivery/src/client-script.generated.ts` にしてコミットし、配信 Worker のバンドルに入れる。更新は `bun run --cwd packages/client build`。生成物がずれていると `packages/client/scripts/bundle.test.ts` が落ちる |
+| 応答 | `GET` / `HEAD` に 200、`Content-Type: text/javascript; charset=utf-8`・`ETag`・`Cache-Control: public, max-age=300`・`X-Content-Type-Options: nosniff`・`X-Robots-Tag: noindex`。`If-None-Match` が一致すれば 304 |
+| 公開範囲 | 中身はどのサイトでも同じなので D1 を引かず、サイトの有無や公開範囲にかかわらず返す（存在を漏らさない）。サイトのサブドメインとして解釈できないホストは 404 |
+
+| API | メソッド |
+| --- | --- |
+| Identity | `yoyou.identity.get()` / `yoyou.identity.setDisplayName(name)` / `yoyou.login(next?)` / `yoyou.logout()` |
+| Database | `yoyou.db.collections()`、`yoyou.db.collection(name)` の `list` / `create` / `get`（無ければ `null`）/ `set` / `update` / `delete` / `query` / `subscribe` |
+| File uploads | `yoyou.files.upload(file, { name? })` / `list` / `url(id)` / `delete` |
+| AI | `yoyou.ai.chat(input, opts?)` / `yoyou.ai.stream(input, opts?)`（差分の文字列の AsyncIterable）/ `yoyou.ai.image(prompt, { seed? })`（Blob） |
+| Data warehouse | `yoyou.warehouse.get`（無ければ `null`）/ `set` / `increment(key, by?)` / `delete` / `list({ prefix, cursor, limit })` |
+| WebSocket | `yoyou.rooms.join(name, handlers)` → `Room`（`send` / `sendTo` / `close`、`self` / `peers` / `canSend` / `connected`） |
+
+- **エラー**: 失敗はすべて `YoyouError`（`status`・`code`（API の error タグか `NetworkError` / `BadResponse` / `StreamInterrupted` / `RoomFull` など）・`message`・`retryAfter`）。HTTP の応答が無い失敗は `status` が 0
+- **401 で勝手に遷移しない。** ページが `error.status === 401` を見て `yoyou.login()` を呼ぶ（ログイン後に今のパスへ戻る）
+- **429 は自動で再試行しない。** `retryAfter`（`Retry-After` の秒数）を持たせて投げる
+- 応答は同一オリジンの自前 API なので形の検証はしない。壊れた JSON や想定外のステータスは `YoyouError` にする
+- **購読とルームの繋ぎ直し**（共通の実装）: 切れたら 1 秒から倍々（30 秒まで）待って繋ぎ直す。寿命切れ（close 4001）も同じ。
+  繋がっている間は 30 秒ごとに `ping` を送る。購読は繋がるたびに `onReady`、ルームは `onWelcome` を呼ぶので、
+  ページはそこで一覧や参加者を描き直す
+  - 繋がる前に切れたら（読めない接続は 404 で失敗するが、ブラウザはステータスを見せない）、HTTP で原因を確かめる。
+    購読は同じ条件で 1 件だけ検索、ルームは WebSocket でない GET（読めれば 400）。400 / 401 / 403 / 404 など
+    続けても直らない理由なら `onError` を呼んで止まる。429 は `Retry-After` だけ待ち、通信の失敗や 5xx は繋ぎ直しを続ける
+  - `RoomFull` / `TooManyConnections`（close 1013）は繋ぎ直さずに `onError`
+  - 購読の条件が API の受けない形（`eq` / `in` 以外の op、11 個以上、JSON で 4,096 文字超）なら `subscribe` がその場で
+    `YoyouError`（400）を投げる（原因を確かめる検索は購読より緩い条件も通すので、送ってからでは止められない）。空の配列は条件なし
+  - 解除（`subscribe` の戻り値の関数、`room.close()`）のあとは繋ぎ直さず、`onError` も呼ばない
+- **AI のストリーム**: SSE をチャンクの境目に関係なく解析する。`event: error` は `YoyouError`（502、code は
+  `UpstreamError`）、`[DONE]` の前に閉じたら `StreamInterrupted` で投げる。`usage` は `onUsage` で受け取る。
+  `break` で抜けると接続を切る。`signal` で中断したときは、応答の前でも途中でも `AbortError` をそのまま投げる
+- **Warehouse のキー** `.` と `..` は URL のドットの区間として解釈され別の経路に届くので、クライアントが送る前に 400 で断る
+- Effect は使わない（リポジトリの他の部分と違う）。サイトのページにそのまま読み込ませる依存なしの小さな
+  ライブラリにするため
+- `createClient({ baseUrl, fetch, WebSocket, location })` で差し替えられる（テストと、将来の別配置用）
+- `yoyou init` が置くスキル（`client.md`）に使い方と通し例がある
+
 ## ページからの使用例
+
+```html
+<script type="module">
+  import { yoyou, YoyouError } from "/_yoyou/client.js";
+
+  const me = await yoyou.identity.get();
+  const posts = yoyou.db.collection("posts");
+
+  try {
+    await posts.create({ title: "Hello", author: me.email });
+  } catch (error) {
+    if (error instanceof YoyouError && error.status === 401) yoyou.login();
+    else throw error;
+  }
+
+  const { documents } = await posts.query({
+    where: [{ field: "author", op: "eq", value: me.email }],
+  });
+
+  // ファイル
+  const file = await yoyou.files.upload(input.files[0]);
+  img.src = file.url;
+
+  // AI
+  const { message } = await yoyou.ai.chat("お昼の候補を 3 つ");
+  for await (const delta of yoyou.ai.stream("要約して"))
+    output.textContent += delta;
+
+  // Warehouse: 投票（同時に押されても取りこぼさない）
+  const { value: votes } = await yoyou.warehouse.increment("votes:pizza");
+
+  // WebSocket: カーソル共有
+  const room = yoyou.rooms.join("cursors", {
+    onMessage: (data, from) => moveCursor(from.id, data),
+  });
+  addEventListener("pointermove", (e) =>
+    room.send({ x: e.clientX, y: e.clientY })
+  );
+
+  // Database の購読（繋がるたびに一覧を取り直す）
+  posts.subscribe({
+    onReady: async () => render(await posts.list()),
+    onCreate: (doc) => add(doc),
+  });
+</script>
+```
+
+### 生の fetch で呼ぶ場合
+
+クライアントを使わずに呼ぶときの書き方（クライアントの中身もこれと同じ HTTP / WebSocket）。
 
 ```js
 const api = (path, init = {}) =>
@@ -551,7 +654,6 @@ live.onmessage = (event) => render(JSON.parse(event.data));
 - 削除が始まる直前にサイトを確かめ、削除が終わって同じ名前で作り直されたあとに書き込むリクエスト
   （確かめてから書くまでの間に削除と作り直しが両方済む場合）は、作り直したサイトに書かれうる。
   D1 の書き込みはサイトの代を条件に含めていない
-- 同梱のクライアントライブラリ（`quick.db` 風のラッパー）: `init` のスキル同梱と合わせて検討する
 
 ## 提供しないと決めたもの
 

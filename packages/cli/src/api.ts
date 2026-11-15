@@ -43,6 +43,9 @@ export type DeployResult = typeof DeployResultSchema.Type;
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
 const JsonArray = Schema.Array(Schema.Unknown);
 
+/** 形を決めずにそのまま渡す応答の型。 */
+export type JsonBody = typeof JsonObject.Type | typeof JsonArray.Type;
+
 type Method = "DELETE" | "GET" | "POST" | "PUT";
 
 interface RequestOptions {
@@ -163,6 +166,8 @@ export const makeClient = (config: Config) => {
       request("DELETE", `${site(name)}/path-rules`, JsonObject, {
         query: { path },
       }),
+
+    deleteSite: (name: string) => request("DELETE", site(name), JsonObject),
 
     deploy: (name: string, form: FormData, activate: boolean) =>
       request("POST", `${site(name)}/revisions`, DeployResultSchema, {

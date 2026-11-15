@@ -92,6 +92,18 @@ describe(parseRoute, () => {
     ).toStrictEqual([null, null, null]);
   });
 
+  it("/_yoyou/client.js は同梱クライアント（似た名前は null）", () => {
+    expect(parseRoute("/_yoyou/client.js")).toStrictEqual({ kind: "client" });
+    expect(parseRoute("/_yoyou/%63lient.js")).toStrictEqual({
+      kind: "client",
+    });
+    expect(
+      ["/_yoyou/client.js/", "/_yoyou/client", "/_yoyou/client.mjs"].map(
+        parseRoute
+      )
+    ).toStrictEqual([null, null, null]);
+  });
+
   it("デコードできないパスは null", () => {
     expect(parseRoute("/rev/1/%2E%2E/x")).toBeNull();
   });

@@ -45,6 +45,32 @@ type ToolArguments = ToolCall["arguments"];
 
 const Issued = Schema.Struct({ id: Schema.String, token: Schema.String });
 
+const RollbackJson = Schema.fromJsonString(
+  Schema.Struct({
+    previous: Schema.NullOr(Schema.Int),
+    revision: Schema.Int,
+    site: Schema.String,
+  })
+);
+
+const NamesJson = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ name: Schema.String }))
+);
+
+const ActionsJson = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ action: Schema.String }))
+);
+
+const IssuedJson = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    scopes: Schema.Array(Schema.String),
+    token: Schema.String,
+  })
+);
+
+const lines = (text: string) => text.split("\n").filter((line) => line !== "");
+
 const DeployJson = Schema.fromJsonString(
   Schema.Struct({
     active: Schema.Boolean,
@@ -276,6 +302,310 @@ describe("ローカルの管理 API を相手にした結合テスト", () => {
 
       expect(login).toMatchObject({ code: 1 });
       await expect(stat(rejected)).rejects.toThrow("ENOENT");
+    });
+  });
+
+  describe("管理コマンド", () => {
+    it("sites create は URL を標準出力に出す", async () => {
+      const created = await cli(["sites", "create", "adm"]);
+
+      expect(created).toMatchObject({ code: 0, out: `${siteUrl("adm")}\n` });
+      expect(created.err).toContain("private");
+    });
+
+    it("不正な公開範囲は API に送らず断る", async () => {
+      const invalid = await cli([
+        "sites",
+        "create",
+        "adm2",
+        "--visibility",
+        "x",
+      ]);
+
+      expect(invalid.code).toBe(1);
+      expect(invalid.err).toContain("公開範囲");
+    });
+
+    it("sites は書けるサイトを表にする", async () => {
+      const table = await cli(["sites"]);
+
+      expect(table.code).toBe(0);
+      expect(lines(table.out)[0]).toContain("サイト");
+      expect(table.out).toContain(siteUrl("adm"));
+    });
+
+    it("sites list --json は配列をそのまま出す", async () => {
+      const json = await cli(["sites", "list", "--json"]);
+
+      expect(Schema.decodeSync(NamesJson)(json.out)).toContainEqual({
+        name: "adm",
+      });
+    });
+
+    it("書けるサイトが無ければ、空だと stderr で伝える", async () => {
+      const issued = await issueToken(["nothing-*"]);
+      const result = await cli(["sites"], { YOYOU_TOKEN: issued.token });
+
+      expect(result).toMatchObject({ code: 0, out: "" });
+      expect(result.err).toContain("サイトはありません");
+    });
+
+    it("deploy のあと rollback で現行を付け替え、公開中の URL を出す", async () => {
+      await write("adm/index.html", "<h1>v1</h1>");
+      await cli(["deploy", "adm"]);
+      await write("adm/index.html", "<h1>v2</h1>");
+      await cli(["deploy", "adm"]);
+
+      const back = await cli(["rollback", "adm"]);
+
+      expect(back).toMatchObject({ code: 0, out: `${siteUrl("adm")}\n` });
+      expect(back.err).toContain("リビジョン 1");
+    });
+
+    it("rollback はリビジョンを指定して未公開の版を公開でき、--json は応答をそのまま出す", async () => {
+      await write("adm/index.html", "<h1>v3</h1>");
+      await cli(["deploy", "adm", "--no-activate"]);
+
+      const forward = await cli(["rollback", "adm", "3", "--json"]);
+
+      expect(Schema.decodeSync(RollbackJson)(forward.out)).toStrictEqual({
+        previous: 1,
+        revision: 3,
+        site: "adm",
+      });
+    });
+
+    it("存在しないリビジョンは 404 で失敗する", async () => {
+      const missing = await cli(["rollback", "adm", "99"]);
+
+      expect(missing.code).toBe(1);
+      expect(missing.err).toContain("HTTP 404");
+    });
+
+    it("sites show は詳細（リビジョン・パス規則・招待）を出す", async () => {
+      const result = await cli(["sites", "show", "adm"]);
+
+      expect(result.code).toBe(0);
+      expect(result.out).toContain("サイト: adm");
+      expect(result.out).toContain("現行リビジョン: 3");
+      expect(result.out).toMatch(/3 \*\s+ready/u);
+      expect(result.out).toContain("パス規則\n  なし");
+    });
+
+    it("visibility set でサイト全体とパス規則を変える", async () => {
+      const site = await cli(["visibility", "set", "adm", "invited"]);
+
+      expect(site).toMatchObject({ code: 0, out: "invited\n" });
+
+      const rule = await cli([
+        "visibility",
+        "set",
+        "adm",
+        "public",
+        "--path",
+        "/open/",
+      ]);
+
+      expect(rule).toMatchObject({ code: 0, out: "public\n" });
+
+      const shown = await cli(["sites", "show", "adm"]);
+
+      expect(shown.out).toContain("公開範囲: invited");
+      expect(shown.out).toMatch(/\/open\/\s+public/u);
+    });
+
+    it("visibility clear でパス規則を外す", async () => {
+      const cleared = await cli([
+        "visibility",
+        "clear",
+        "adm",
+        "--path",
+        "/open/",
+      ]);
+
+      const shown = await cli(["sites", "show", "adm"]);
+
+      expect(cleared).toMatchObject({ code: 0, out: "/open/\n" });
+      expect(shown.out).toContain("パス規則\n  なし");
+    });
+
+    it("invites add は既定で viewer、--role でロールを変える", async () => {
+      const added = await cli(["invites", "add", "adm", "Alice@Example.com"]);
+
+      expect(added).toMatchObject({
+        code: 0,
+        out: "alice@example.com viewer\n",
+      });
+
+      const changed = await cli([
+        "invites",
+        "add",
+        "adm",
+        "alice@example.com",
+        "--role",
+        "editor",
+      ]);
+
+      expect(changed.out).toBe("alice@example.com editor\n");
+    });
+
+    it("invites list / remove", async () => {
+      const listed = await cli(["invites", "list", "adm"]);
+
+      expect(listed.out).toMatch(/alice@example\.com\s+editor/u);
+
+      const removed = await cli([
+        "invites",
+        "remove",
+        "adm",
+        "alice@example.com",
+      ]);
+
+      expect(removed).toMatchObject({ code: 0, out: "alice@example.com\n" });
+
+      const empty = await cli(["invites", "list", "adm"]);
+
+      expect(empty).toMatchObject({ code: 0, out: "" });
+      expect(empty.err).toContain("招待はありません");
+    });
+
+    it("share スコープが無いトークンでは invites list が失敗する", async () => {
+      const issued = await issueToken(["adm"]);
+
+      const result = await cli(["invites", "list", "adm"], {
+        YOYOU_TOKEN: issued.token,
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("share スコープ");
+    });
+
+    describe("tokens", () => {
+      let plain = "";
+      let id = "";
+
+      it("issue は平文を標準出力の 1 行だけに出し、説明は標準エラーに出す", async () => {
+        const issued = await cli([
+          "tokens",
+          "issue",
+          "ci",
+          "--scope",
+          "deploy",
+          "--namespace",
+          "ci-*",
+          "--namespace",
+          "docs",
+          "--owner-email",
+          "ci@example.com",
+          "--expires-at",
+          "2099-01-01T00:00:00Z",
+        ]);
+
+        plain = issued.out.trim();
+        id = /tok_[0-9a-f]+/u.exec(issued.err)?.[0] ?? "";
+
+        expect(issued.out).toMatch(/^yoyou_[A-Za-z0-9_-]+\n$/u);
+        expect(issued.err).toContain("再表示できません");
+        expect(issued.err).toContain("ci-*, docs");
+        expect(issued.err).not.toContain(plain);
+      });
+
+      it("list は状態を出し、トークンの値は出さない", async () => {
+        const list = await cli(["tokens", "list"]);
+
+        expect(list.out).toMatch(/ci\s+有効\s+deploy\s+ci-\*,docs/u);
+        expect(list.out).not.toContain(plain);
+      });
+
+      it("revoke で失効し、そのトークンでは入れなくなる", async () => {
+        const revoked = await cli(["tokens", "revoke", id]);
+
+        expect(revoked).toMatchObject({ code: 0, out: `${id}\n` });
+
+        const list = await cli(["tokens", "list"]);
+        const used = await cli(["whoami"], { YOYOU_TOKEN: plain });
+
+        expect(list.out).toMatch(/ci\s+失効/u);
+        expect(used.code).toBe(1);
+        expect(used.err).not.toContain(plain);
+      });
+
+      it("issue --json は応答全体を出す", async () => {
+        const json = await cli([
+          "tokens",
+          "issue",
+          "j",
+          "--scope",
+          "share",
+          "--namespace",
+          "j",
+          "--json",
+        ]);
+
+        const parsed = Schema.decodeSync(IssuedJson)(json.out);
+
+        expect(parsed).toMatchObject({ name: "j", scopes: ["share"] });
+        expect(parsed.token).toMatch(/^yoyou_/u);
+      });
+
+      it("--scope が無ければ API に送らず断る", async () => {
+        const result = await cli(["tokens", "issue", "j", "--namespace", "j"]);
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain("--scope");
+      });
+    });
+
+    it("admin でないトークンは tokens list で 403", async () => {
+      const issued = await issueToken(["adm"]);
+
+      const result = await cli(["tokens", "list"], {
+        YOYOU_TOKEN: issued.token,
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("HTTP 403");
+    });
+
+    it("admin でないトークンは audit で 403", async () => {
+      const issued = await issueToken(["adm"]);
+      const result = await cli(["audit"], { YOYOU_TOKEN: issued.token });
+
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("HTTP 403");
+    });
+
+    it("audit はサイトで絞れる", async () => {
+      const result = await cli(["audit", "--site", "adm"]);
+
+      expect(result.out).toContain("revision.rollback");
+      expect(result.out).toContain("site.visibility");
+    });
+
+    it("audit は件数で絞れ、--json は配列をそのまま出す", async () => {
+      const one = await cli(["audit", "--site", "adm", "--limit", "1"]);
+      const json = await cli(["audit", "--limit", "2", "--json"]);
+
+      expect(lines(one.out)).toHaveLength(2);
+      expect(Schema.decodeSync(ActionsJson)(json.out)).toHaveLength(2);
+    });
+
+    it("sites delete は --yes が無ければ削除しない", async () => {
+      const refused = await cli(["sites", "delete", "adm"]);
+      const shown = await cli(["sites", "show", "adm"]);
+
+      expect(refused.code).toBe(1);
+      expect(refused.err).toContain("--yes");
+      expect(shown.code).toBe(0);
+    });
+
+    it("sites delete --yes は名前を空ける", async () => {
+      const deleted = await cli(["sites", "delete", "adm", "--yes"]);
+      const gone = await cli(["sites", "show", "adm"]);
+
+      expect(deleted).toMatchObject({ code: 0, out: "adm\n" });
+      expect(gone.code).toBe(1);
+      expect(gone.err).toContain("HTTP 404");
     });
   });
 

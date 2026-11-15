@@ -4,6 +4,7 @@
  * サブドメイン → サイト、パス → リビジョンとファイルを解決し、公開範囲（SPEC 3.4）を
  * 判定してから R2 のオブジェクトを返す。サイトが無い・ファイルが無い・閲覧者を同定できない・
  * 権限が無いは、すべて同じ 404 にして存在自体を漏らさない。
+ * /_yoyou/client.js（同梱クライアント）はどのサイトでも同じ中身なので、D1 を引かずに返す。
  */
 import {
   clearSessionCookie,
@@ -23,6 +24,7 @@ import {
   roleCanView,
 } from "./acl";
 import type { PathRule, Visibility } from "./acl";
+import { serveClientScript } from "./client-script";
 import { parseSiteSubdomain } from "./lib";
 import {
   clearLoginStateCookie,
@@ -359,6 +361,10 @@ const dispatch = (ctx: RequestContext, route: Route) => {
 
   if (route.kind === "logout") {
     return logout(ctx);
+  }
+
+  if (route.kind === "client") {
+    return Effect.sync(() => serveClientScript(ctx.request));
   }
 
   return serveContent(ctx, route);

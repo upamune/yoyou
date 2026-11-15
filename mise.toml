@@ -1,5 +1,7 @@
 [tools]
 bun = "1.4"
+# vitest と公開前チェック（npm pack）が使う。ランナーに元からある node / npm に頼らない。
+node = "24"
 "github:moznion/cccc" = "1.8.5"
 "npm:backlog" = { version = "1.4", allow_low_downloads = true }
 
@@ -30,6 +32,10 @@ run = "bun run test"
 [tasks.build]
 description = "Workers の dry-run ビルド"
 run = "bun run build"
+
+[tasks."release:check"]
+description = "CLI（@upamune/yoyou）の公開前の確認: npm pack → インストール → 起動・init・MCP・bunx（docs/RELEASE.md）"
+run = "bun run --filter @upamune/yoyou release:check"
 
 [tasks.ci]
 depends = ["format:check", "lint", "typecheck", "test", "build"]

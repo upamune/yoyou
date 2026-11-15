@@ -11,8 +11,18 @@ import {
   TEST_TEAM_DOMAIN,
 } from "@yoyou/access/testing";
 import type { TestSigner } from "@yoyou/access/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
+import { CLIENT_SCRIPT, CLIENT_SCRIPT_ETAG } from "./client-script.generated";
 import { createHandler } from "./handler";
 import type { Env } from "./handler";
 import { LOGIN_STATE_COOKIE } from "./login";
@@ -892,6 +902,76 @@ describe("yoyou-delivery", () => {
       const res = await get("/_yoyou/logout", { env });
 
       expect(res.headers.get("location")).toBe(`https://lunch.${BASE_DOMAIN}/`);
+    });
+  });
+
+  describe("/_yoyou/client.js（同梱クライアント）", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("どのサイトのホストでも D1 を引かずに同じスクリプトを返す（無いサイトでも 200）", async () => {
+      const prepare = vi.spyOn(platform.env.DB, "prepare");
+
+      const res = await get("/_yoyou/client.js", {
+        host: `nope.${BASE_DOMAIN}`,
+      });
+
+      expect(prepare).not.toHaveBeenCalled();
+      expect({
+        cacheControl: res.headers.get("cache-control"),
+        contentType: res.headers.get("content-type"),
+        etag: res.headers.get("etag"),
+        nosniff: res.headers.get("x-content-type-options"),
+        robots: res.headers.get("x-robots-tag"),
+        status: res.status,
+      }).toStrictEqual({
+        cacheControl: "public, max-age=300",
+        contentType: "text/javascript; charset=utf-8",
+        etag: CLIENT_SCRIPT_ETAG,
+        nosniff: "nosniff",
+        robots: "noindex",
+        status: 200,
+      });
+      await expect(res.text()).resolves.toBe(CLIENT_SCRIPT);
+    });
+
+    it("If-None-Match が当たれば 304（本文なし）", async () => {
+      const res = await get("/_yoyou/client.js", {
+        headers: { "If-None-Match": `"other", W/${CLIENT_SCRIPT_ETAG}` },
+      });
+
+      expect(res.status).toBe(304);
+      expect(res.headers.get("etag")).toBe(CLIENT_SCRIPT_ETAG);
+      await expect(res.text()).resolves.toBe("");
+    });
+
+    it("If-None-Match が古ければ 200", async () => {
+      const res = await get("/_yoyou/client.js", {
+        headers: { "If-None-Match": '"stale"' },
+      });
+
+      expect(res.status).toBe(200);
+    });
+
+    it("HEAD は本文なしでヘッダだけ", async () => {
+      const res = await get("/_yoyou/client.js", { method: "HEAD" });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("etag")).toBe(CLIENT_SCRIPT_ETAG);
+      await expect(res.text()).resolves.toBe("");
+    });
+
+    it("サイトとして解釈できないホストでは 404", async () => {
+      await expect(
+        statusOf("/_yoyou/client.js", { host: `api.${BASE_DOMAIN}` })
+      ).resolves.toBe(404);
+    });
+
+    it("GET / HEAD 以外は 405", async () => {
+      await expect(
+        statusOf("/_yoyou/client.js", { method: "POST" })
+      ).resolves.toBe(405);
     });
   });
 });

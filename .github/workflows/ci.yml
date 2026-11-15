@@ -55,6 +55,17 @@ jobs:
       - uses: jdx/mise-action@v5.2.7
       - run: bun install --frozen-lockfile
       - run: mise run build
+  release-check:
+    # CLI（@upamune/yoyou）を npm pack → インストール → 起動・init・MCP・bunx まで通す（docs/RELEASE.md）。
+    # npm に公開はしない。依存の取得に npm のレジストリを使う。
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.2.7
+      - run: bun install --frozen-lockfile
+      - run: mise run release:check
   actions-lock:
     runs-on: ubuntu-24.04
     permissions:
