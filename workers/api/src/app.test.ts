@@ -1,7 +1,17 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createApp } from "./app";
+import {
+  TOKEN_TOUCH_INTERVAL_MS,
+  authenticate,
+  shouldTouchToken,
+} from "./auth";
+import {
+  isRetiredRevision,
+  retireRevisions,
+  setCurrentRevisionStatement,
+} from "./repo";
 import type { Bindings } from "./sites";
 import { seedToken, startTestEnv } from "./testing/env";
 import type { SeedToken, TestEnv } from "./testing/env";
@@ -114,6 +124,18 @@ const requestBody = (options: CallOptions) => {
 
   return options.json === undefined ? undefined : JSON.stringify(options.json);
 };
+
+const lastUsed = async (db: D1Database, id: string) => {
+  const row = await db
+    .prepare("SELECT last_used_at FROM tokens WHERE id = ?")
+    .bind(id)
+    .first<{ last_used_at: string | null }>();
+
+  return row?.last_used_at;
+};
+
+const at = (base: string, offsetMs: number) =>
+  new Date(Date.parse(base) + offsetMs).toISOString();
 
 describe("yoyou-api", () => {
   let t: TestEnv;
@@ -257,6 +279,44 @@ describe("yoyou-api", () => {
     });
   });
 
+  describe("最終利用時刻の書き込み", () => {
+    it("shouldTouchToken は未記録・不正値・60 秒以上前のときだけ書く", () => {
+      const now = "2026-01-01T00:10:00.000Z";
+
+      expect([
+        shouldTouchToken(null, now),
+        shouldTouchToken("broken", now),
+        shouldTouchToken(at(now, -TOKEN_TOUCH_INTERVAL_MS), now),
+        shouldTouchToken(at(now, -TOKEN_TOUCH_INTERVAL_MS + 1), now),
+        shouldTouchToken(now, now),
+      ]).toStrictEqual([true, true, true, false, false]);
+    });
+
+    it("60 秒以内の続けての認証では last_used_at を書き直さず、過ぎれば書く", async () => {
+      const { id, token } = await seedToken(t.env);
+      const header = `Bearer ${token}`;
+      const first = "2026-06-01T00:00:00.000Z";
+      const later = at(first, TOKEN_TOUCH_INTERVAL_MS);
+
+      await Effect.runPromise(authenticate(t.env.DB, header, first));
+      const afterFirst = await lastUsed(t.env.DB, id);
+
+      await Effect.runPromise(
+        authenticate(t.env.DB, header, at(first, TOKEN_TOUCH_INTERVAL_MS - 1))
+      );
+      const afterWithin = await lastUsed(t.env.DB, id);
+
+      await Effect.runPromise(authenticate(t.env.DB, header, later));
+      const afterLater = await lastUsed(t.env.DB, id);
+
+      expect([afterFirst, afterWithin, afterLater]).toStrictEqual([
+        first,
+        first,
+        later,
+      ]);
+    });
+  });
+
   describe("デプロイ", () => {
     it("フォルダを投げるとサイトが自動作成され、URL が返る", async () => {
       const token = await tokenFor();
@@ -358,6 +418,156 @@ describe("yoyou-api", () => {
       await expect(
         deployTo("Bad_Name", token, { "index.html": "x" })
       ).resolves.toMatchObject({ status: 400 });
+    });
+  });
+
+  const deployKeeping = async (
+    token: string,
+    body: string,
+    keep: string,
+    query = ""
+  ) =>
+    await call(`/v1/sites/lunch/revisions${query}`, {
+      form: siteForm({
+        "about/index.html": `${body} about`,
+        "index.html": body,
+      }),
+      env: { REVISION_RETENTION: keep },
+      token,
+    });
+
+  const revisionNumbers = async () => {
+    const rows = await t.env.DB.prepare(
+      "SELECT number FROM revisions WHERE site = 'lunch' ORDER BY number"
+    ).all<{ number: number }>();
+
+    return rows.results.map((row) => row.number);
+  };
+
+  const snapshotKeys = async (revision: number) => {
+    const listed = await t.env.SITES.list({
+      prefix: `sites/lunch/revisions/${revision}/`,
+    });
+
+    return listed.objects.length;
+  };
+
+  describe("リビジョンの保持（REVISION_RETENTION）", () => {
+    it("新しい ready を N 件残し、古いスナップショットと行を消す", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "2");
+      await deployKeeping(token, "v2", "2");
+      await expect(deployKeeping(token, "v3", "2")).resolves.toMatchObject({
+        body: { prunedRevisions: [1], revision: 3 },
+        status: 201,
+      });
+      await expect(deployKeeping(token, "v4", "2")).resolves.toMatchObject({
+        body: { prunedRevisions: [2], revision: 4 },
+      });
+
+      await expect(revisionNumbers()).resolves.toStrictEqual([3, 4]);
+      await expect(auditActions()).resolves.toContain("revision.prune");
+    });
+
+    it("消したリビジョンのスナップショットは R2 に残らない", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "2");
+      await deployKeeping(token, "v2", "2");
+      await deployKeeping(token, "v3", "2");
+      await deployKeeping(token, "v4", "2");
+
+      await expect(
+        Promise.all([1, 2, 3, 4].map(async (n) => await snapshotKeys(n)))
+      ).resolves.toStrictEqual([0, 0, 2, 2]);
+    });
+
+    it("現行ポインタのリビジョンは古くても残す（ロールバック中のサイトを壊さない）", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "0");
+      await deployKeeping(token, "v2", "0");
+      await deployKeeping(token, "v3", "0");
+      await call("/v1/sites/lunch/rollback", {
+        json: { revision: 1 },
+        method: "POST",
+        token,
+      });
+
+      await expect(
+        deployKeeping(token, "v4", "2", "?activate=false")
+      ).resolves.toMatchObject({ body: { prunedRevisions: [2] } });
+      await expect(revisionNumbers()).resolves.toStrictEqual([1, 3, 4]);
+      await expect(snapshotKeys(1)).resolves.toBe(2);
+    });
+
+    it("消したリビジョンへはロールバックできない（404）", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "1");
+      await deployKeeping(token, "v2", "1");
+
+      await expect(
+        call("/v1/sites/lunch/rollback", {
+          json: { revision: 1 },
+          method: "POST",
+          token,
+        })
+      ).resolves.toMatchObject({ status: 404 });
+      await expect(
+        call("/v1/sites/lunch/rollback", { method: "POST", token })
+      ).resolves.toMatchObject({ status: 404 });
+    });
+
+    it("サイトの代が変わっていたら（消して作り直したら）片付けない", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "0");
+      await deployKeeping(token, "v2", "0");
+      await t.env.DB.prepare(
+        "UPDATE revisions SET status = 'failed' WHERE site = 'lunch' AND number = 1"
+      ).run();
+
+      const old = "2000-01-01T00:00:00.000Z";
+
+      await expect(
+        Effect.runPromise(retireRevisions(t.env.DB, "lunch", old, 1))
+      ).resolves.toStrictEqual([]);
+      await expect(
+        Effect.runPromise(isRetiredRevision(t.env.DB, "lunch", old, 1))
+      ).resolves.toBeFalsy();
+      await expect(snapshotKeys(1)).resolves.toBe(2);
+    });
+
+    it("0・空・不正なら無制限（何も消さない）", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "0");
+      await deployKeeping(token, "v2", "");
+      await deployKeeping(token, "v3", "x");
+      await deployKeeping(token, "v4", "1.5");
+
+      await expect(revisionNumbers()).resolves.toStrictEqual([1, 2, 3, 4]);
+    });
+
+    it("付け替え先が ready でなければ現行ポインタは動かない（片付けと前後しても食い違わない）", async () => {
+      const token = await tokenFor();
+
+      await deployKeeping(token, "v1", "0");
+      await deployKeeping(token, "v2", "0");
+      await t.env.DB.prepare(
+        "UPDATE revisions SET status = 'failed' WHERE site = 'lunch' AND number = 1"
+      ).run();
+
+      const result = await setCurrentRevisionStatement(
+        t.env.DB,
+        "lunch",
+        1,
+        new Date().toISOString()
+      ).run();
+
+      expect(result.meta.changes).toBe(0);
     });
   });
 

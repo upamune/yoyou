@@ -285,6 +285,10 @@ export const setVisibilityStatement = (
     .prepare("UPDATE sites SET visibility = ?, updated_at = ? WHERE name = ?")
     .bind(visibility, at, site);
 
+/**
+ * 現行ポインタを付け替える。付け替え先が ready のときだけ効く（保持数を超えて消している最中の
+ * リビジョンへ切り替えない。確認と切り替えを 1 文にして、消す側の文と前後しても食い違わない）。
+ */
 export const setCurrentRevisionStatement = (
   db: D1Database,
   site: string,
@@ -293,10 +297,78 @@ export const setCurrentRevisionStatement = (
 ): D1PreparedStatement =>
   db
     .prepare(
-      `UPDATE sites SET current_revision = ?, updated_at = ?
-        WHERE name = ? AND deleting_at IS NULL`
+      `UPDATE sites SET current_revision = ?1, updated_at = ?2
+        WHERE name = ?3 AND deleting_at IS NULL
+          AND EXISTS (SELECT 1 FROM revisions
+                       WHERE site = ?3 AND number = ?1 AND status = 'ready')`
     )
     .bind(revision, at, site);
+
+/**
+ * 保持数（keep）を超えた古いリビジョンを failed にして番号を返す（スナップショットはこのあと消す）。
+ * 新しい ready を keep 件残し、それより古い ready / failed のうち現行ポインタ以外が対象。
+ * failed にした時点で、プレビューもロールバックもできなくなる（配信 Worker は ready だけを返す）。
+ */
+export const retireRevisions = (
+  db: D1Database,
+  site: string,
+  incarnation: string,
+  keep: number
+) =>
+  d1(
+    "revisions.retire",
+    async () =>
+      await db
+        .prepare(
+          `UPDATE revisions SET status = 'failed'
+            WHERE site = ?1 AND status IN ('ready', 'failed')
+              AND number < (SELECT number FROM revisions
+                             WHERE site = ?1 AND status = 'ready'
+                             ORDER BY number DESC LIMIT 1 OFFSET ?2)
+              AND number IS NOT (SELECT current_revision FROM sites WHERE name = ?1)
+              AND EXISTS (SELECT 1 FROM sites
+                           WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)
+           RETURNING number`
+        )
+        .bind(site, keep - 1, incarnation)
+        .all<{ number: number }>()
+  ).pipe(Effect.map((result) => result.results.map((row) => row.number)));
+
+/**
+ * 片付けの途中で、そのリビジョンがまだ片付けの対象か（failed のまま、サイトが削除中でも
+ * 作り直されてもいない）。消して同じ名前で作り直したサイトの同じ番号のスナップショットを消さないため。
+ */
+export const isRetiredRevision = (
+  db: D1Database,
+  site: string,
+  incarnation: string,
+  revision: number
+) =>
+  d1(
+    "revisions.isRetired",
+    async () =>
+      await db
+        .prepare(
+          `SELECT 1 AS retired FROM revisions
+            WHERE site = ?1 AND number = ?2 AND status = 'failed'
+              AND EXISTS (SELECT 1 FROM sites
+                           WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)`
+        )
+        .bind(site, revision, incarnation)
+        .first<{ retired: number }>()
+  ).pipe(Effect.map((row) => row !== null));
+
+/** スナップショットを消し終えたリビジョンの行を消す（failed のものだけ）。 */
+export const deleteRetiredRevisionStatement = (
+  db: D1Database,
+  site: string,
+  revision: number
+): D1PreparedStatement =>
+  db
+    .prepare(
+      "DELETE FROM revisions WHERE site = ? AND number = ? AND status = 'failed'"
+    )
+    .bind(site, revision);
 
 // --- revisions -----------------------------------------------------------
 
@@ -527,6 +599,7 @@ export const countLiveUploads = (db: D1Database, site: string, since: string) =>
 /** サイトにぶら下がる表（子から順に消す）。監査ログは残す。 */
 const SITE_CHILD_TABLES = [
   "db_documents",
+  "db_subscriptions",
   "site_files",
   "profiles",
   "site_invitations",

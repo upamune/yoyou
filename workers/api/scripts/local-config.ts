@@ -72,6 +72,7 @@ const RATE_LIMIT_KEYS = [
 const SetupEnv = Schema.Struct({
   ACCESS_AUD: Schema.optionalKey(Schema.String),
   ACCESS_TEAM_DOMAIN: Schema.optionalKey(Schema.String),
+  AI_GATEWAY_CACHE_TTL: Schema.optionalKey(Schema.String),
   AI_GATEWAY_ID: Schema.optionalKey(Schema.String),
   AI_IMAGE_MODEL: Schema.optionalKey(Schema.String),
   AI_MAX_TOKENS: Schema.optionalKey(MaxTokens),
@@ -84,6 +85,7 @@ const SetupEnv = Schema.Struct({
   RATE_LIMIT_FILES_VIEWER: Schema.optionalKey(RateLimit),
   RATE_LIMIT_WAREHOUSE_SITE: Schema.optionalKey(RateLimit),
   RATE_LIMIT_WAREHOUSE_VIEWER: Schema.optionalKey(RateLimit),
+  REVISION_RETENTION: Schema.optionalKey(RateLimit),
   ZONE_NAME: Schema.optionalKey(Hostname),
 });
 
@@ -92,6 +94,7 @@ type SetupValues = typeof SetupEnv.Type;
 const KEYS = [
   "ACCESS_AUD",
   "ACCESS_TEAM_DOMAIN",
+  "AI_GATEWAY_CACHE_TTL",
   "AI_GATEWAY_ID",
   "AI_IMAGE_MODEL",
   "AI_MAX_TOKENS",
@@ -99,6 +102,7 @@ const KEYS = [
   "BASE_DOMAIN",
   "D1_DATABASE_ID",
   ...RATE_LIMIT_KEYS,
+  "REVISION_RETENTION",
   "ZONE_NAME",
 ] as const;
 
@@ -106,6 +110,7 @@ const KEYS = [
 const BLANK_MEANS_UNSET: ReadonlySet<string> = new Set([
   "AI_MAX_TOKENS",
   ...RATE_LIMIT_KEYS,
+  "REVISION_RETENTION",
   "ZONE_NAME",
 ]);
 
@@ -255,11 +260,13 @@ const apiVars = (env: SetupValues): Record<string, string> =>
   Object.fromEntries(
     (
       [
+        "AI_GATEWAY_CACHE_TTL",
         "AI_GATEWAY_ID",
         "AI_IMAGE_MODEL",
         "AI_MAX_TOKENS",
         "AI_MODEL",
         ...RATE_LIMIT_KEYS,
+        "REVISION_RETENTION",
       ] as const
     ).flatMap((key) => {
       const value = env[key];
