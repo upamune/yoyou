@@ -1,0 +1,10 @@
+{
+  "name": "yoyou",
+  "colors": {
+    "ink": "#17191D",
+    "white": "#FFFFFF",
+    "dark_background": "#0E1013"
+  },
+  "type": "outlined vector paths",
+  "symbol_viewbox": [512, 512]
+}

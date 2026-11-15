@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/png/logo-white.png">
+    <img src="assets/brand/png/logo-black.png" alt="yoyou" width="120">
+  </picture>
+</p>
+
 # yoyou
 
 **フォルダを投げると URL が返ってくる**、自分用の小さなホスティング基盤。
