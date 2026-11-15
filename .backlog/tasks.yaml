@@ -274,3 +274,204 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T04:14:37.961Z
     updated_at: 2026-11-15T04:50:25.650Z
+  - id: task_011
+    title: "管理 API: サイト削除（R2 revisions/uploads・D1・Warehouse DO の掃除、部分失敗の扱いと監査ログ）"
+    source_links: []
+    status: ready
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - DELETE /v1/sites/:site は admin スコープ必須
+      - R2 / D1 / Warehouse DO を掃除し、部分失敗はリトライ可能
+      - 同名で作り直しても前の Warehouse の中身が残らないテスト
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:09.090Z
+    updated_at: 2026-11-15T10:08:09.090Z
+  - id: task_012
+    title: "File: ダウンロードの Range リクエスト（206 / Content-Range / 416）"
+    source_links: []
+    status: ready
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - 単一 Range で 206 と Content-Range
+      - 不正な範囲は 416
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:09.904Z
+    updated_at: 2026-11-15T10:08:09.904Z
+  - id: task_013
+    title: Database / File / Warehouse のレート制限（サイト単位＋閲覧者単位、環境変数で調整）
+    source_links: []
+    status: ready
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - 超過で 429 と Retry-After
+      - 上限値は環境変数、既定値を docs に記載
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:10.876Z
+    updated_at: 2026-11-15T10:08:10.876Z
+  - id: task_014
+    title: Database 変更購読の絞り込み（フィールド値の一致）
+    source_links: []
+    status: ready
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - 条件に合う文書の変更だけが届く
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:11.732Z
+    updated_at: 2026-11-15T10:08:11.732Z
+  - id: task_015
+    title: "AI: 画像生成の中継エンドポイント（モデル名は環境変数）"
+    source_links: []
+    status: ready
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - チャットと同じ認可・レート制限
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:12.640Z
+    updated_at: 2026-11-15T10:08:12.640Z
+  - id: task_016
+    title: "AI: ストリーミング途中のエラーを SSE の error イベントで通知"
+    source_links: []
+    status: ready
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - ストリーム途中の失敗をページが検知できる
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:13.516Z
+    updated_at: 2026-11-15T10:08:13.516Z
+  - id: task_017
+    title: "Access: Cf-Access-Jwt-Assertion ヘッダを Cookie より優先し、DELIVERY.md の残る弱点を更新"
+    source_links: []
+    status: ready
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - ヘッダがあれば Cookie を見ない
+      - Cookie 経路が要る理由と残る弱点を DELIVERY.md に記載
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T10:08:14.357Z
+    updated_at: 2026-11-15T10:08:14.357Z
