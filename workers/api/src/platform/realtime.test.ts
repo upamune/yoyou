@@ -1,0 +1,810 @@
+/**
+ * Data warehouse と WebSocket（Durable Objects）の結合テスト。
+ * API Worker を workerd で立ち上げ（testing/worker-harness.ts）、本番と同じ HTTP と
+ * WebSocket の経路で、サイトの同定・閲覧者の判定・Durable Object までを通して確かめる。
+ */
+import { once } from "node:events";
+
+import { Schema } from "effect";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import type { Visibility } from "../domain";
+import { startTestWorker, TEST_BASE_DOMAIN } from "../testing/worker-harness";
+import type { TestWorker } from "../testing/worker-harness";
+
+// 起動（バンドルと workerd の立ち上げ）に数秒かかる。
+const STARTUP_TIMEOUT = 60_000;
+
+const OWNER = "owner@example.test";
+const VIEWER = "viewer@example.test";
+const EDITOR = "editor@example.test";
+const STRANGER = "stranger@example.test";
+
+interface Call {
+  readonly method?: string;
+  readonly as?: string;
+  readonly body?: Schema.Json;
+}
+
+interface Result {
+  readonly status: number;
+  readonly body: Schema.Json;
+}
+
+const decodeJsonText = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Json)
+);
+
+const Entry = Schema.Struct({
+  key: Schema.String,
+  updatedAt: Schema.String,
+  value: Schema.Json,
+});
+
+const EntryList = Schema.Struct({
+  cursor: Schema.NullOr(Schema.String),
+  entries: Schema.Array(Entry),
+});
+
+const valueOf = (result: Result) =>
+  Schema.decodeUnknownSync(Entry)(result.body).value;
+
+const keysOf = (result: Result) => {
+  const list = Schema.decodeUnknownSync(EntryList)(result.body);
+
+  return {
+    cursor: list.cursor,
+    keys: list.entries.map((entry) => entry.key),
+  };
+};
+
+// --- サーバーから届くメッセージ ------------------------------------------------
+
+const PeerView = Schema.Struct({
+  displayName: Schema.NullOr(Schema.String),
+  email: Schema.NullOr(Schema.String),
+  id: Schema.String,
+});
+
+const Welcome = Schema.Struct({
+  canSend: Schema.Boolean,
+  peers: Schema.Array(PeerView),
+  self: PeerView,
+  type: Schema.Literal("welcome"),
+});
+
+const Join = Schema.Struct({ peer: PeerView, type: Schema.Literal("join") });
+const Leave = Schema.Struct({ peer: PeerView, type: Schema.Literal("leave") });
+
+const Message = Schema.Struct({
+  data: Schema.Json,
+  from: PeerView,
+  type: Schema.Literal("message"),
+});
+
+const ErrorMessage = Schema.Struct({
+  error: Schema.String,
+  message: Schema.String,
+  type: Schema.Literal("error"),
+});
+
+const Ready = Schema.Struct({ type: Schema.Literal("ready") });
+const Pong = Schema.Struct({ type: Schema.Literal("pong") });
+
+const DocumentEvent = Schema.Struct({
+  collection: Schema.String,
+  document: Schema.Struct({ data: Schema.Json, id: Schema.String }),
+  type: Schema.Literals(["create", "update"]),
+});
+
+const DeleteEvent = Schema.Struct({
+  collection: Schema.String,
+  deletedAt: Schema.String,
+  id: Schema.String,
+  type: Schema.Literal("delete"),
+});
+
+/** 届いたメッセージを順に取り出せる WebSocket。 */
+interface Client {
+  /** 開けたら true、繋がらなければ false。 */
+  readonly opened: Promise<boolean>;
+  /** 次のメッセージを schema で読む（形が違えば例外でテストが落ちる）。 */
+  readonly next: <S extends Schema.Decoder<unknown>>(
+    schema: S
+  ) => Promise<S["Type"]>;
+  readonly send: (message: Schema.Json) => void;
+  readonly sendText: (text: string) => void;
+  readonly close: () => Promise<void>;
+}
+
+const openClient = (url: string): Client => {
+  const ws = new WebSocket(url);
+  const queue: string[] = [];
+  // メッセージが積まれたことを take() に知らせる。
+  const arrivals = new EventTarget();
+
+  // イベントより先に待ち受けを作っておく（取りこぼさないように）。
+  const open = once(ws, "open");
+  const failed = once(ws, "error");
+  const closed = once(ws, "close");
+
+  ws.addEventListener("message", (event) => {
+    queue.push(String(event.data));
+    arrivals.dispatchEvent(new Event("message"));
+  });
+
+  const waitOpen = async () => {
+    await open;
+
+    return true;
+  };
+
+  const waitFailed = async () => {
+    await failed;
+
+    return false;
+  };
+
+  const take = async (): Promise<string> => {
+    const queued = queue.shift();
+
+    if (queued !== undefined) {
+      return queued;
+    }
+
+    await once(arrivals, "message");
+
+    return await take();
+  };
+
+  return {
+    close: async () => {
+      ws.close(1000, "bye");
+      await closed;
+    },
+    next: async (schema) =>
+      Schema.decodeSync(Schema.fromJsonString(schema))(await take()),
+    opened: Promise.race([waitOpen(), waitFailed()]),
+    send: (message) => {
+      ws.send(JSON.stringify(message));
+    },
+    sendText: (text) => {
+      ws.send(text);
+    },
+  };
+};
+
+describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () => {
+  let worker: TestWorker;
+
+  beforeAll(async () => {
+    worker = await startTestWorker();
+  }, STARTUP_TIMEOUT);
+
+  beforeEach(async () => {
+    await worker.sql([
+      { sql: "DELETE FROM db_documents" },
+      { sql: "DELETE FROM profiles" },
+      { sql: "DELETE FROM site_invitations" },
+      { sql: "DELETE FROM sites" },
+    ]);
+  });
+
+  afterAll(async () => {
+    await worker.dispose();
+  });
+
+  // サイト名はテストごとに変える（Durable Object の中身はテストをまたいで残るため）。
+  let counter = 0;
+
+  const seedSite = async (
+    visibility: Visibility,
+    invitations: Readonly<Record<string, "editor" | "viewer">> = {}
+  ): Promise<string> => {
+    counter += 1;
+    const name = `site-${Date.now().toString(36)}-${counter}`;
+    const now = new Date().toISOString();
+
+    await worker.sql([
+      {
+        params: [name, visibility, OWNER, now, now],
+        sql: `INSERT INTO sites (name, visibility, owner_email, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?)`,
+      },
+      ...Object.entries(invitations).map(([email, role]) => ({
+        params: [name, email, role, now],
+        sql: `INSERT INTO site_invitations (site, email, role, created_at)
+              VALUES (?, ?, ?, ?)`,
+      })),
+    ]);
+
+    return name;
+  };
+
+  /** ブラウザが送るヘッダ（Host・Origin・ログイン済みなら Access の Cookie）。 */
+  const browserHeaders = async (
+    site: string,
+    as: string | undefined,
+    origin = `https://${site}.${TEST_BASE_DOMAIN}`
+  ) => {
+    const headers = new Headers({
+      origin,
+      "x-test-host": `${site}.${TEST_BASE_DOMAIN}`,
+    });
+
+    if (as !== undefined) {
+      headers.set("cookie", `CF_Authorization=${await worker.jwtFor(as)}`);
+    }
+
+    return headers;
+  };
+
+  const call = async (
+    site: string,
+    path: string,
+    options: Call = {}
+  ): Promise<Result> => {
+    const headers = await browserHeaders(site, options.as);
+
+    if (options.body !== undefined) {
+      headers.set("content-type", "application/json");
+    }
+
+    const res = await fetch(`${worker.origin}/_yoyou/api${path}`, {
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+      headers,
+      method: options.method ?? "GET",
+    });
+
+    const text = await res.text();
+
+    return {
+      body: text === "" ? null : decodeJsonText(text),
+      status: res.status,
+    };
+  };
+
+  const statusOf = async (site: string, path: string, options: Call = {}) => {
+    const result = await call(site, path, options);
+
+    return result.status;
+  };
+
+  const connect = async (
+    site: string,
+    path: string,
+    as?: string,
+    origin?: string
+  ) => {
+    const headers = await browserHeaders(site, as, origin);
+
+    const query = new URLSearchParams({
+      __headers: JSON.stringify(Object.fromEntries(headers)),
+    });
+
+    return openClient(
+      `${worker.origin.replace(/^http/u, "ws")}/_yoyou/api${path}?${query.toString()}`
+    );
+  };
+
+  const createPost = async (site: string) => {
+    const created = await call(site, "/db/posts", {
+      as: OWNER,
+      body: { title: "hello" },
+      method: "POST",
+    });
+
+    return Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
+      created.body
+    ).id;
+  };
+
+  /** 繋がるかだけを確かめる（繋がったら閉じる）。 */
+  const canConnect = async (
+    site: string,
+    path: string,
+    as?: string,
+    origin?: string
+  ) => {
+    const client = await connect(site, path, as, origin);
+    const ok = await client.opened;
+
+    if (ok) {
+      await client.close();
+    }
+
+    return ok;
+  };
+
+  /** ルームに入って welcome を受け取る。 */
+  const enter = async (site: string, room: string, as?: string) => {
+    const client = await connect(site, `/rooms/${room}`, as);
+    const welcome = await client.next(Welcome);
+
+    return { client, welcome };
+  };
+
+  describe("Data warehouse", () => {
+    it("置いて・読んで・一覧して・消せる（招待された viewer も書ける）", async () => {
+      const site = await seedSite("invited", {
+        [EDITOR]: "editor",
+        [VIEWER]: "viewer",
+      });
+
+      const put = await call(site, "/warehouse/config:theme", {
+        as: EDITOR,
+        body: { color: "teal", size: 3 },
+        method: "PUT",
+      });
+
+      await call(site, "/warehouse/title", {
+        as: VIEWER,
+        body: "ランチ投票",
+        method: "PUT",
+      });
+
+      const got = await call(site, "/warehouse/config:theme", { as: VIEWER });
+      const listed = await call(site, "/warehouse", { as: OWNER });
+
+      expect({ put: put.status, value: valueOf(got) }).toStrictEqual({
+        put: 200,
+        value: { color: "teal", size: 3 },
+      });
+      expect(keysOf(listed)).toStrictEqual({
+        cursor: null,
+        keys: ["config:theme", "title"],
+      });
+
+      const removed = await call(site, "/warehouse/title", {
+        as: EDITOR,
+        method: "DELETE",
+      });
+
+      expect(removed.body).toStrictEqual({ deleted: true, key: "title" });
+
+      const afterDelete = await Promise.all([
+        statusOf(site, "/warehouse/title", { as: EDITOR }),
+        statusOf(site, "/warehouse/title", { as: EDITOR, method: "DELETE" }),
+      ]);
+
+      expect(afterDelete).toStrictEqual([404, 404]);
+    });
+
+    it("prefix で絞り、cursor でページ送りできる", async () => {
+      const site = await seedSite("private");
+
+      await Promise.all(
+        ["votes:a", "votes:b", "votes:c", "other"].map(
+          async (key) =>
+            await call(site, `/warehouse/${key}`, {
+              as: OWNER,
+              body: 1,
+              method: "PUT",
+            })
+        )
+      );
+
+      const first = await call(site, "/warehouse?prefix=votes:&limit=2", {
+        as: OWNER,
+      });
+
+      const second = await call(
+        site,
+        "/warehouse?prefix=votes:&limit=2&cursor=votes:b",
+        { as: OWNER }
+      );
+
+      expect(keysOf(first)).toStrictEqual({
+        cursor: "votes:b",
+        keys: ["votes:a", "votes:b"],
+      });
+      expect(keysOf(second)).toStrictEqual({ cursor: null, keys: ["votes:c"] });
+    });
+
+    it("同時の加算を取りこぼさない", async () => {
+      const site = await seedSite("public");
+
+      const statuses = await Promise.all(
+        Array.from(
+          { length: 20 },
+          async () =>
+            await statusOf(site, "/warehouse/votes:pizza/increment", {
+              as: VIEWER,
+              method: "POST",
+            })
+        )
+      );
+
+      const got = await call(site, "/warehouse/votes:pizza");
+
+      expect(statuses).toStrictEqual(Array.from({ length: 20 }, () => 200));
+      expect(valueOf(got)).toBe(20);
+
+      const down = await call(site, "/warehouse/votes:pizza/increment", {
+        as: VIEWER,
+        body: { by: -5 },
+        method: "POST",
+      });
+
+      expect(valueOf(down)).toBe(15);
+    });
+
+    it("数値でない値は加算できない（409）", async () => {
+      const site = await seedSite("public");
+
+      await call(site, "/warehouse/label", {
+        as: VIEWER,
+        body: "text",
+        method: "PUT",
+      });
+
+      await expect(
+        statusOf(site, "/warehouse/label/increment", {
+          as: VIEWER,
+          method: "POST",
+        })
+      ).resolves.toBe(409);
+    });
+
+    it("public のサイトは匿名でも読めるが、書けない（401）", async () => {
+      const site = await seedSite("public");
+
+      await call(site, "/warehouse/greeting", {
+        as: VIEWER,
+        body: "hi",
+        method: "PUT",
+      });
+
+      const statuses = await Promise.all([
+        statusOf(site, "/warehouse/greeting"),
+        statusOf(site, "/warehouse/greeting", { body: "x", method: "PUT" }),
+        statusOf(site, "/warehouse/greeting/increment", { method: "POST" }),
+        statusOf(site, "/warehouse/greeting", { method: "DELETE" }),
+      ]);
+
+      expect(statuses).toStrictEqual([200, 401, 401, 401]);
+    });
+
+    it("招待されていない人は 404、サイトが違えば同じキーでも別の値", async () => {
+      const invited = await seedSite("invited", { [VIEWER]: "viewer" });
+      const other = await seedSite("public");
+
+      await call(invited, "/warehouse/shared", {
+        as: VIEWER,
+        body: "invited",
+        method: "PUT",
+      });
+
+      const hidden = await Promise.all([
+        statusOf(invited, "/warehouse/shared", { as: STRANGER }),
+        statusOf(invited, "/warehouse"),
+        statusOf(other, "/warehouse/shared"),
+      ]);
+
+      expect(hidden).toStrictEqual([404, 404, 404]);
+
+      await call(other, "/warehouse/shared", {
+        as: STRANGER,
+        body: "other",
+        method: "PUT",
+      });
+
+      const fromInvited = await call(invited, "/warehouse/shared", {
+        as: VIEWER,
+      });
+
+      expect(valueOf(fromInvited)).toBe("invited");
+    });
+
+    it("キーの形・値の大きさ・加算の本文を確かめる", async () => {
+      const site = await seedSite("private");
+
+      const statuses = await Promise.all([
+        statusOf(site, "/warehouse/has%20space", {
+          as: OWNER,
+          body: 1,
+          method: "PUT",
+        }),
+        statusOf(site, "/warehouse/big", {
+          as: OWNER,
+          body: "x".repeat(130 * 1024),
+          method: "PUT",
+        }),
+        statusOf(site, "/warehouse/n/increment", {
+          as: OWNER,
+          body: { by: "1" },
+          method: "POST",
+        }),
+      ]);
+
+      expect(statuses).toStrictEqual([400, 413, 400]);
+    });
+  });
+
+  describe("WebSocket のルーム", () => {
+    it("参加すると自分と他の参加者が届き、他の参加者には join が届く", async () => {
+      const site = await seedSite("invited", {
+        [EDITOR]: "editor",
+        [VIEWER]: "viewer",
+      });
+
+      await worker.sql([
+        {
+          params: [site, VIEWER, "ビューア", new Date().toISOString()],
+          sql: "INSERT INTO profiles (site, email, display_name, updated_at) VALUES (?, ?, ?, ?)",
+        },
+      ]);
+
+      const alice = await enter(site, "lobby", VIEWER);
+      const bob = await enter(site, "lobby", EDITOR);
+      const joined = await alice.client.next(Join);
+
+      expect(alice.welcome).toMatchObject({
+        canSend: true,
+        peers: [],
+        self: { displayName: "ビューア", email: VIEWER },
+      });
+      // invited のサイトでは参加者どうしのメールアドレスが見える。
+      expect(bob.welcome.peers).toStrictEqual([alice.welcome.self]);
+      expect(joined.peer).toStrictEqual(bob.welcome.self);
+
+      await alice.client.close();
+      await bob.client.close();
+    });
+
+    it("メッセージは送り主を付けて届き、to で宛先を絞れ、抜けると leave が届く", async () => {
+      const site = await seedSite("invited", {
+        [EDITOR]: "editor",
+        [VIEWER]: "viewer",
+      });
+
+      const alice = await enter(site, "lobby", VIEWER);
+      const bob = await enter(site, "lobby", EDITOR);
+
+      await alice.client.next(Join);
+
+      alice.client.send({ data: { x: 10, y: 20 }, type: "message" });
+
+      const received = await bob.client.next(Message);
+
+      expect(received).toStrictEqual({
+        data: { x: 10, y: 20 },
+        from: alice.welcome.self,
+        type: "message",
+      });
+
+      bob.client.send({
+        data: "hi alice",
+        to: alice.welcome.self.id,
+        type: "message",
+      });
+
+      const direct = await alice.client.next(Message);
+
+      expect(direct.data).toBe("hi alice");
+
+      // ping は Durable Object を起こさずに返る。
+      alice.client.send({ type: "ping" });
+      await alice.client.next(Pong);
+
+      await bob.client.close();
+
+      const left = await alice.client.next(Leave);
+
+      expect(left.peer.id).toBe(bob.welcome.self.id);
+
+      await alice.client.close();
+    });
+
+    it("public のサイトは匿名でも参加して受け取れるが、送れない。他人のメールアドレスは見えない", async () => {
+      const site = await seedSite("public");
+
+      const member = await enter(site, "cursor", VIEWER);
+      const anonymous = await enter(site, "cursor");
+
+      await member.client.next(Join);
+      member.client.send({ data: "hello", type: "message" });
+
+      const received = await anonymous.client.next(Message);
+
+      expect({
+        canSend: anonymous.welcome.canSend,
+        fromEmail: received.from.email,
+        peerEmails: anonymous.welcome.peers.map((peer) => peer.email),
+        selfEmail: anonymous.welcome.self.email,
+      }).toStrictEqual({
+        canSend: false,
+        fromEmail: null,
+        peerEmails: [null],
+        selfEmail: null,
+      });
+      // 自分のメールアドレスは見える。
+      expect(member.welcome.self.email).toBe(VIEWER);
+
+      anonymous.client.send({ data: "spam", type: "message" });
+
+      const readOnly = await anonymous.client.next(ErrorMessage);
+
+      anonymous.client.sendText("not json");
+
+      const bad = await anonymous.client.next(ErrorMessage);
+
+      expect([readOnly.error, bad.error]).toStrictEqual([
+        "ReadOnly",
+        "BadMessage",
+      ]);
+
+      await anonymous.client.close();
+      await member.client.close();
+    });
+
+    it("招待されていない人・匿名・別オリジンからは繋がらない", async () => {
+      const site = await seedSite("invited", { [VIEWER]: "viewer" });
+
+      const results = await Promise.all([
+        canConnect(site, "/rooms/lobby", STRANGER),
+        canConnect(site, "/rooms/lobby"),
+        canConnect(
+          site,
+          "/rooms/lobby",
+          VIEWER,
+          `https://evil.${TEST_BASE_DOMAIN}`
+        ),
+        canConnect(site, "/rooms/lobby", VIEWER),
+      ]);
+
+      expect(results).toStrictEqual([false, false, false, true]);
+    });
+
+    it("1 人が 1 ルームに張れる接続には上限があり、超えると理由を送って閉じる", async () => {
+      const site = await seedSite("public");
+
+      const tabs = await Promise.all(
+        Array.from(
+          { length: 10 },
+          async () => await enter(site, "busy", VIEWER)
+        )
+      );
+
+      const extra = await connect(site, "/rooms/busy", VIEWER);
+      const rejected = await extra.next(ErrorMessage);
+      // 別の人は入れる。
+      const other = await enter(site, "busy", EDITOR);
+
+      expect({
+        error: rejected.error,
+        otherPeers: other.welcome.peers.length,
+      }).toStrictEqual({ error: "TooManyConnections", otherPeers: 10 });
+
+      await Promise.all(
+        [...tabs, other].map(async ({ client }) => {
+          await client.close();
+        })
+      );
+    });
+
+    it("サイトが違えば同じ名前のルームでも混ざらない", async () => {
+      const first = await seedSite("public");
+      const second = await seedSite("public");
+
+      const a = await enter(first, "lobby", VIEWER);
+      const b = await enter(second, "lobby", EDITOR);
+
+      expect(b.welcome.peers).toStrictEqual([]);
+
+      a.client.send({ data: "only first", type: "message" });
+      b.client.send({ type: "ping" });
+
+      // b に届くのは自分の pong だけ（a のメッセージは来ない）。
+      await expect(b.client.next(Pong)).resolves.toStrictEqual({
+        type: "pong",
+      });
+
+      await a.client.close();
+      await b.client.close();
+    });
+  });
+
+  describe("Database の変更通知", () => {
+    it("コレクションを購読すると create / update / delete が届く", async () => {
+      const site = await seedSite("invited", { [VIEWER]: "viewer" });
+      const subscriber = await connect(site, "/db/posts", VIEWER);
+
+      await subscriber.next(Ready);
+
+      const id = await createPost(site);
+      const created = await subscriber.next(DocumentEvent);
+
+      await call(site, `/db/posts/${id}`, {
+        as: OWNER,
+        body: { votes: 1 },
+        method: "PATCH",
+      });
+
+      const updated = await subscriber.next(DocumentEvent);
+
+      await call(site, `/db/posts/${id}`, { as: OWNER, method: "DELETE" });
+
+      const deleted = await subscriber.next(DeleteEvent);
+
+      expect(created).toMatchObject({
+        collection: "posts",
+        document: { data: { title: "hello" }, id },
+        type: "create",
+      });
+      expect(updated).toMatchObject({
+        document: { data: { title: "hello", votes: 1 }, id },
+        type: "update",
+      });
+      expect(deleted).toMatchObject({
+        collection: "posts",
+        id,
+        type: "delete",
+      });
+
+      await subscriber.close();
+    });
+
+    it("PUT は新しい ID なら create、既存の置き換えなら update", async () => {
+      const site = await seedSite("private");
+      const subscriber = await connect(site, "/db/posts", OWNER);
+
+      await subscriber.next(Ready);
+
+      await call(site, "/db/posts/fixed", {
+        as: OWNER,
+        body: { n: 1 },
+        method: "PUT",
+      });
+
+      const created = await subscriber.next(DocumentEvent);
+
+      await call(site, "/db/posts/fixed", {
+        as: OWNER,
+        body: { n: 2 },
+        method: "PUT",
+      });
+
+      const replaced = await subscriber.next(DocumentEvent);
+
+      expect([created.type, replaced.type]).toStrictEqual(["create", "update"]);
+
+      await subscriber.close();
+    });
+
+    it("別のコレクションの変更は届かず、購読側からは送れない", async () => {
+      const site = await seedSite("private");
+      const subscriber = await connect(site, "/db/posts", OWNER);
+
+      await subscriber.next(Ready);
+
+      await call(site, "/db/other", {
+        as: OWNER,
+        body: { x: 1 },
+        method: "POST",
+      });
+
+      subscriber.send({ data: 1, type: "message" });
+
+      // 届くのは自分の送信へのエラーだけ（other の変更は来ない）。
+      const error = await subscriber.next(ErrorMessage);
+
+      expect(error.error).toBe("ReadOnly");
+
+      await subscriber.close();
+    });
+
+    it("購読もサイトの公開範囲で判定する", async () => {
+      const site = await seedSite("private");
+
+      const results = await Promise.all([
+        canConnect(site, "/db/posts", VIEWER),
+        canConnect(site, "/db/posts"),
+        canConnect(site, "/db/posts", OWNER),
+      ]);
+
+      expect(results).toStrictEqual([false, false, true]);
+    });
+  });
+});

@@ -1,6 +1,6 @@
 import { makeKeyStore } from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
@@ -18,8 +18,8 @@ import {
   TokenIdParam,
   VisibilityBody,
 } from "./domain";
-import { BadRequest, Forbidden, toErrorResponse } from "./errors";
-import { decode, readBody, readForm, respond } from "./http";
+import { Forbidden, toErrorResponse } from "./errors";
+import { decode, readBody, readForm, readOptionalBody, respond } from "./http";
 import { createPlatformApp, PLATFORM_BASE } from "./platform/routes";
 import { listAudit } from "./repo";
 import {
@@ -47,22 +47,6 @@ interface Env {
 type AppContext = Context<Env>;
 
 const health = Effect.succeed({ ok: true, service: "yoyou-api" } as const);
-
-/** 本文が空なら {} として、空でなければ JSON として schema で検証する（壊れていれば 400）。 */
-const readOptionalBody = <S extends Schema.Decoder<unknown>>(
-  c: AppContext,
-  schema: S
-) =>
-  Effect.gen(function* read() {
-    const text = yield* Effect.tryPromise({
-      catch: () => new BadRequest({ message: "本文を読めません" }),
-      try: async () => await c.req.text(),
-    });
-
-    return text.trim() === ""
-      ? yield* decode(schema)({})
-      : yield* decode(Schema.fromJsonString(schema))(text);
-  });
 
 const siteParam = (c: AppContext) => decode(SiteName)(c.req.param("site"));
 
@@ -294,7 +278,7 @@ export interface AppOptions {
 export const createApp = (options: AppOptions = {}) => {
   const app = new Hono<Env>();
 
-  // サイトのページから使うプラットフォーム API（DB / File / Identity）。
+  // サイトのページから使うプラットフォーム API（DB / File / AI / Warehouse / WebSocket / Identity）。
   // Host（<site>.<BASE_DOMAIN>）で呼び出し元サイトを、Access の JWT で閲覧者を決める。
   app.route(
     PLATFORM_BASE,

@@ -23,6 +23,12 @@ const toStatements = (sql: string): string[] =>
     .map((statement) => statement.trim())
     .filter((statement) => statement.length > 0);
 
+/** 全マイグレーションの文（ファイル名順）。 */
+export const migrationStatements = (): string[] =>
+  Object.keys(migrations)
+    .toSorted()
+    .flatMap((path) => toStatements(migrations[path] ?? ""));
+
 /** 外部キーの子から順に消す。 */
 const TABLES = [
   "db_documents",
@@ -60,6 +66,8 @@ export const startTestEnv = async (): Promise<TestEnv> => {
   const proxy = await getPlatformProxy<Pick<Bindings, "DB" | "SITES">>({
     configPath: "workers/api/wrangler.jsonc",
     persist: false,
+    // AI はリモートの Workers AI に繋ぎに行く（ログインが要る）ので、テストでは繋がない。
+    remoteBindings: false,
   });
 
   const env: Bindings = {
@@ -71,11 +79,7 @@ export const startTestEnv = async (): Promise<TestEnv> => {
   };
 
   // マイグレーションはファイル名順に、1 つの batch で順番どおり適用する。
-  const statements = Object.keys(migrations)
-    .toSorted()
-    .flatMap((path) => toStatements(migrations[path] ?? ""));
-
-  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
+  await env.DB.batch(migrationStatements().map((sql) => env.DB.prepare(sql)));
 
   return {
     dispose: async () => {

@@ -34,9 +34,12 @@ bun install
 
 Cloudflare 側に R2 バケット（`yoyou-sites`）と D1 データベース（`yoyou`）を作り、
 `workers/api/wrangler.jsonc` の `database_id` を自分の ID に差し替える。
-プラットフォーム API（サイトのページから使う DB / File / Identity）で閲覧者を同定するため、
-API Worker には Cloudflare Access のチームドメインと AUD（`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`）を与え、
-ルート `*.<BASE_DOMAIN>/_yoyou/api/*` を API Worker に向ける（[docs/PLATFORM.md](docs/PLATFORM.md)）。
+プラットフォーム API（サイトのページから使う DB / File / AI / Warehouse / WebSocket / Identity）で
+閲覧者を同定するため、API Worker には Cloudflare Access のチームドメインと AUD
+（`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`）を与え、ルート `*.<BASE_DOMAIN>/_yoyou/api/*` を API Worker に向ける
+（[docs/PLATFORM.md](docs/PLATFORM.md)）。AI は Workers AI（モデルは `AI_MODEL`）、Warehouse と WebSocket は
+Durable Objects を使う。どちらも `workers/api/wrangler.jsonc` に定義済みで、初回の `wrangler deploy` で作られる
+（AI を使わないなら `AI_MODEL` を空にする）。
 ドメインやアカウント ID などの個人値はコードに書かず、wrangler の設定と
 環境変数（`.env.example` 参照）で与える。シークレットは `wrangler secret` で入れ、
 リポジトリには絶対にコミットしない。

@@ -1,8 +1,11 @@
 import { Effect } from "effect";
+import type { Schema } from "effect";
 
 import { requireScope } from "./auth";
 import type { Role, Visibility } from "./domain";
 import { Conflict, Forbidden, NotFound } from "./errors";
+import type { Room } from "./objects/room";
+import type { Warehouse } from "./objects/warehouse";
 import {
   allocateRevision,
   auditStatement,
@@ -39,6 +42,58 @@ export interface Bindings {
   readonly ACCESS_TEAM_DOMAIN?: string;
   /** Access アプリケーションの AUD タグ（カンマ区切りで複数可）。 */
   readonly ACCESS_AUD?: string;
+  /** AI: Workers AI のバインディング。無ければ AI は 503。 */
+  readonly AI?: AiBinding;
+  /** AI: 使うモデル（例: @cf/meta/llama-3.3-70b-instruct-fp8-fast）。空なら AI は 503。 */
+  readonly AI_MODEL?: string;
+  /** AI: 1 回の応答の最大トークン数の上限（既定 1024）。 */
+  readonly AI_MAX_TOKENS?: string;
+  /** AI: 経由させる AI Gateway の ID（任意。キャッシュ・ログ・アカウント単位の上限に使う）。 */
+  readonly AI_GATEWAY_ID?: string;
+  /** AI: 閲覧者ごとの呼び出し回数の上限（Rate Limiting バインディング）。無ければ回数は数えない。 */
+  readonly AI_RATE_LIMIT?: RateLimiter;
+  /** WebSocket: ルームの Durable Object。無ければ WebSocket は 503。 */
+  readonly ROOMS?: DurableObjectNamespace<Room>;
+  /** Data warehouse: サイトごとのキー・バリューの Durable Object。無ければ 503。 */
+  readonly WAREHOUSE?: DurableObjectNamespace<Warehouse>;
+}
+
+/** Workers AI に渡す会話の 1 発言。 */
+interface AiMessage {
+  readonly role: "assistant" | "system" | "user";
+  readonly content: string;
+}
+
+/** Workers AI に渡す入力（キー名は Workers AI の API のまま）。 */
+export interface AiInputs {
+  readonly messages: readonly AiMessage[];
+  readonly max_tokens: number;
+  readonly stream: boolean;
+  readonly temperature?: number;
+}
+
+export interface AiRunOptions {
+  /** AI Gateway を通すときの Gateway の ID。 */
+  readonly gateway?: { readonly id: string };
+}
+
+/** Workers AI の応答。JSON（形はモデルごとに違う）か、stream のときの SSE。 */
+export type AiOutput =
+  | ReadableStream<Uint8Array>
+  | Readonly<Record<string, Schema.Json>>;
+
+/** Workers AI のバインディングのうち使う部分（テストで差し替えられるよう最小限にする）。 */
+export interface AiBinding {
+  run: (
+    model: string,
+    inputs: AiInputs,
+    options: AiRunOptions
+  ) => Promise<AiOutput>;
+}
+
+/** Workers の Rate Limiting バインディング。 */
+export interface RateLimiter {
+  limit: (options: { key: string }) => Promise<{ success: boolean }>;
 }
 
 /** 1 リクエスト分の実行文脈。 */

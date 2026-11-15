@@ -9,7 +9,7 @@
       "project": ["src/**/*.ts"]
     },
     "workers/api": {
-      "entry": ["scripts/*.ts"],
+      "entry": ["scripts/*.ts", "src/testing/worker.ts"],
       "project": ["src/**/*.ts", "scripts/**/*.ts"]
     },
     "workers/delivery": {

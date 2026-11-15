@@ -7,20 +7,22 @@
  * 応答は Cross-Origin-Resource-Policy: same-origin で、別サイトのページへの埋め込みも拒む。
  */
 import type { KeyStore } from "@yoyou/access";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { Forbidden } from "../errors";
+import { BadRequest, Forbidden } from "../errors";
 import {
   decode,
   errorResponse,
   readBody,
   readForm,
+  readOptionalBody,
   respond,
   respondRaw,
 } from "../http";
 import type { Bindings } from "../sites";
+import { chat, checkChatLength, parseChat } from "./ai";
 import {
   CollectionName,
   createDocument,
@@ -44,8 +46,25 @@ import {
 } from "./files";
 import { getIdentity, ProfileBody, putProfile } from "./identity";
 import { ListParams, QueryBody } from "./query";
-import { resolveAccess } from "./viewer";
+import {
+  connectRoom,
+  isWebSocketUpgrade,
+  publishDbEvent,
+  RoomName,
+} from "./realtime";
+import type { DbEvent } from "./realtime";
+import { requireWrite, resolveAccess } from "./viewer";
 import type { PlatformContext } from "./viewer";
+import {
+  deleteEntry,
+  getEntry,
+  IncrementBody,
+  incrementEntry,
+  listEntries,
+  putEntry,
+  WarehouseKey,
+  WarehouseListParams,
+} from "./warehouse";
 
 export const PLATFORM_BASE = "/_yoyou/api";
 
@@ -64,12 +83,13 @@ export interface PlatformOptions {
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
- * 別オリジンからの書き込みか。ブラウザは書き込みのメソッドに Origin を必ず付けるので、
- * 自分のオリジン以外（同じ親ドメインの別サイトを含む）なら拒む。ヘッダが無いのは
- * ブラウザ以外のクライアント（Cookie を盗まれない限り CSRF にならない）なので通す。
+ * 別オリジンからの書き込み・WebSocket の接続か。ブラウザは書き込みのメソッドと WebSocket の
+ * ハンドシェイクに Origin を必ず付けるので、自分のオリジン以外（同じ親ドメインの別サイトを含む）
+ * なら拒む（WebSocket は GET だが、Cookie 付きで繋がれると別サイトから送受信できてしまう）。
+ * ヘッダが無いのはブラウザ以外のクライアント（Cookie を盗まれない限り CSRF にならない）なので通す。
  */
 export const isCrossOriginWrite = (request: Request): boolean => {
-  if (SAFE_METHODS.has(request.method)) {
+  if (SAFE_METHODS.has(request.method) && !isWebSocketUpgrade(request)) {
     return false;
   }
 
@@ -121,25 +141,85 @@ const registerIdentityRoutes = (app: Hono<PlatformEnv>) => {
   );
 };
 
+/**
+ * 応答のあとに走らせる（Database の変更通知）。ExecutionContext が無い環境（テストの
+ * app.request）ではそのまま走らせっぱなしにする。
+ */
+const defer = (c: PlatformAppContext, effect: Effect.Effect<void>): void => {
+  const task = Effect.runPromise(effect);
+
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    // ExecutionContext が無い。
+  }
+};
+
+/** 書き込みが成功したら、そのコレクションの購読者に知らせる。 */
+const notifying =
+  <A>(
+    c: PlatformAppContext,
+    collection: string,
+    toEvent: (result: A) => DbEvent
+  ) =>
+  <E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          defer(
+            c,
+            publishDbEvent(
+              c.env,
+              ctxOf(c).access.site,
+              collection,
+              toEvent(result)
+            )
+          );
+        })
+      )
+    );
+
+interface WrittenDocument {
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** PUT は作ったのか置き換えたのかを返さないので、作成日時と更新日時が同じなら作成とみなす。 */
+const putEvent = (document: WrittenDocument): DbEvent => ({
+  document,
+  type: document.createdAt === document.updatedAt ? "create" : "update",
+});
+
 const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
   app.get("/db", async (c) => await respond(c, listCollections(ctxOf(c))));
 
   // 一覧（作成順。?order=desc で新しい順、?limit= / ?offset= でページ送り）。
-  app.get(
-    "/db/:collection",
-    async (c) =>
-      await respond(
-        c,
-        Effect.gen(function* run() {
-          const collection = yield* collectionParam(c);
-          const params = yield* decode(ListParams)(c.req.query());
+  // WebSocket にアップグレードすると、そのコレクションの変更通知を購読する。
+  app.get("/db/:collection", async (c) =>
+    isWebSocketUpgrade(c.req.raw)
+      ? await respondRaw(
+          c,
+          collectionParam(c).pipe(
+            Effect.flatMap((collection) =>
+              connectRoom(ctxOf(c), c.req.raw, "db", collection)
+            )
+          )
+        )
+      : await respond(
+          c,
+          Effect.gen(function* run() {
+            const collection = yield* collectionParam(c);
+            const params = yield* decode(ListParams)(c.req.query());
 
-          return yield* queryDocuments(ctxOf(c), collection, {
-            ...params,
-            orderBy: { direction: params.order ?? "asc", field: "$createdAt" },
-          });
-        })
-      )
+            return yield* queryDocuments(ctxOf(c), collection, {
+              ...params,
+              orderBy: {
+                direction: params.order ?? "asc",
+                field: "$createdAt",
+              },
+            });
+          })
+        )
   );
 
   app.post(
@@ -151,7 +231,12 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
           const collection = yield* collectionParam(c);
           const data = yield* readBody(c, DocumentData);
 
-          return yield* createDocument(ctxOf(c), collection, data);
+          return yield* createDocument(ctxOf(c), collection, data).pipe(
+            notifying(c, collection, (document) => ({
+              document,
+              type: "create",
+            }))
+          );
         }),
         201
       )
@@ -194,7 +279,9 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
           const { collection, id } = yield* documentParams(c);
           const data = yield* readBody(c, DocumentData);
 
-          return yield* setDocument(ctxOf(c), collection, id, data);
+          return yield* setDocument(ctxOf(c), collection, id, data).pipe(
+            notifying(c, collection, putEvent)
+          );
         })
       )
   );
@@ -208,7 +295,12 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
           const { collection, id } = yield* documentParams(c);
           const patch = yield* readBody(c, DocumentData);
 
-          return yield* patchDocument(ctxOf(c), collection, id, patch);
+          return yield* patchDocument(ctxOf(c), collection, id, patch).pipe(
+            notifying(c, collection, (document) => ({
+              document,
+              type: "update",
+            }))
+          );
         })
       )
   );
@@ -220,7 +312,13 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         documentParams(c).pipe(
           Effect.flatMap(({ collection, id }) =>
-            deleteDocument(ctxOf(c), collection, id)
+            deleteDocument(ctxOf(c), collection, id).pipe(
+              notifying(c, collection, () => ({
+                deletedAt: ctxOf(c).now,
+                id,
+                type: "delete",
+              }))
+            )
           )
         )
       )
@@ -279,6 +377,121 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
   );
 };
 
+const registerAiRoutes = (app: Hono<PlatformEnv>) => {
+  // 本文は { messages, maxTokens?, temperature?, stream? }。
+  // 匿名なら本文を読む前に 401 にする（読むだけでも Worker のメモリを使わせない）。
+  app.post(
+    "/ai/chat",
+    async (c) =>
+      await respondRaw(
+        c,
+        requireWrite(ctxOf(c).access).pipe(
+          Effect.andThen(checkChatLength(c.req.header("Content-Length"))),
+          Effect.andThen(
+            Effect.tryPromise({
+              catch: () => new BadRequest({ message: "本文を読めません" }),
+              try: async () => await c.req.text(),
+            })
+          ),
+          Effect.flatMap(parseChat),
+          Effect.flatMap((body) => chat(ctxOf(c), body))
+        )
+      )
+  );
+};
+
+const keyParam = (c: PlatformAppContext) =>
+  decode(WarehouseKey)(c.req.param("key"));
+
+const registerWarehouseRoutes = (app: Hono<PlatformEnv>) => {
+  app.get(
+    "/warehouse",
+    async (c) =>
+      await respond(
+        c,
+        decode(WarehouseListParams)(c.req.query()).pipe(
+          Effect.flatMap((params) => listEntries(ctxOf(c), params))
+        )
+      )
+  );
+
+  app.get(
+    "/warehouse/:key",
+    async (c) =>
+      await respond(
+        c,
+        keyParam(c).pipe(Effect.flatMap((key) => getEntry(ctxOf(c), key)))
+      )
+  );
+
+  // 本文の JSON がそのまま値になる（オブジェクトでも数値でも文字列でもよい）。
+  app.put(
+    "/warehouse/:key",
+    async (c) =>
+      await respond(
+        c,
+        Effect.gen(function* run() {
+          const key = yield* keyParam(c);
+
+          yield* requireWrite(ctxOf(c).access);
+
+          const value = yield* readBody(c, Schema.Json);
+
+          return yield* putEntry(ctxOf(c), key, value);
+        })
+      )
+  );
+
+  // 加算: 本文は { by?: number }（省略で 1）。空の本文でもよい。
+  app.post(
+    "/warehouse/:key/increment",
+    async (c) =>
+      await respond(
+        c,
+        Effect.gen(function* run() {
+          const key = yield* keyParam(c);
+
+          yield* requireWrite(ctxOf(c).access);
+
+          const body = yield* readOptionalBody(c, IncrementBody);
+
+          return yield* incrementEntry(ctxOf(c), key, body.by ?? 1);
+        })
+      )
+  );
+
+  app.delete(
+    "/warehouse/:key",
+    async (c) =>
+      await respond(
+        c,
+        keyParam(c).pipe(Effect.flatMap((key) => deleteEntry(ctxOf(c), key)))
+      )
+  );
+};
+
+const registerRoomRoutes = (app: Hono<PlatformEnv>) => {
+  // WebSocket のルーム。new WebSocket("/_yoyou/api/rooms/<name>") で繋ぐ。
+  app.get(
+    "/rooms/:room",
+    async (c) =>
+      await respondRaw(
+        c,
+        Effect.gen(function* run() {
+          const room = yield* decode(RoomName)(c.req.param("room"));
+
+          if (!isWebSocketUpgrade(c.req.raw)) {
+            return yield* new BadRequest({
+              message: "WebSocket で接続してください（Upgrade: websocket）",
+            });
+          }
+
+          return yield* connectRoom(ctxOf(c), c.req.raw, "room", room);
+        })
+      )
+  );
+};
+
 /**
  * 別オリジンからの書き込みを断り、呼び出し元サイトと閲覧者を解決する。
  * 失敗（403 / 404 など）はそのまま応答にする。
@@ -316,9 +529,9 @@ export const createPlatformApp = (options: PlatformOptions) => {
     );
 
     if (result._tag === "Failure") {
-      const { body, status } = errorResponse(result.failure);
+      const { body, headers, status } = errorResponse(result.failure);
 
-      c.res = c.json(body, status);
+      c.res = c.json(body, status, headers);
     } else {
       c.set("platform", result.success);
       await next();
@@ -332,6 +545,9 @@ export const createPlatformApp = (options: PlatformOptions) => {
   registerIdentityRoutes(app);
   registerDatabaseRoutes(app);
   registerFileRoutes(app);
+  registerAiRoutes(app);
+  registerWarehouseRoutes(app);
+  registerRoomRoutes(app);
 
   return app;
 };

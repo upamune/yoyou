@@ -27,7 +27,7 @@ export const ProfileBody = Schema.Struct({
   ),
 });
 
-const findDisplayName = (db: D1Database, site: string, email: string) =>
+export const findDisplayName = (db: D1Database, site: string, email: string) =>
   d1(
     "profiles.find",
     async () =>

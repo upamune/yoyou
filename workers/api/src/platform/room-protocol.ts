@@ -1,0 +1,319 @@
+/**
+ * WebSocket のルームのやりとり（どのメッセージを誰に届けるか）。
+ *
+ * Durable Object（objects/room.ts）からは「受け取ったものを渡し、返ってきた配送先に送る」だけにして、
+ * 判断はここの純粋な関数に寄せる（workerd を立てずに単体テストできるように）。
+ *
+ * ルームは 2 種類ある。
+ * - room: サイトのページどうしが自由にメッセージを送り合う（カーソル共有・チャットなど）。
+ *   参加と退出を全員に知らせる
+ * - db: Database のコレクションの変更通知（create / update / delete）を受け取るだけ。
+ *   クライアントからは送れない
+ */
+import { Option, Schema } from "effect";
+
+/** ルームに参加している 1 接続。id は接続ごとに振る推測できない値。 */
+const Peer = Schema.Struct({
+  displayName: Schema.NullOr(Schema.String),
+  email: Schema.NullOr(Schema.String),
+  id: Schema.String,
+});
+
+export type PeerValue = typeof Peer.Type;
+
+/**
+ * 接続に付けて保存する情報（Durable Object のハイバネーションをまたいで残る）。
+ * API Worker が閲覧者を確かめてから作り、Durable Object はこれをそのまま信じる。
+ */
+export const Attachment = Schema.Struct({
+  /** 送信できるか（ログインしている閲覧者だけ。public のサイトの匿名は受信だけ）。 */
+  canSend: Schema.Boolean,
+  /** この時刻（エポックミリ秒）を過ぎた接続は閉じる（再接続で閲覧者を確かめ直させる）。 */
+  expiresAt: Schema.Finite,
+  kind: Schema.Literals(["room", "db"]),
+  peer: Peer,
+  /**
+   * 他の参加者にメールアドレスを見せるか。public のサイトでは匿名の参加者に
+   * ログインした人のメールアドレスが漏れるので見せない（DB が書き手を返さないのと同じ）。
+   */
+  showEmails: Schema.Boolean,
+  /**
+   * 接続数を数える単位（メールアドレス、匿名なら接続元の IP）。他の参加者には見せない。
+   * 1 人で接続を埋めてルームを使えなくさせないために使う。
+   */
+  viewer: Schema.String,
+});
+
+export type AttachmentValue = typeof Attachment.Type;
+
+export const AttachmentJson = Schema.fromJsonString(Attachment);
+
+/** 1 メッセージの上限（UTF-8 のバイト数）。 */
+export const MAX_MESSAGE_BYTES = 64 * 1024;
+
+/**
+ * 1 ルームの同時接続数の上限。room は参加・退出を全員に配るので小さく、
+ * db（変更通知を配るだけ）は大きくする。
+ */
+export const MAX_PEERS: Readonly<Record<AttachmentValue["kind"], number>> = {
+  db: 1000,
+  room: 100,
+};
+
+/** 1 人（匿名は 1 つの IP）が 1 ルームに張れる接続数の上限（タブを複数開く程度は許す）。 */
+export const MAX_CONNECTIONS_PER_VIEWER = 10;
+
+/** 接続の寿命。過ぎたら CLOSE_EXPIRED で閉じ、クライアントの再接続で閲覧者を確かめ直す。 */
+export const CONNECTION_TTL_MS = 60 * 60 * 1000;
+
+/** 寿命が来て閉じるときの close コード（再接続してよい）。 */
+export const CLOSE_EXPIRED = 4001;
+
+export const isExpired = (attachment: AttachmentValue, now: number): boolean =>
+  attachment.expiresAt <= now;
+
+/** 参加させてよいか。断るならその理由（error の種類）。 */
+export const admit = (
+  joining: AttachmentValue,
+  peers: readonly AttachmentValue[]
+): "RoomFull" | "TooManyConnections" | null => {
+  if (peers.length >= MAX_PEERS[joining.kind]) {
+    return "RoomFull";
+  }
+
+  const mine = peers.filter((peer) => peer.viewer === joining.viewer).length;
+
+  return mine >= MAX_CONNECTIONS_PER_VIEWER ? "TooManyConnections" : null;
+};
+
+/** 接続ごとの送信の上限（トークンバケット）: 1 秒に RATE 通、瞬間的には BURST 通まで。 */
+export const RATE_PER_SECOND = 25;
+export const BURST = 50;
+
+/** ハイバネーション中でも Durable Object を起こさずに返す ping / pong。 */
+export const PING = '{"type":"ping"}';
+export const PONG = '{"type":"pong"}';
+
+const ClientMessage = Schema.Union([
+  Schema.Struct({
+    data: Schema.Json,
+    /** 宛先の参加者の id。省略すると自分以外の全員。 */
+    to: Schema.optionalKey(Schema.String),
+    type: Schema.Literal("message"),
+  }),
+  Schema.Struct({ type: Schema.Literal("ping") }),
+]);
+
+const decodeClientMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ClientMessage)
+);
+
+/** 送り先と送る本文（JSON 文字列）。 */
+export interface Delivery {
+  readonly to: string;
+  readonly payload: string;
+}
+
+type ErrorCode =
+  | "BadMessage"
+  | "RateLimited"
+  | "ReadOnly"
+  | "RoomFull"
+  | "TooLarge"
+  | "TooManyConnections";
+
+const errorPayload = (error: ErrorCode, message: string): string =>
+  JSON.stringify({ error, message, type: "error" });
+
+/** viewer に見せる形の参加者。自分自身か showEmails のときだけメールアドレスを出す。 */
+export const peerFor = (
+  viewer: AttachmentValue,
+  subject: AttachmentValue
+): PeerValue => ({
+  displayName: subject.peer.displayName,
+  email:
+    viewer.showEmails || viewer.peer.id === subject.peer.id
+      ? subject.peer.email
+      : null,
+  id: subject.peer.id,
+});
+
+const others = (
+  self: AttachmentValue,
+  peers: readonly AttachmentValue[]
+): readonly AttachmentValue[] =>
+  peers.filter((peer) => peer.peer.id !== self.peer.id);
+
+/**
+ * 参加したときの配送。本人には自分と他の参加者の一覧（welcome）、他の参加者には join。
+ * db のルームは参加者を知らせず、本人に ready だけを返す。
+ */
+export const onJoin = (
+  joined: AttachmentValue,
+  peers: readonly AttachmentValue[]
+): readonly Delivery[] => {
+  if (joined.kind === "db") {
+    return [{ payload: JSON.stringify({ type: "ready" }), to: joined.peer.id }];
+  }
+
+  const rest = others(joined, peers);
+
+  return [
+    {
+      payload: JSON.stringify({
+        canSend: joined.canSend,
+        peers: rest.map((peer) => peerFor(joined, peer)),
+        self: peerFor(joined, joined),
+        type: "welcome",
+      }),
+      to: joined.peer.id,
+    },
+    ...rest.map((peer) => ({
+      payload: JSON.stringify({ peer: peerFor(peer, joined), type: "join" }),
+      to: peer.peer.id,
+    })),
+  ];
+};
+
+/** 抜けたときの配送（残っている参加者に leave）。 */
+export const onLeave = (
+  left: AttachmentValue,
+  peers: readonly AttachmentValue[]
+): readonly Delivery[] =>
+  left.kind === "db"
+    ? []
+    : others(left, peers).map((peer) => ({
+        payload: JSON.stringify({ peer: peerFor(peer, left), type: "leave" }),
+        to: peer.peer.id,
+      }));
+
+const byteLength = (text: string): number =>
+  new TextEncoder().encode(text).byteLength;
+
+const replyError = (
+  sender: AttachmentValue,
+  error: ErrorCode,
+  message: string
+): readonly Delivery[] => [
+  { payload: errorPayload(error, message), to: sender.peer.id },
+];
+
+/**
+ * クライアントから届いたメッセージの配送。テキストの JSON だけを受け付け、
+ * 送り主（from）はサーバーが付ける（なりすませない）。
+ */
+export const onMessage = (
+  sender: AttachmentValue,
+  raw: string | ArrayBuffer,
+  peers: readonly AttachmentValue[]
+): readonly Delivery[] => {
+  if (raw instanceof ArrayBuffer) {
+    return replyError(sender, "BadMessage", "JSON のテキストだけを送れます");
+  }
+
+  if (byteLength(raw) > MAX_MESSAGE_BYTES) {
+    return replyError(
+      sender,
+      "TooLarge",
+      `メッセージは ${MAX_MESSAGE_BYTES} バイトまで`
+    );
+  }
+
+  const message = Option.getOrNull(decodeClientMessage(raw));
+
+  if (message === null) {
+    return replyError(
+      sender,
+      "BadMessage",
+      '{ "type": "message", "data": ..., "to"?: "<peer id>" } の形で送ってください'
+    );
+  }
+
+  if (message.type === "ping") {
+    return [{ payload: PONG, to: sender.peer.id }];
+  }
+
+  if (sender.kind === "db" || !sender.canSend) {
+    return replyError(
+      sender,
+      "ReadOnly",
+      sender.kind === "db"
+        ? "変更通知のルームには送れません"
+        : "送信にはログインが必要です（/_yoyou/login）"
+    );
+  }
+
+  const targets = others(sender, peers).filter(
+    (peer) => message.to === undefined || peer.peer.id === message.to
+  );
+
+  return targets.map((peer) => ({
+    payload: JSON.stringify({
+      data: message.data,
+      from: peerFor(peer, sender),
+      type: "message",
+    }),
+    to: peer.peer.id,
+  }));
+};
+
+/** 送信の残り回数。接続ごとにメモリに持つ（ハイバネーションで消えたら満タンからやり直す）。 */
+export interface Bucket {
+  readonly tokens: number;
+  readonly updatedAt: number;
+  /** 直近で上限を超えたことを本人に知らせ済みか（超えるたびにエラーを返して増幅しない）。 */
+  readonly warned: boolean;
+}
+
+export const fullBucket = (now: number): Bucket => ({
+  tokens: BURST,
+  updatedAt: now,
+  warned: false,
+});
+
+/** 1 通ぶん使う。足りなければ ok: false（notify は初めて超えたときだけ true）。 */
+/** takeToken の結果。 */
+export interface Taken {
+  readonly bucket: Bucket;
+  readonly ok: boolean;
+  /** 上限を超えたことを本人に知らせるか（超えた最初の 1 回だけ）。 */
+  readonly notify: boolean;
+}
+
+export const takeToken = (bucket: Bucket, now: number): Taken => {
+  const refilled = Math.min(
+    BURST,
+    bucket.tokens + ((now - bucket.updatedAt) / 1000) * RATE_PER_SECOND
+  );
+
+  if (refilled >= 1) {
+    return {
+      bucket: { tokens: refilled - 1, updatedAt: now, warned: false },
+      notify: false,
+      ok: true,
+    };
+  }
+
+  return {
+    bucket: { tokens: refilled, updatedAt: now, warned: true },
+    notify: !bucket.warned,
+    ok: false,
+  };
+};
+
+export const rateLimitedPayload = (): string =>
+  errorPayload(
+    "RateLimited",
+    `送信は 1 秒に ${RATE_PER_SECOND} 通まで（超えた分は捨てました）`
+  );
+
+/** 参加を断るときに送る本文。 */
+export const rejectPayload = (
+  reason: "RoomFull" | "TooManyConnections"
+): string =>
+  reason === "RoomFull"
+    ? errorPayload("RoomFull", "ルームの参加者が上限に達しています")
+    : errorPayload(
+        "TooManyConnections",
+        `1 人が 1 ルームに張れる接続は ${MAX_CONNECTIONS_PER_VIEWER} 本まで`
+      );

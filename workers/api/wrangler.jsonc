@@ -1,6 +1,6 @@
 {
   // 管理 API Worker。サイト・リビジョン・トークンの管理と、
-  // サイト内から使うプラットフォーム API（DB / File / AI / WebSocket / Identity）を提供する。
+  // サイト内から使うプラットフォーム API（DB / File / AI / Warehouse / WebSocket / Identity）を提供する。
   // database_id はセットアップ時に自分の D1 の ID へ差し替える（ダミー値をコミットしない）。
   //
   // ルートは自分のドメインに合わせて有効化する（OSS として配布するため、特定のドメインは書かない）。
@@ -10,6 +10,10 @@
   //   { "pattern": "api.example.com/*", "zone_name": "example.com" },
   //   { "pattern": "*.example.com/_yoyou/api/*", "zone_name": "example.com" }
   // ],
+  // AI: Workers AI のバインディング。モデルと上限は vars の AI_* で決める（サイト側には持たせない）。
+  // AI を使わないなら、この ai と ratelimits を消すか AI_MODEL を空にする（AI の API は 503 になる）。
+  // ローカル（wrangler dev）でも AI はリモートの Workers AI を呼ぶので、Cloudflare へのログインが要る。
+  "ai": { "binding": "AI" },
   "compatibility_date": "2026-11-01",
   "d1_databases": [
     {
@@ -18,15 +22,39 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
     },
   ],
+  // WebSocket のルーム（Room）と Data warehouse（Warehouse）の Durable Object。
+  // どちらも SQLite のストレージを使う（無料プランでも使える）。
+  "durable_objects": {
+    "bindings": [
+      { "class_name": "Room", "name": "ROOMS" },
+      { "class_name": "Warehouse", "name": "WAREHOUSE" },
+    ],
+  },
   "main": "src/index.ts",
+  "migrations": [{ "new_sqlite_classes": ["Room", "Warehouse"], "tag": "v1" }],
   "name": "yoyou-api",
   "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
+  // AI の呼び出し回数の上限（閲覧者ごと、全サイト合わせて 60 秒に 20 回）。
+  // namespace_id はアカウント内で一意な正の整数（個人値ではない）。period は 10 か 60。
+  "ratelimits": [
+    {
+      "name": "AI_RATE_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 20, "period": 60 },
+    },
+  ],
   // ACCESS_TEAM_DOMAIN（例: myteam.cloudflareaccess.com）と ACCESS_AUD（Access アプリの
   // AUD タグ）は配信 Worker と同じ値にする。空のままだとプラットフォーム API は閲覧者を
   // 同定できず、public のサイトを読むことしかできない。
+  //
+  // AI_MODEL は Workers AI のモデル名（空なら AI の API は 503）、AI_MAX_TOKENS は 1 回の応答の
+  // 最大トークン数の上限、AI_GATEWAY_ID は経由させる AI Gateway の ID（任意。空なら直接呼ぶ）。
   "vars": {
     "ACCESS_AUD": "",
     "ACCESS_TEAM_DOMAIN": "",
+    "AI_GATEWAY_ID": "",
+    "AI_MAX_TOKENS": "1024",
+    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "BASE_DOMAIN": "example.com",
   },
   "workers_dev": true,

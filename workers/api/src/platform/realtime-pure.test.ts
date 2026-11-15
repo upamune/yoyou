@@ -1,0 +1,323 @@
+import { Schema } from "effect";
+import { describe, expect, it } from "vitest";
+
+import { extractDelta, extractText, normalizeStream } from "./ai";
+import {
+  admit,
+  BURST,
+  fullBucket,
+  isExpired,
+  MAX_CONNECTIONS_PER_VIEWER,
+  MAX_PEERS,
+  MAX_MESSAGE_BYTES,
+  onJoin,
+  onLeave,
+  onMessage,
+  peerFor,
+  PONG,
+  RATE_PER_SECOND,
+  takeToken,
+} from "./room-protocol";
+import type { AttachmentValue, Bucket, Delivery } from "./room-protocol";
+
+const member = (
+  id: string,
+  overrides: Partial<AttachmentValue> = {}
+): AttachmentValue => ({
+  canSend: true,
+  expiresAt: 10_000,
+  kind: "room",
+  peer: { displayName: id.toUpperCase(), email: `${id}@example.test`, id },
+  showEmails: true,
+  viewer: `email:${id}@example.test`,
+  ...overrides,
+});
+
+const decodePayload = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Json)
+);
+
+const parsed = (deliveries: readonly Delivery[]) =>
+  deliveries.map((delivery) => ({
+    payload: decodePayload(delivery.payload),
+    to: delivery.to,
+  }));
+
+const ErrorPayload = Schema.fromJsonString(
+  Schema.Struct({ error: Schema.String })
+);
+
+/** 本人 1 人に返ったエラーの種類。 */
+const errorOf = (deliveries: readonly Delivery[]) =>
+  deliveries.map((delivery) => ({
+    error: Schema.decodeSync(ErrorPayload)(delivery.payload).error,
+    to: delivery.to,
+  }));
+
+const directMessage = (to: string) =>
+  JSON.stringify({ data: "psst", to, type: "message" });
+
+const streamOf = (chunks: readonly string[]) =>
+  new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      for (const chunk of chunks) {
+        controller.enqueue(new TextEncoder().encode(chunk));
+      }
+
+      controller.close();
+    },
+  });
+
+const readAll = async (stream: ReadableStream<Uint8Array>) =>
+  await new Response(stream).text();
+
+const alice = member("alice");
+const bob = member("bob");
+const carol = member("carol");
+
+/** alice が to 宛てに送ったときに届く相手。 */
+const targetsOf = (to: string) =>
+  onMessage(alice, directMessage(to), [alice, bob, carol]).map(
+    (delivery) => delivery.to
+  );
+
+describe("ルームの配送", () => {
+  it("参加: 本人に welcome、他の参加者に join", () => {
+    expect(parsed(onJoin(carol, [alice, bob, carol]))).toStrictEqual([
+      {
+        payload: {
+          canSend: true,
+          peers: [alice.peer, bob.peer],
+          self: carol.peer,
+          type: "welcome",
+        },
+        to: "carol",
+      },
+      { payload: { peer: carol.peer, type: "join" }, to: "alice" },
+      { payload: { peer: carol.peer, type: "join" }, to: "bob" },
+    ]);
+  });
+
+  it("showEmails でないなら他人のメールアドレスを隠す（自分のは見せる）", () => {
+    const anonymous = member("anon", {
+      canSend: false,
+      peer: { displayName: null, email: null, id: "anon" },
+      showEmails: false,
+    });
+
+    const hidden = { ...alice, showEmails: false };
+
+    expect(peerFor(anonymous, hidden)).toStrictEqual({
+      displayName: "ALICE",
+      email: null,
+      id: "alice",
+    });
+    expect(peerFor(hidden, hidden).email).toBe("alice@example.test");
+  });
+
+  it("メッセージは送り主以外に、from をサーバーが付けて届ける", () => {
+    const message = JSON.stringify({ data: [1, 2], type: "message" });
+
+    expect(
+      parsed(onMessage(alice, message, [alice, bob, carol]))
+    ).toStrictEqual([
+      {
+        payload: { data: [1, 2], from: alice.peer, type: "message" },
+        to: "bob",
+      },
+      {
+        payload: { data: [1, 2], from: alice.peer, type: "message" },
+        to: "carol",
+      },
+    ]);
+  });
+
+  it("to を付けるとその参加者にだけ届く。いない相手・自分宛ては誰にも届かない", () => {
+    expect({
+      alice: targetsOf("alice"),
+      carol: targetsOf("carol"),
+      nobody: targetsOf("nobody"),
+    }).toStrictEqual({ alice: [], carol: ["carol"], nobody: [] });
+  });
+
+  it("不正な形・バイナリ・大きすぎるもの・送れない人はエラーを本人に返す", () => {
+    const send = JSON.stringify({ data: 1, type: "message" });
+
+    const huge = JSON.stringify({
+      data: "あ".repeat(MAX_MESSAGE_BYTES / 3 + 1),
+      type: "message",
+    });
+
+    expect([
+      ...errorOf(onMessage(alice, "nope", [alice, bob])),
+      ...errorOf(onMessage(alice, JSON.stringify({ type: "other" }), [alice])),
+      ...errorOf(onMessage(alice, new ArrayBuffer(4), [alice])),
+      ...errorOf(onMessage(alice, huge, [alice, bob])),
+      ...errorOf(onMessage({ ...alice, canSend: false }, send, [alice, bob])),
+      ...errorOf(onMessage({ ...alice, kind: "db" }, send, [alice, bob])),
+    ]).toStrictEqual(
+      [
+        "BadMessage",
+        "BadMessage",
+        "BadMessage",
+        "TooLarge",
+        "ReadOnly",
+        "ReadOnly",
+      ].map((error) => ({ error, to: "alice" }))
+    );
+  });
+
+  it("ping には pong を返す（送れない人でも）", () => {
+    expect(
+      onMessage({ ...alice, canSend: false }, '{ "type": "ping" }', [alice])
+    ).toStrictEqual([{ payload: PONG, to: "alice" }]);
+  });
+
+  it("退出は残っている参加者に知らせる", () => {
+    expect(parsed(onLeave(alice, [bob]))).toStrictEqual([
+      { payload: { peer: alice.peer, type: "leave" }, to: "bob" },
+    ]);
+  });
+
+  it("db のルームは参加も退出も知らせず、本人に ready だけを返す", () => {
+    const subscriber = member("sub", { canSend: false, kind: "db" });
+
+    expect({
+      join: parsed(onJoin(subscriber, [subscriber, alice])),
+      leave: onLeave(subscriber, [alice]),
+    }).toStrictEqual({
+      join: [{ payload: { type: "ready" }, to: "sub" }],
+      leave: [],
+    });
+  });
+});
+
+/** 時刻 0 のまま count 通送る。 */
+const drain = (count: number) => {
+  let bucket: Bucket = fullBucket(0);
+  const results: { ok: boolean; notify: boolean }[] = [];
+
+  for (let index = 0; index < count; index += 1) {
+    const taken = takeToken(bucket, 0);
+
+    ({ bucket } = taken);
+    results.push({ notify: taken.notify, ok: taken.ok });
+  }
+
+  return { bucket, results };
+};
+
+/** 同じ閲覧者が count 本の接続を張っている。 */
+const tabs = (viewer: string, count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    member(`${viewer}-${index}`, { viewer })
+  );
+
+describe("参加の可否と接続の寿命", () => {
+  it("1 人の接続数とルームの参加者数に上限がある", () => {
+    const crowd = tabs("ip:1.2.3.4", MAX_PEERS.room);
+
+    expect({
+      full: admit(member("x"), crowd),
+      ok: admit(
+        member("x"),
+        tabs("ip:1.2.3.4", MAX_CONNECTIONS_PER_VIEWER - 1)
+      ),
+      sameViewer: admit(
+        member("x", { viewer: "ip:1.2.3.4" }),
+        tabs("ip:1.2.3.4", MAX_CONNECTIONS_PER_VIEWER)
+      ),
+    }).toStrictEqual({
+      full: "RoomFull",
+      ok: null,
+      sameViewer: "TooManyConnections",
+    });
+  });
+
+  it("db のルームは別々の閲覧者なら 100 人を超えても入れる", () => {
+    const crowd = Array.from({ length: MAX_PEERS.room }, (_, index) =>
+      member(`p${index}`, { kind: "db" })
+    );
+
+    expect(admit(member("late", { kind: "db" }), crowd)).toBeNull();
+  });
+
+  it("寿命の時刻を過ぎた接続は期限切れ", () => {
+    expect([
+      isExpired(member("a"), 9999),
+      isExpired(member("a"), 10_000),
+    ]).toStrictEqual([false, true]);
+  });
+});
+
+describe("送信のレート制限（トークンバケット）", () => {
+  it("BURST 通までは続けて送れ、超えると捨てる。知らせるのは超えた最初の 1 回だけ", () => {
+    const { results } = drain(BURST + 2);
+
+    expect(results.slice(0, BURST).every((result) => result.ok)).toBeTruthy();
+    expect(results.slice(BURST)).toStrictEqual([
+      { notify: true, ok: false },
+      { notify: false, ok: false },
+    ]);
+  });
+
+  it("時間が経てば 1 秒に RATE_PER_SECOND 通ぶん戻る", () => {
+    const { bucket } = drain(BURST + 1);
+    const later = takeToken(bucket, 1000);
+
+    expect(later.ok).toBeTruthy();
+    expect(later.bucket.tokens).toBeCloseTo(RATE_PER_SECOND - 1);
+  });
+});
+
+describe("AI の応答の取り出し", () => {
+  it("Llama などの形と OpenAI 互換の形から本文を取り出す", () => {
+    expect([
+      extractText({ response: "こんにちは" }),
+      extractText({
+        choices: [{ message: { content: "hello", role: "assistant" } }],
+      }),
+      extractText({ unexpected: true }),
+    ]).toStrictEqual(["こんにちは", "hello", null]);
+  });
+
+  it("ストリームの差分を取り出す", () => {
+    expect([
+      extractDelta('{"response":"a"}'),
+      extractDelta('{"choices":[{"delta":{"content":"b"}}]}'),
+      extractDelta('{"choices":[{"delta":{}}]}'),
+      extractDelta("not json"),
+    ]).toStrictEqual(["a", "b", null, null]);
+  });
+
+  it("SSE を { delta } / { usage } と [DONE] に揃える（行が途中で切れていてもよい）", async () => {
+    const source = streamOf([
+      'data: {"response":"こん","p":"x"}\n\ndata: {"resp',
+      'onse":"にちは"}\n\n',
+      'data: {"response":"","usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}\n\n',
+      "data: [DONE]\n\n",
+    ]);
+
+    await expect(readAll(normalizeStream(source))).resolves.toBe(
+      [
+        'data: {"delta":"こん"}',
+        'data: {"delta":"にちは"}',
+        'data: {"usage":{"completionTokens":2,"promptTokens":3}}',
+        "data: [DONE]",
+        "",
+      ].join("\n\n")
+    );
+  });
+
+  it("OpenAI 互換のストリームも同じ形にする（読めない行は捨てる）", async () => {
+    const source = streamOf([
+      'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
+      "data: not-json\n\n",
+      "data: [DONE]\n\n",
+    ]);
+
+    await expect(readAll(normalizeStream(source))).resolves.toBe(
+      'data: {"delta":"hi"}\n\ndata: [DONE]\n\n'
+    );
+  });
+});

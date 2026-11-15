@@ -89,6 +89,8 @@ const seedAdminToken = async (persistTo: string): Promise<string> => {
     configPath: CONFIG_PATH,
     // unstable_startWorker は永続化先の下の v3/ を使うので、そこに揃える。
     persist: { path: path.join(persistTo, "v3") },
+    // AI はリモートの Workers AI に繋ぎに行く（ログインが要る）ので、テストでは繋がない。
+    remoteBindings: false,
   });
 
   try {
@@ -130,6 +132,8 @@ export const startLocalApi = async (): Promise<LocalApi> => {
       inspector: false,
       logLevel: "none",
       persist: persistTo,
+      // AI のリモート接続を張らない（ログイン無しで動かすため）。
+      remote: false,
       server: { hostname: "127.0.0.1", port: 0 },
       watch: false,
     },

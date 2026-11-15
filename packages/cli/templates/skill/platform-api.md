@@ -75,7 +75,7 @@ const api = async (path, init = {}) => {
 - `field` は `author.name` のような入れ子も可。条件は 10 個まで AND
 - `orderBy.field` には `$createdAt` / `$updatedAt` も使える
 
-リアルタイム購読はまだ無い。複数人で使うページは、一定間隔で一覧を取り直す。
+変更をリアルタイムに受け取るには、同じパスを WebSocket で開く（下の「WebSocket」）。
 
 ## File uploads
 
@@ -99,6 +99,72 @@ img.src = file.url; // そのまま <img src> に使える
 - 1 ファイル 25MiB、1 サイト合計 1GiB まで
 - 画像・音声・動画・PDF・テキスト以外は、ダウンロードとして返る（ページ内では動かない）
 
-## まだ無いもの
+## AI（LLM）
 
-AI・Data warehouse・WebSocket は未提供。使うページを作る前に利用者へ確認する。
+`POST /ai/chat` `{ messages: [{ role, content }], maxTokens?, temperature?, stream? }` → `{ message: { role: "assistant", content }, model, usage }`
+
+- `role` は `system` / `user` / `assistant`。モデルは選べない（プラットフォームが決める）
+- ログインしている人だけ（匿名は 401）。回数の上限を超えると 429（`Retry-After` 秒待つ）
+- `stream: true` なら SSE: `data: {"delta":"..."}` が続き、最後に `data: [DONE]`
+
+```js
+const res = await fetch("/_yoyou/api/ai/chat", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    messages: [{ role: "user", content: "要約して" }],
+    stream: true,
+  }),
+});
+const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+let buffer = "";
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buffer += value;
+  const events = buffer.split("\n\n");
+  buffer = events.pop();
+  for (const event of events) {
+    const data = event.replace(/^data: /, "");
+    if (data !== "[DONE]") output.textContent += JSON.parse(data).delta ?? "";
+  }
+}
+```
+
+## Data warehouse（キー・バリュー）
+
+| メソッド | パス | 内容 |
+| --- | --- | --- |
+| GET | `/warehouse` | 一覧 `{ entries: [{ key, value, updatedAt }], cursor }`。`?prefix=&cursor=&limit=`（100 まで） |
+| GET | `/warehouse/:key` | `{ key, value, updatedAt }` |
+| PUT | `/warehouse/:key` | 本文の JSON（何でも）がそのまま値 |
+| POST | `/warehouse/:key/increment` | `{ by? }`（既定 1）を足す。同時に押されても取りこぼさない |
+| DELETE | `/warehouse/:key` | 削除 |
+
+- キーは英数字と `_ . : @ -` で 256 文字まで。`votes:pizza` のように区切って `prefix` で絞る
+- 値 128KiB、1 サイト合計 64MiB まで。読み書きの可否は Database と同じ
+- 投票数・カウンタ・設定など「キーで引く 1 つの値」は Warehouse、一覧・検索するものは Database
+
+## WebSocket（リアルタイム）
+
+```js
+const ws = new WebSocket(`wss://${location.host}/_yoyou/api/rooms/lobby`);
+ws.onmessage = (event) => {
+  const msg = JSON.parse(event.data);
+  // welcome { self, peers, canSend } / join { peer } / leave { peer }
+  // message { from, data } / error { error, message } / pong
+};
+ws.send(JSON.stringify({ type: "message", data: { x: 1, y: 2 } })); // 自分以外の全員へ
+ws.send(JSON.stringify({ type: "message", to: peerId, data: "hi" })); // 1 人へ
+```
+
+- ルーム名は英数字・`_`・`-` で 64 文字まで。参加はサイトを読める人、送信はログインしている人
+  （public のサイトの匿名は受け取るだけ。`welcome.canSend` で分かる）
+- `peer` は `{ id, displayName, email }`。public のサイトでは他人の `email` は `null`
+- 1 通 64KiB、1 接続 1 秒 25 通、1 ルーム 100 接続（1 人 10 本）まで。ルームの中身は保存されない
+- 接続は 1 時間で閉じる（close コード 4001）。`onclose` で数秒おいて繋ぎ直す作りにする
+- 長く開くなら 30 秒ごとに `{"type":"ping"}` を送る
+
+Database の購読: `new WebSocket(`wss://${location.host}/_yoyou/api/db/posts`)` で
+`{ type: "ready" }` のあと `create` / `update`（`document`）、`delete`（`id`, `deletedAt`）が届く。
+`ready` を受けてから一覧を取ると取りこぼさない。

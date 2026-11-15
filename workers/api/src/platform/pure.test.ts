@@ -53,6 +53,15 @@ describe(isCrossOriginWrite, () => {
     ["PATCH", { "Sec-Fetch-Site": "cross-site" }, true],
     ["POST", { "Sec-Fetch-Site": "same-site" }, true],
     ["POST", {}, false],
+    // WebSocket のハンドシェイクは GET でも Origin を確かめる。
+    ["GET", { Origin: "https://evil.example.com", Upgrade: "websocket" }, true],
+    [
+      "GET",
+      { Origin: "https://lunch.example.com", Upgrade: "websocket" },
+      false,
+    ],
+    ["GET", { "Sec-Fetch-Site": "same-site", Upgrade: "websocket" }, true],
+    ["GET", { Upgrade: "websocket" }, false],
   ])("%s %j → %s", (method, headers, expected) => {
     expect(isCrossOriginWrite(siteRequest(method, headers))).toBe(expected);
   });
