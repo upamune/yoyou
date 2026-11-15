@@ -239,6 +239,21 @@ describe("AI プロキシ", () => {
       path: "image",
     });
 
+  /** AI_GATEWAY_ID などを差し替えてチャットを 1 回呼び、AI バインディングに渡った options を返す。 */
+  const optionsFor = async (extra: Partial<Bindings>) => {
+    const { ai, calls } = fakeAi(() => ({
+      choices: [{ message: { content: "ok", role: "assistant" } }],
+    }));
+
+    await statusOf("lunch", {
+      as: STRANGER,
+      body: ask("こんにちは"),
+      env: configured(ai, extra),
+    });
+
+    return calls[0]?.options;
+  };
+
   it("会話を設定のモデルに渡し、本文を揃えて返す", async () => {
     await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
 
@@ -315,6 +330,33 @@ describe("AI プロキシ", () => {
       maxTokens: 256,
       options: { gateway: { id: "my-gateway" } },
     });
+  });
+
+  it("AI_GATEWAY_CACHE_TTL は Gateway があるときだけ cacheTtl として渡す", async () => {
+    await seedSite("lunch", "public");
+
+    // 未設定・空・不正・0 は Gateway のキャッシュを使わない。
+    const ttls = [undefined, "", "abc", "0", "-5", "1.5"];
+
+    const withGateway = await Promise.all([
+      optionsFor({ AI_GATEWAY_CACHE_TTL: "300", AI_GATEWAY_ID: "my-gateway" }),
+      ...ttls.map(
+        async (ttl) =>
+          await optionsFor({
+            AI_GATEWAY_CACHE_TTL: ttl,
+            AI_GATEWAY_ID: "my-gateway",
+          })
+      ),
+    ]);
+
+    const withoutGateway = await optionsFor({ AI_GATEWAY_CACHE_TTL: "300" });
+
+    expect(withGateway).toStrictEqual([
+      { gateway: { cacheTtl: 300, id: "my-gateway" } },
+      ...ttls.map(() => ({ gateway: { id: "my-gateway" } })),
+    ]);
+    // Gateway が無ければ TTL だけでは何も渡さない。
+    expect(withoutGateway).toStrictEqual({});
   });
 
   it("stream: true なら SSE で差分を返す", async () => {

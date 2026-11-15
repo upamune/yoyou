@@ -13,18 +13,21 @@ import {
   auditStatement,
   batch,
   deleteInvitationStatement,
+  deleteRetiredRevisionStatement,
   deletePathRuleStatement,
   findInvitationRole,
   findPreviousReadyRevision,
   findRevision,
   findSite,
   finishRevisionStatement,
+  isRetiredRevision,
   insertSiteStatement,
   listEditableSiteNames,
   listInvitations,
   listPathRules,
   listRevisions,
   listSites,
+  retireRevisions,
   setCurrentRevisionStatement,
   setVisibilityStatement,
   upsertInvitationStatement,
@@ -59,6 +62,8 @@ export interface Bindings {
   readonly AI_MAX_TOKENS?: string;
   /** AI: 経由させる AI Gateway の ID（任意。キャッシュ・ログ・アカウント単位の上限に使う）。 */
   readonly AI_GATEWAY_ID?: string;
+  /** AI: AI Gateway のキャッシュ TTL（秒の正の整数。空・不正なら使わない。AI_GATEWAY_ID があるときだけ有効）。 */
+  readonly AI_GATEWAY_CACHE_TTL?: string;
   /** AI: 閲覧者ごとの呼び出し回数の上限（Rate Limiting バインディング）。無ければ回数は数えない。 */
   readonly AI_RATE_LIMIT?: RateLimiter;
   /** AI: 画像生成の呼び出し回数の上限（Rate Limiting バインディング。チャットとは別に数える）。 */
@@ -78,6 +83,11 @@ export interface Bindings {
   readonly RATE_LIMIT_FILES_VIEWER?: string;
   readonly RATE_LIMIT_WAREHOUSE_SITE?: string;
   readonly RATE_LIMIT_WAREHOUSE_VIEWER?: string;
+  /**
+   * リビジョンの保持数。デプロイのたびに、新しい ready のリビジョンをこの数だけ残し、
+   * それより古いもの（現行を除く）のスナップショットと行を消す。0・空・不正なら無制限。
+   */
+  readonly REVISION_RETENTION?: string;
 }
 
 /** Workers AI に渡す会話の 1 発言。 */
@@ -102,7 +112,7 @@ export interface AiImageInputs {
 
 export interface AiRunOptions {
   /** AI Gateway を通すときの Gateway の ID。 */
-  readonly gateway?: { readonly id: string };
+  readonly gateway?: { readonly id: string; readonly cacheTtl?: number };
 }
 
 /** Workers AI の応答。JSON（形はモデルごとに違う）か、stream のときの SSE。 */
@@ -403,9 +413,78 @@ const ensureFinished = (
         Effect.andThen(Effect.fail(siteBeingDeleted(site)))
       );
 
+/** リビジョンの保持数（REVISION_RETENTION）。0・空・不正なら null（無制限）。 */
+const revisionRetention = (env: Bindings): number | null => {
+  const parsed = Number(env.REVISION_RETENTION?.trim() ?? "");
+
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+/**
+ * 保持数を超えた古いリビジョンを片付ける（デプロイのあと）。先に failed にして配信・ロールバックの
+ * 対象から外し、R2 のスナップショットを消してから行を消す。R2 で失敗したものは failed のまま残り、
+ * 次のデプロイでやり直す。片付けに失敗してもデプロイは成功のまま（ログにだけ出す）。
+ * 消したリビジョンの番号を返す。
+ */
+const pruneRevisions = (ctx: RequestContext, site: string) => {
+  const keep = revisionRetention(ctx.env);
+
+  if (keep === null) {
+    return Effect.succeed<readonly number[]>([]);
+  }
+
+  return Effect.gen(function* prune() {
+    const current = yield* findSite(ctx.env.DB, site);
+
+    if (current === null) {
+      return [];
+    }
+
+    const { createdAt: incarnation } = current;
+
+    const retired = yield* retireRevisions(ctx.env.DB, site, incarnation, keep);
+
+    // 消す直前にも確かめる（片付けの間にサイトが消されて同じ名前で作り直されたら、そのサイトの
+    // 同じ番号のスナップショットを消さない）。
+    const cleared = yield* Effect.forEach(retired, (revision) =>
+      isRetiredRevision(ctx.env.DB, site, incarnation, revision).pipe(
+        Effect.flatMap((stillRetired) =>
+          stillRetired
+            ? deleteSnapshot(ctx.env.SITES, site, revision).pipe(
+                Effect.as([revision])
+              )
+            : Effect.succeed([])
+        ),
+        Effect.orElseSucceed((): number[] => [])
+      )
+    ).pipe(Effect.map((lists) => lists.flat()));
+
+    if (cleared.length > 0) {
+      yield* batch(ctx.env.DB, "revisions.prune", [
+        ...cleared.map((revision) =>
+          deleteRetiredRevisionStatement(ctx.env.DB, site, revision)
+        ),
+        audit(ctx, "revision.prune", site, {
+          keep,
+          revisions: cleared.map(String),
+        }),
+      ]);
+    }
+
+    return cleared;
+  }).pipe(
+    Effect.tapError((failure) =>
+      Effect.sync(() => {
+        console.error("revision prune failed", failure);
+      })
+    ),
+    Effect.orElseSucceed((): readonly number[] => [])
+  );
+};
+
 /**
  * デプロイ: ファイル群を新しいリビジョンとして R2 に不変保存し、
- * activate なら現行ポインタを切り替える。
+ * activate なら現行ポインタを切り替える。保持数（REVISION_RETENTION）があれば古いものを片付ける。
  */
 export const deploy = (
   ctx: RequestContext,
@@ -469,10 +548,13 @@ export const deploy = (
       yield* syncPointer(ctx, site);
     }
 
+    const pruned = yield* pruneRevisions(ctx, site);
+
     return {
       active: options.activate,
       fileCount,
       previewUrl: `${siteUrl(ctx.env, site)}rev/${revision}/`,
+      prunedRevisions: pruned,
       revision,
       site,
       totalBytes,
@@ -522,13 +604,25 @@ export const rollback = (
       });
     }
 
-    yield* batch(ctx.env.DB, "revisions.rollback", [
+    const [moved] = yield* batch(ctx.env.DB, "revisions.rollback", [
       setCurrentRevisionStatement(ctx.env.DB, name, target.number, ctx.now),
-      audit(ctx, "revision.rollback", name, {
-        from: site.currentRevision,
-        to: target.number,
-      }),
+      auditStatement(
+        ctx.env.DB,
+        auditEntry(ctx, "revision.rollback", name, {
+          from: site.currentRevision,
+          to: target.number,
+        }),
+        { onlyIfChanged: true }
+      ),
     ]);
+
+    // 確かめたあとに保持数を超えて片付けられた・削除が始まったなら、付け替えは効いていない。
+    if ((moved?.meta.changes ?? 0) === 0) {
+      return yield* new NotFound({
+        message: "切り替え可能なリビジョンがありません",
+      });
+    }
+
     yield* syncPointer(ctx, name);
 
     return {

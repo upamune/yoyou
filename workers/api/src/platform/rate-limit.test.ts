@@ -3,20 +3,24 @@
  * workerd 上で Limiter の Durable Object を通した 429 の結合テスト。
  */
 import { SESSION_COOKIE } from "@yoyou/access";
+import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { startTestWorker, TEST_BASE_DOMAIN } from "../testing/worker-harness";
 import type { TestWorker } from "../testing/worker-harness";
 import {
+  checkPlatformRate,
   consume,
   DEFAULT_LIMITS,
   limitedApiOf,
   limitsFor,
+  makeRateLeases,
   prune,
   RATE_WINDOW_MS,
   rulesFor,
 } from "./rate-limit";
-import type { RateCounter } from "./rate-limit";
+import type { RateCounter, RateLeases, RateRule } from "./rate-limit";
+import type { PlatformContext } from "./viewer";
 
 const STARTUP_TIMEOUT = 60_000;
 
@@ -31,10 +35,15 @@ describe("回数の数え方", () => {
   it("上限までは通し、超えたら窓が終わるまでの秒数を返す", () => {
     const counters = new Map<string, RateCounter>();
 
-    expect(consume(counters, rules, 0)).toStrictEqual({ ok: true });
-    expect(consume(counters, rules, 1000)).toStrictEqual({ ok: true });
+    expect(consume(counters, rules, 0)).toStrictEqual({
+      granted: 1,
+      ok: true,
+      resetAt: RATE_WINDOW_MS,
+    });
+    expect(consume(counters, rules, 1000)).toMatchObject({ ok: true });
     expect(consume(counters, rules, 20_000)).toStrictEqual({
       ok: false,
+      resetAt: RATE_WINDOW_MS,
       retryAfter: 40,
     });
   });
@@ -57,7 +66,7 @@ describe("回数の数え方", () => {
         ],
         0
       )
-    ).toStrictEqual({ ok: true });
+    ).toMatchObject({ ok: true });
     expect(
       consume(
         counters,
@@ -76,12 +85,23 @@ describe("回数の数え方", () => {
     consume(counters, rules, 0);
     consume(counters, rules, 0);
 
-    expect(consume(counters, rules, RATE_WINDOW_MS)).toStrictEqual({
+    expect(consume(counters, rules, RATE_WINDOW_MS)).toMatchObject({
       ok: true,
     });
 
     prune(counters, RATE_WINDOW_MS * 2);
     expect(counters.size).toBe(0);
+  });
+
+  it("まとめて数える（前借り）のは、どの規則の残りも超えない範囲まで", () => {
+    const counters = new Map<string, RateCounter>();
+
+    expect(consume(counters, rules, 0, 10)).toMatchObject({
+      granted: 2,
+      ok: true,
+    });
+    expect(counters.get("site")?.count).toBe(2);
+    expect(consume(counters, rules, 0, 10)).toMatchObject({ ok: false });
   });
 
   it("上限は環境変数で変えられ、0 なら数えない。空・不正なら既定値", () => {
@@ -112,6 +132,156 @@ describe("回数の数え方", () => {
         limitedApiOf
       )
     ).toStrictEqual(["db", "files", "warehouse", null, null, null, null]);
+  });
+});
+
+/** Limiter の Durable Object の代わりに、同じ数え方をする偽物（呼び出しを数える）。 */
+const fakeLimiter = () => {
+  const counters = new Map<string, RateCounter>();
+  const calls: number[] = [];
+
+  const namespace = {
+    get: () => ({
+      hit: async (rules: readonly RateRule[], now: number, want: number) => {
+        calls.push(want);
+
+        return await Promise.resolve(consume(counters, rules, now, want));
+      },
+    }),
+    idFromName: (name: string) => name,
+  };
+
+  return { calls, counters, namespace };
+};
+
+type FakeLimiterNamespace = ReturnType<typeof fakeLimiter>["namespace"];
+
+// SAFETY: checkPlatformRate が読むのは access.email / access.site と env の RATE_LIMIT_* / RATE_LIMITER だけ。
+const ctxWith = (
+  namespace: FakeLimiterNamespace,
+  email: string,
+  vars: Readonly<Record<string, string>> = {}
+): PlatformContext =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うフィールドだけを持つ偽物
+  ({
+    access: { email, site: "lunch" },
+    env: { ...vars, RATE_LIMITER: namespace },
+  }) as unknown as PlatformContext;
+
+const limitedRequest = new Request("https://lunch.example.test/_yoyou/api/db");
+
+/** count 回、順番に確かめ、通った回数を返す。 */
+const run = async (
+  count: number,
+  ctx: PlatformContext,
+  leases: RateLeases
+): Promise<number> => {
+  if (count === 0) {
+    return 0;
+  }
+
+  const exit = await Effect.runPromiseExit(
+    checkPlatformRate(ctx, "db", limitedRequest, leases)
+  );
+
+  return (Exit.isSuccess(exit) ? 1 : 0) + (await run(count - 1, ctx, leases));
+};
+
+describe("前借りと断りの記憶（Durable Object の呼び出しを減らす）", () => {
+  it("続けて呼ぶ閲覧者は前借りするので、Durable Object の呼び出しが減る（既定の上限で 30 回 → 9 回）", async () => {
+    const limiter = fakeLimiter();
+    const ctx = ctxWith(limiter.namespace, "a@example.test");
+
+    await expect(run(30, ctx, makeRateLeases())).resolves.toBe(30);
+    // 3 回までは 1 回分ずつ、そのあと 1 つずつ増やす（最大は閲覧者の上限 300 の 1/20 = 15）。
+    expect(limiter.calls).toStrictEqual([1, 1, 1, 2, 3, 4, 5, 6, 7]);
+    expect(limiter.counters.get("db:viewer:email:a@example.test")?.count).toBe(
+      30
+    );
+  });
+
+  it("並列に呼んでも前借りを重ねて無駄にしない（10 本ずつ 29 回で 290 回とも通る）", async () => {
+    const limiter = fakeLimiter();
+    const ctx = ctxWith(limiter.namespace, "a@example.test");
+    const leases = makeRateLeases();
+
+    const burst = async (left: number): Promise<number> => {
+      if (left === 0) {
+        return 0;
+      }
+
+      const allowed = await Promise.all(
+        Array.from({ length: 10 }, async () => await run(1, ctx, leases))
+      );
+
+      return (
+        allowed.reduce((sum, value) => sum + value, 0) + (await burst(left - 1))
+      );
+    };
+
+    await expect(burst(29)).resolves.toBe(290);
+    expect(
+      limiter.counters.get("db:viewer:email:a@example.test")?.count
+    ).toBeLessThanOrEqual(290 + 15);
+  });
+
+  it("前借りしても、どのアイソレートから呼んでも上限は超えない", async () => {
+    const limiter = fakeLimiter();
+
+    const ctx = ctxWith(limiter.namespace, "a@example.test", {
+      RATE_LIMIT_DB_VIEWER: "100",
+    });
+
+    const isolates = [makeRateLeases(), makeRateLeases(), makeRateLeases()];
+
+    const allowed = await Promise.all(
+      isolates.map(async (leases) => await run(60, ctx, leases))
+    );
+
+    expect(allowed.reduce((sum, value) => sum + value, 0)).toBeLessThanOrEqual(
+      100
+    );
+    expect(limiter.counters.get("db:viewer:email:a@example.test")?.count).toBe(
+      100
+    );
+  });
+
+  it("小さい上限では前借りしない（1 回ずつ数える）", async () => {
+    const limiter = fakeLimiter();
+
+    const ctx = ctxWith(limiter.namespace, "a@example.test", {
+      RATE_LIMIT_DB_VIEWER: "10",
+    });
+
+    await expect(run(12, ctx, makeRateLeases())).resolves.toBe(10);
+    expect(limiter.calls.filter((want) => want !== 1)).toStrictEqual([]);
+  });
+
+  it("断られたら、その窓が終わるまで Durable Object に聞かずに断る", async () => {
+    const limiter = fakeLimiter();
+
+    const ctx = ctxWith(limiter.namespace, "a@example.test", {
+      RATE_LIMIT_DB_VIEWER: "3",
+    });
+
+    await expect(run(10, ctx, makeRateLeases())).resolves.toBe(3);
+    // 3 回通したあと、断られた 1 回だけ聞き、残りは聞かない。
+    expect(limiter.calls).toHaveLength(4);
+  });
+
+  it("前借りは閲覧者ごと（別の閲覧者の残りは使わない）", () => {
+    const leases = makeRateLeases();
+    const rules = [{ key: "db:viewer:a", limit: 300 }];
+
+    leases.record("a", { granted: 4, ok: true, resetAt: 1000 }, 0);
+
+    expect(leases.check("a", rules, 0)).toStrictEqual({ kind: "allowed" });
+    expect(leases.check("b", rules, 0)).toStrictEqual({ kind: "ask", want: 1 });
+    // 窓が終わったら残りは使わず、1 回分から聞き直す。
+    expect(leases.check("a", rules, 1000)).toStrictEqual({
+      kind: "ask",
+      want: 1,
+    });
   });
 });
 

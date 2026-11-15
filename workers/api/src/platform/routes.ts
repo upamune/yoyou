@@ -53,7 +53,8 @@ import {
 } from "./files";
 import { getIdentity, ProfileBody, putProfile } from "./identity";
 import { ListParams, QueryBody } from "./query";
-import { checkPlatformRate, limitedApiOf } from "./rate-limit";
+import { checkPlatformRate, limitedApiOf, makeRateLeases } from "./rate-limit";
+import type { RateLeases } from "./rate-limit";
 import {
   connectRoom,
   isWebSocketUpgrade,
@@ -87,6 +88,8 @@ type PlatformAppContext = Context<PlatformEnv>;
 export interface PlatformOptions {
   /** Access の公開鍵のキャッシュ（isolate 内で使い回す）。 */
   readonly keyStore: KeyStore;
+  /** 回数の上限の前借りと断りの記憶（isolate 内で使い回す。省略で新しく作る）。 */
+  readonly rateLeases?: RateLeases;
 }
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -177,7 +180,13 @@ const notifying =
         Effect.sync(() => {
           defer(
             c,
-            publishDbEvent(c.env, ctxOf(c).access, collection, toNotice(result))
+            publishDbEvent(
+              c.env,
+              ctxOf(c).access,
+              collection,
+              toNotice(result),
+              ctxOf(c).now
+            )
           );
         })
       )
@@ -550,7 +559,11 @@ const registerRoomRoutes = (app: Hono<PlatformEnv>) => {
  * 別オリジンからの書き込みを断り、呼び出し元サイトと閲覧者を解決し、回数の上限を確かめる。
  * 失敗（403 / 404 / 429 など）はそのまま応答にする。
  */
-const preparePlatform = (c: PlatformAppContext, options: PlatformOptions) =>
+const preparePlatform = (
+  c: PlatformAppContext,
+  options: PlatformOptions,
+  leases: RateLeases
+) =>
   Effect.gen(function* prepare() {
     if (isCrossOriginWrite(c.req.raw)) {
       return yield* new Forbidden({
@@ -579,7 +592,7 @@ const preparePlatform = (c: PlatformAppContext, options: PlatformOptions) =>
     );
 
     if (api !== null) {
-      yield* checkPlatformRate(ctx, api, c.req.raw);
+      yield* checkPlatformRate(ctx, api, c.req.raw, leases);
     }
 
     return ctx;
@@ -587,10 +600,11 @@ const preparePlatform = (c: PlatformAppContext, options: PlatformOptions) =>
 
 export const createPlatformApp = (options: PlatformOptions) => {
   const app = new Hono<PlatformEnv>();
+  const leases = options.rateLeases ?? makeRateLeases();
 
   app.use("*", async (c, next) => {
     const result = await Effect.runPromise(
-      preparePlatform(c, options).pipe(Effect.result)
+      preparePlatform(c, options, leases).pipe(Effect.result)
     );
 
     if (result._tag === "Failure") {

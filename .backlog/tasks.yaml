@@ -598,3 +598,175 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T11:26:15.870Z
     updated_at: 2026-11-15T12:25:53.124Z
+  - id: task_022
+    title: "コスト・パフォーマンス監査: 経路ごとの外部呼び出し回数の洗い出しとコストモデルの docs 化"
+    description: 配信 Worker / プラットフォーム API / 管理 API の主要経路ごとに D1・R2・Durable
+      Object・Workers AI
+      の呼び出し回数を数え、無駄を特定する。ストレージの増え方（リビジョン・監査ログ・文書・DO）も見る。docs/COST.md
+      に改善前後の回数と料金前提の概算を書く
+    source_links: []
+    status: done
+    priority: P1
+    labels:
+      - perf
+      - cost
+    repo_targets: []
+    acceptance_criteria:
+      - 経路ごとの呼び出し回数（改善前後）が docs/COST.md にある
+      - 料金は前提を明記した推定として書く
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T12:47:55.771Z
+    updated_at: 2026-11-15T13:32:21.367Z
+  - id: task_023
+    title: "配信 Worker: D1 読みの 1 往復化とプレビュー文の省略、public 配信のエッジキャッシュと 304"
+    description: 現行の表示ではプレビュー用の文を流さない。招待の照会を同じ batch に入れる（検証前の JWT
+      から引いて、検証後のメールと一致するときだけ使う）。public の中身は不変の（サイトの代, リビジョン, パス）をキーに Cache API
+      に置き、R2 の読みを省く。If-None-Match に 304。公開範囲の判定は毎回 D1 から行う
+    source_links: []
+    status: done
+    priority: P1
+    labels:
+      - perf
+      - cost
+      - delivery
+    repo_targets: []
+    acceptance_criteria:
+      - public の 2 回目の表示で R2 を読まない（呼び出し回数のテスト）
+      - 公開範囲を private にすると、キャッシュがあっても 404
+      - invited の表示が D1 1 往復
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T12:47:56.953Z
+    updated_at: 2026-11-15T13:32:22.301Z
+  - id: task_024
+    title: "プラットフォーム API: サイトと招待の 1 往復化、Limiter DO 呼び出しの削減、購読者がいないときの変更通知の省略"
+    description: resolveAccess を閲覧者の検証→サイトと招待を 1 batch に。Limiter
+      はアイソレート内の前借り（リース）と拒否のキャッシュで DO 呼び出しを減らす（上限は超えない）。DB の書き込みのたびの Room DO
+      呼び出しは、購読の登録表（D1）で購読者がいるときだけにする
+    source_links: []
+    status: done
+    priority: P1
+    labels:
+      - perf
+      - cost
+      - platform
+    repo_targets: []
+    acceptance_criteria:
+      - ログイン済みの DB 読みで D1 1 往復
+      - 連続した DB 呼び出しで Limiter DO の呼び出しが減る（テスト）
+      - 購読者がいないコレクションへの書き込みで Room DO を呼ばない（テスト）
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T12:47:57.915Z
+    updated_at: 2026-11-15T13:32:23.254Z
+  - id: task_025
+    title: "管理 API: リビジョンの保持ポリシー（REVISION_RETENTION）とトークンの最終利用時刻の書き込みの間引き"
+    description: デプロイ後に、直近 N 件の ready と現行以外のリビジョンのスナップショットを R2 から消す（既定は無制限）。ロールバックは
+      ready の確認と切り替えを 1 文にして、消している最中のリビジョンへ切り替えない。last_used_at は 60 秒以内なら書かない
+    source_links: []
+    status: done
+    priority: P1
+    labels:
+      - cost
+      - api
+    repo_targets: []
+    acceptance_criteria:
+      - REVISION_RETENTION=N でデプロイすると古いスナップショットと行が消える（テスト）
+      - 現行のリビジョンは消さない
+      - 60 秒以内の連続した管理 API 呼び出しで tokens を書かない（テスト）
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T12:47:58.847Z
+    updated_at: 2026-11-15T13:32:24.314Z
+  - id: task_026
+    title: "AI: AI Gateway のキャッシュ TTL（AI_GATEWAY_CACHE_TTL）を任意で渡す"
+    description: AI_GATEWAY_ID があるときだけ、同一の要求の重複を Gateway のキャッシュで返せるようにする（既定はオフ）
+    source_links: []
+    status: done
+    priority: P3
+    labels:
+      - cost
+      - ai
+    repo_targets: []
+    acceptance_criteria:
+      - AI_GATEWAY_CACHE_TTL を設定すると gateway.cacheTtl が渡る（テスト）
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T12:47:59.775Z
+    updated_at: 2026-11-15T13:32:25.375Z

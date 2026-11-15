@@ -31,6 +31,7 @@ import type {
   AiImageInputs,
   AiInputs,
   AiOutput,
+  AiRunOptions,
   Bindings,
   RateLimiter,
 } from "../sites";
@@ -128,6 +129,8 @@ interface AiConfig {
   readonly model: string;
   readonly maxTokens: number;
   readonly gateway: string | null;
+  /** AI Gateway のキャッシュ TTL（秒）。null なら Gateway のキャッシュを使わない。 */
+  readonly cacheTtl: number | null;
 }
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {
@@ -140,11 +143,13 @@ const positiveInt = (raw: string | undefined, fallback: number): number => {
 const readAiConfig = (env: Bindings, rawModel: string | undefined) => {
   const model = (rawModel ?? "").trim();
   const gateway = (env.AI_GATEWAY_ID ?? "").trim();
+  const cacheTtl = positiveInt(env.AI_GATEWAY_CACHE_TTL?.trim(), 0);
 
   return env.AI === undefined || model === ""
     ? Effect.fail(new NotConfigured({ message: "AI は設定されていません" }))
     : Effect.succeed<AiConfig>({
         ai: env.AI,
+        cacheTtl: cacheTtl === 0 ? null : cacheTtl,
         gateway: gateway === "" ? null : gateway,
         maxTokens: positiveInt(env.AI_MAX_TOKENS, DEFAULT_MAX_TOKENS),
         model,
@@ -466,15 +471,22 @@ const inputsFor = (config: AiConfig, chat: Chat, stream: boolean): AiInputs => {
     : { ...inputs, temperature: chat.temperature };
 };
 
+/** AI Gateway を通すときの options。TTL があれば同一リクエストを Gateway 側でキャッシュさせる。 */
+const runOptions = (config: AiConfig): AiRunOptions =>
+  config.gateway === null
+    ? {}
+    : {
+        gateway:
+          config.cacheTtl === null
+            ? { id: config.gateway }
+            : { cacheTtl: config.cacheTtl, id: config.gateway },
+      };
+
 const runModel = (config: AiConfig, inputs: AiImageInputs | AiInputs) =>
   Effect.tryPromise({
     catch: (cause) => new UpstreamError({ cause, operation: "ai.run" }),
     try: async () =>
-      await config.ai.run(
-        config.model,
-        inputs,
-        config.gateway === null ? {} : { gateway: { id: config.gateway } }
-      ),
+      await config.ai.run(config.model, inputs, runOptions(config)),
   });
 
 /** 呼んでよいかを確かめる（ログイン・設定・回数）。 */

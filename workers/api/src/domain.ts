@@ -24,7 +24,11 @@ export const SiteName = Schema.String.pipe(
   )
 );
 
-const VisibilitySchema = Schema.Literals(["public", "invited", "private"]);
+export const VisibilitySchema = Schema.Literals([
+  "public",
+  "invited",
+  "private",
+]);
 
 export type Visibility = typeof VisibilitySchema.Type;
 

@@ -4,6 +4,10 @@ import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import {
+  collectingExecutionContext,
+  countingD1,
+} from "../../../delivery/src/testing/counting";
 import { createApp } from "../app";
 import type { Visibility } from "../domain";
 import { startTestEnv } from "../testing/env";
@@ -61,6 +65,9 @@ const requestBody = (options: PlatformCall) => {
 
   return options.json === undefined ? undefined : JSON.stringify(options.json);
 };
+
+/** 10 分後（購読の登録の期限に使う）。 */
+const future = () => new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
 describe("プラットフォーム API", () => {
   let t: TestEnv;
@@ -1106,6 +1113,143 @@ describe("プラットフォーム API", () => {
       const listed = await t.env.SITES.list({ prefix: "uploads/blog/" });
 
       expect(listed.objects).toStrictEqual([]);
+    });
+  });
+
+  /** D1 を数え、Room の publish の呼び出しを記録する env で呼ぶ。 */
+  const counted = () => {
+    const d1 = countingD1(t.env.DB);
+    const published: string[] = [];
+    const context = collectingExecutionContext();
+
+    const rooms = {
+      get: (id: string) => ({
+        publish: async (payload: string) => {
+          published.push(`${id} ${payload}`);
+
+          return await Promise.resolve(0);
+        },
+      }),
+      idFromName: (name: string) => name,
+    };
+
+    // SAFETY: 書き込みの通知は idFromName と get(...).publish しか呼ばない（realtime.ts）。
+    const env = {
+      ...t.env,
+      DB: d1.db,
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+      ROOMS: rooms as unknown as typeof t.env.ROOMS,
+    };
+
+    const request = async (
+      path: string,
+      options: PlatformCall = {}
+    ): Promise<Response> =>
+      await app.request(
+        `https://lunch.example.test/_yoyou/api${path}`,
+        {
+          body: requestBody(options),
+          headers: await buildHeaders("lunch", options),
+          method: methodOf(options),
+        },
+        env,
+        {
+          ...context.executionCtx,
+          passThroughOnException: () => {
+            // 例外をオリジンに流す先は無い。
+          },
+          props: {},
+        }
+      );
+
+    return { ...context, d1, published, request };
+  };
+
+  const seedSubscription = async (expiresAt: string) => {
+    await t.env.DB.prepare(
+      "INSERT INTO db_subscriptions (site, collection, expires_at) VALUES ('lunch', 'posts', ?)"
+    )
+      .bind(expiresAt)
+      .run();
+  };
+
+  describe("外部呼び出しの回数（docs/COST.md）", () => {
+    it("招待された閲覧者の DB の読みは D1 2 往復（サイトと招待を 1 往復＋クエリ）", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+      const { d1, request } = counted();
+
+      const res = await request("/db/posts", { as: VIEWER });
+
+      expect(res.status).toBe(200);
+      expect(d1.counts.roundTrips).toBe(2);
+    });
+
+    it("public の匿名の読みも D1 2 往復（招待は引かない）", async () => {
+      await seedSite("lunch", "public");
+      const { d1, request } = counted();
+
+      const res = await request("/db/posts");
+
+      expect(res.status).toBe(200);
+      expect(d1.counts).toMatchObject({ roundTrips: 2, statements: 2 });
+    });
+
+    it("購読者のいないコレクションへの書き込みでは Room の Durable Object を呼ばない", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+      const { published, request, settle } = counted();
+
+      const res = await request("/db/posts", {
+        as: VIEWER,
+        json: { title: "a" },
+        method: "POST",
+      });
+
+      expect(res.status).toBe(201);
+      await settle();
+      expect(published).toStrictEqual([]);
+    });
+
+    it("購読の登録があれば知らせる", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+      await seedSubscription(future());
+      const { published, request, settle } = counted();
+
+      await request("/db/posts", {
+        as: VIEWER,
+        json: { title: "a" },
+        method: "POST",
+      });
+      await settle();
+
+      expect(published).toHaveLength(1);
+      expect(published[0]).toContain("db:lunch:posts");
+    });
+
+    it("期限の過ぎた登録には一度だけ知らせて（期限切れの接続を閉じさせて）から消す", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+      await seedSubscription(new Date(Date.now() - 1000).toISOString());
+      const { published, request, settle } = counted();
+
+      const write = async () => {
+        await request("/db/posts", {
+          as: VIEWER,
+          json: { title: "a" },
+          method: "POST",
+        });
+        await settle();
+      };
+
+      await write();
+      expect(published).toHaveLength(1);
+
+      const remaining = await t.env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM db_subscriptions"
+      ).first<{ count: number }>();
+
+      expect(remaining?.count).toBe(0);
+
+      await write();
+      expect(published).toHaveLength(1);
     });
   });
 });

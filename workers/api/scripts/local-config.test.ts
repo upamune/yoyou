@@ -99,6 +99,7 @@ describe(parseSetupEnv, () => {
     ["AI_MAX_TOKENS が数でない", { AI_MAX_TOKENS: "many" }],
     ["RATE_LIMIT_DB_SITE が負", { RATE_LIMIT_DB_SITE: "-1" }],
     ["RATE_LIMIT_FILES_VIEWER が数でない", { RATE_LIMIT_FILES_VIEWER: "10/m" }],
+    ["REVISION_RETENTION が負", { REVISION_RETENTION: "-1" }],
   ])("%s なら失敗する", async (_label, override) => {
     const exit = await parse({ ...ENV, ...override });
 
@@ -199,6 +200,20 @@ describe(buildLocalConfigs, () => {
     });
     expect(api.vars).not.toHaveProperty("RATE_LIMIT_DB_VIEWER");
     expect(delivery.vars).not.toHaveProperty("RATE_LIMIT_DB_SITE");
+  });
+
+  it("リビジョンの保持数と AI Gateway のキャッシュ TTL は API Worker にだけ渡す", async () => {
+    const { api, delivery } = await build(BASE, {
+      ...ENV,
+      AI_GATEWAY_CACHE_TTL: "300",
+      REVISION_RETENTION: "20",
+    });
+
+    expect(api.vars).toMatchObject({
+      AI_GATEWAY_CACHE_TTL: "300",
+      REVISION_RETENTION: "20",
+    });
+    expect(delivery.vars).not.toHaveProperty("REVISION_RETENTION");
   });
 
   it("元の設定（ダミー値）は書き換えない", async () => {

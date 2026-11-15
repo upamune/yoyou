@@ -75,6 +75,7 @@ yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # トークンを発�
 
 環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細（管理コマンドと MCP ツールの対応を含む）は [docs/CLI.md](docs/CLI.md)、
 管理 API（公開範囲・招待・トークン・ロールバック）は [docs/API.md](docs/API.md)。
+1 リクエストあたりの D1 / R2 / Durable Object の呼び出し回数と費用の見積もりは [docs/COST.md](docs/COST.md)。
 
 ## 構成
 

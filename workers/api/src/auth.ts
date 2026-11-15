@@ -32,6 +32,23 @@ import type { Principal } from "./token";
 const decodeNamespaces = Schema.decodeUnknownEffect(NamespaceList);
 const decodeScopes = Schema.decodeUnknownEffect(ScopeList);
 
+/** 最終利用時刻を書き直す間隔。これより新しければ D1 への書き込みを省く。 */
+export const TOKEN_TOUCH_INTERVAL_MS = 60_000;
+
+/** 最終利用時刻を更新すべきか（未記録・不正な値・間隔を過ぎた場合）。 */
+export const shouldTouchToken = (
+  lastUsedAt: string | null,
+  now: string
+): boolean => {
+  if (lastUsedAt === null) {
+    return true;
+  }
+
+  const elapsed = Date.parse(now) - Date.parse(lastUsedAt);
+
+  return Number.isNaN(elapsed) || elapsed >= TOKEN_TOUCH_INTERVAL_MS;
+};
+
 const invalidToken = () => new Unauthorized({ message: "invalid token" });
 
 const isExpired = (row: TokenRow, now: string): boolean =>
@@ -80,8 +97,11 @@ export const authenticate = (
     }
 
     const principal = yield* toPrincipal(row);
-    // 最終利用時刻は参考情報なので、失敗しても認証は通す。
-    yield* touchToken(db, row.id, now).pipe(Effect.ignore);
+
+    // 最終利用時刻は参考情報なので、失敗しても認証は通す。書き込みは間隔を空けて D1 の負荷を抑える。
+    if (shouldTouchToken(row.lastUsedAt, now)) {
+      yield* touchToken(db, row.id, now).pipe(Effect.ignore);
+    }
 
     return principal;
   });

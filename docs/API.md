@@ -9,6 +9,7 @@
 
 すべての `/v1/*` は `Authorization: Bearer <token>` が必要（Cookie は使わない。SPEC 3.6）。
 トークンは D1 の `tokens` 表に SHA-256 ハッシュで保存され、失効・期限切れは 401。
+`last_used_at`（最終利用時刻）の更新は D1 への書き込みを減らすため、同じトークンで 60 秒に 1 回までにとどめる。
 
 トークンは次の 2 つで権限を絞る。
 
@@ -66,6 +67,8 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 - 新しいリビジョン番号を採番し、R2 の `sites/<site>/revisions/<n>/` に不変で保存する
 - 既定で現行ポインタ（D1 の `sites.current_revision` と R2 の `sites/<site>/current.json`）を切り替える。
   `?activate=false` ならアップロードだけ行い、`/rev/<n>/` でプレビューできる
+- 保持数（`REVISION_RETENTION`）を設定していれば、そのあとで古いリビジョンを片付ける（下の「リビジョンの保持」）。
+  片付けたリビジョンの番号を `prunedRevisions` で返す（片付けなければ `[]`）
 - Content-Type は拡張子から決める。`..`・空セグメント・制御文字を含むパスは 400
 - サイト直下の `rev/`（プレビュー）と `_yoyou/`（ログイン導線）以下は配信 Worker が使うため置けない（400）
 - 上限: 1 回 900 ファイル、1 ファイル 25MiB。本文全体は Workers のリクエスト本体の上限（100MB）に収める（CLI は合計 95MB で断る）
@@ -80,9 +83,24 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
   "url": "https://lunch.example.com/",
   "previewUrl": "https://lunch.example.com/rev/3/",
   "fileCount": 2,
-  "totalBytes": 1234
+  "totalBytes": 1234,
+  "prunedRevisions": []
 }
 ```
+
+## リビジョンの保持
+
+API Worker の vars の `REVISION_RETENTION`（0 以上の整数。`.env` に書いて `bun run configure`）で、
+デプロイのたびに残すリビジョンの数を決める。既定の `0` は無制限（何も消さない）。
+
+- 新しい `ready` のリビジョンを N 件と、現行ポインタのリビジョンを残す。それより古い `ready` / `failed` の
+  スナップショットを R2 から消し、リビジョンの行も消す（監査ログに `revision.prune`）
+- **ロールバックとプレビューができるのは残したリビジョンだけ。** 消したリビジョンへのロールバックは 404
+- 現行ポインタのリビジョンは古くても消さない（ロールバックしたまま新しいリビジョンを `?activate=false` で重ねても、
+  表示中のサイトは壊れない）
+- 消すときは、まず `failed` にして配信とロールバックの対象から外し、R2 から消してから行を消す。R2 で失敗したものは
+  `failed` のまま残り、次のデプロイでやり直す。片付けに失敗してもデプロイは成功のまま
+- 費用の見積もりは [COST.md](COST.md)
 
 ## ロールバック
 
@@ -90,6 +108,8 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 ファイルは動かさない。`revision` を省略すると現行の 1 つ前。指定すれば前進にも使える。
 本文は空か JSON（壊れた JSON は 400）。
 応答は `{ site, revision, previous, url }`（`previous` は切り替える前の現行リビジョン、無ければ `null`）。
+付け替え先が `ready` でなければ（保持数を超えて片付けられた・片付けている最中を含む）404 で、ポインタは動かさない
+（確かめる文と付け替える文を 1 つにしてあるので、片付けと同時に走っても食い違わない）。
 
 現行ポインタは D1 が正で、配信 Worker も D1 を読む（公開範囲の判定で D1 を引くため）。
 R2 の `current.json` は D1 を読み直して書き出す控え。
@@ -154,4 +174,4 @@ D1・R2・Durable Object は 1 つのトランザクションでは消せない�
 
 ## 監査ログの action
 
-`site.create` / `revision.deploy` / `revision.rollback` / `site.visibility` / `site.pathRule.put` / `site.pathRule.delete` / `site.invitation.put` / `site.invitation.delete` / `site.delete.start` / `site.delete.failed` / `site.delete` / `token.issue` / `token.revoke`
+`site.create` / `revision.deploy` / `revision.rollback` / `revision.prune` / `site.visibility` / `site.pathRule.put` / `site.pathRule.delete` / `site.invitation.put` / `site.invitation.delete` / `site.delete.start` / `site.delete.failed` / `site.delete` / `token.issue` / `token.revoke`

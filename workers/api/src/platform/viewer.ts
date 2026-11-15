@@ -10,11 +10,12 @@
 import { identifyViewer, readAccessConfig } from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
 import { Effect, Option, Schema } from "effect";
+import { flow } from "effect/Function";
 
-import { SiteName } from "../domain";
+import { SiteName, VisibilitySchema } from "../domain";
 import type { Visibility } from "../domain";
-import { NotFound, Unauthorized } from "../errors";
-import { findInvitationRole, findSite } from "../repo";
+import { NotFound, StorageError, Unauthorized } from "../errors";
+import { batch } from "../repo";
 import type { Bindings } from "../sites";
 
 /** サイトに対する閲覧者の立場。null は所有者でも招待されてもいない（匿名を含む）。 */
@@ -83,21 +84,77 @@ export const canRead = (
 const notFound = () => new NotFound({ message: "not found" });
 
 const roleOf = (
-  db: D1Database,
-  site: string,
   ownerEmail: string | null,
-  email: string | null
-) => {
+  email: string | null,
+  invited: ViewerRole | null
+): ViewerRole | null => {
   if (email === null) {
-    return Effect.succeed(null);
+    return null;
   }
 
   if (ownerEmail !== null && ownerEmail.trim().toLowerCase() === email) {
-    return Effect.succeed<ViewerRole>("owner");
+    return "owner";
   }
 
-  return findInvitationRole(db, site, email);
+  return invited;
 };
+
+/** D1 の行も形を確かめてから使う（食い違ったら StorageError）。 */
+const SiteAccessRows = Schema.Array(
+  Schema.Struct({
+    createdAt: Schema.String,
+    deletingAt: Schema.NullOr(Schema.String),
+    ownerEmail: Schema.NullOr(Schema.String),
+    visibility: VisibilitySchema,
+  })
+);
+
+const InvitationRows = Schema.Array(
+  Schema.Struct({ role: Schema.Literals(["viewer", "editor"]) })
+);
+
+const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) =>
+  flow(
+    Schema.decodeUnknownEffect(schema),
+    Effect.mapError(
+      (cause) => new StorageError({ cause, operation: "sites.access" })
+    )
+  );
+
+/**
+ * サイトと（同定できていれば）閲覧者の招待を 1 往復で読む（docs/COST.md）。
+ * 閲覧者の検証は D1 を使わないので先に済ませ、そのメールアドレスで招待を引く。
+ */
+const loadSiteAccess = (db: D1Database, site: string, email: string | null) =>
+  batch(db, "sites.access", [
+    db
+      .prepare(
+        `SELECT visibility, owner_email AS ownerEmail, created_at AS createdAt,
+                deleting_at AS deletingAt
+           FROM sites WHERE name = ?`
+      )
+      .bind(site),
+    ...(email === null
+      ? []
+      : [
+          db
+            .prepare(
+              "SELECT role FROM site_invitations WHERE site = ? AND email = ?"
+            )
+            .bind(site, email),
+        ]),
+  ]).pipe(
+    Effect.flatMap(([sites, invitations]) =>
+      Effect.all({
+        invitations: decodeRows(InvitationRows)(invitations?.results ?? []),
+        sites: decodeRows(SiteAccessRows)(sites?.results ?? []),
+      })
+    ),
+    Effect.map(({ invitations, sites }) => ({
+      invited: invitations[0]?.role ?? null,
+      site: sites[0] ?? null,
+    }))
+  );
 
 export interface ResolveInput {
   readonly env: Bindings;
@@ -132,15 +189,15 @@ export const resolveAccess = (input: ResolveInput) =>
       return yield* notFound();
     }
 
-    const site = yield* findSite(input.env.DB, name);
+    const email = yield* viewerEmail(input);
+    const { invited, site } = yield* loadSiteAccess(input.env.DB, name, email);
 
     // 削除中のサイトは無いものとして扱う（削除が掃除している最中に書かせない）。
     if (site === null || site.deletingAt !== null) {
       return yield* notFound();
     }
 
-    const email = yield* viewerEmail(input);
-    const role = yield* roleOf(input.env.DB, name, site.ownerEmail, email);
+    const role = roleOf(site.ownerEmail, email, invited);
 
     if (!canRead(site.visibility, role)) {
       return yield* notFound();
