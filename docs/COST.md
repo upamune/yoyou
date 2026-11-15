@@ -73,6 +73,7 @@ DO は Durable Object の呼び出し。
 | File の削除 | 2〜3 往復 → 2 往復 | Delete 1（無料） | Limiter 1 → 1 未満 | 0 |
 | Data warehouse | 1〜2 往復 → 1 往復 | 0 | Limiter 1 → 1 未満 ＋ Warehouse 1 | 0 |
 | AI のチャット・画像生成 | 1〜2 往復 → 1 往復 | 0 | 0（回数は Rate Limiting バインディング） | 1（AI Gateway のキャッシュに当たれば 0） |
+| AI のチャット（`provider: "ollama"`） | 1 往復 | 0 | 0（回数は Rate Limiting バインディング） | Workers AI は 0。Ollama Cloud への外向きの fetch 1（費用は Ollama Cloud のプラン側） |
 | Identity | 2〜3 往復 → 2 往復（匿名なら 1） | 0 | 0 | 0 |
 | ルームの接続 | 2〜3 往復 → 2 往復（匿名なら 1） | 0 | Room 1 | 0 |
 | ルームのメッセージ | 0 | 0 | 受信 20 通で 1 リクエスト（ping は自動応答で起こさない） | 0 |

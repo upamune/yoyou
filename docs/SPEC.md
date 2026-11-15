@@ -131,7 +131,7 @@ const res = await quick.ai.chat([
 | IAP（社員認証） | **Cloudflare Access** | 許可はメールアドレス単位、OTP ログイン。無料枠 50 ユーザー |
 | `quick deploy`（rsync ラッパー） | **CLI**（API 経由で R2 へアップロード） | `deploy` コマンド1発でフォルダ→URL |
 | Cloud SQL + API サーバー（単一） | **API Worker + D1** | DB はドキュメント型 API を D1 上に実装 |
-| AI プロキシ（キーサーバー側） | **API Worker** が **Workers AI** へ中継（バインディング。モデル・上限は環境変数） | 外部の LLM 各社への中継は未実装 |
+| AI プロキシ（キーサーバー側） | **API Worker** が **Workers AI**（バインディング）と **Ollama Cloud**（キーは Secret）へ中継。ページは中継先とモデルを選べるが、モデルは環境変数の許可リストに限る | ほかの LLM 各社への中継は未実装 |
 | ファイルアップロード | **R2**（API 経由） |  |
 | データウェアハウス（BigQuery） | **Durable Object**（サイトごとのキー・バリュー。SQLite） | 外部ウェアハウスからの取り込みは提供しない（2026-11-15 決定） |
 | WebSocket | **Durable Objects** | ルーム単位で DO を割り当て。DB の変更通知（購読）も同じ DO で配る |
