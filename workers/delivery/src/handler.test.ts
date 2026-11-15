@@ -1,0 +1,835 @@
+/**
+ * 配信 Worker の結合テスト。miniflare のローカル D1 / R2 に管理 API と同じスキーマを流し、
+ * 公開範囲・招待・プレビュー・パスのデコードを HTTP の入出力で確かめる。
+ */
+import { SESSION_COOKIE } from "@yoyou/access";
+import {
+  accessClaims,
+  createSigner,
+  fakeJwks,
+  TEST_AUD,
+  TEST_TEAM_DOMAIN,
+} from "@yoyou/access/testing";
+import type { TestSigner } from "@yoyou/access/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { createHandler } from "./handler";
+import type { Env } from "./handler";
+import { LOGIN_STATE_COOKIE } from "./login";
+import { startLocalPlatform } from "./testing/platform";
+import type { LocalPlatform } from "./testing/platform";
+
+const BASE_DOMAIN = "example.test";
+
+const setCookies = (res: Response) => res.headers.getSetCookie();
+
+/** Set-Cookie のうち name の Cookie（属性を含む 1 行）。 */
+const setCookieOf = (res: Response, name: string) =>
+  setCookies(res).find((value) => value.startsWith(`${name}=`));
+
+/** Set-Cookie の 1 行から、次のリクエストの Cookie ヘッダに載せる name=value を取り出す。 */
+const pairOf = (setCookie: string | undefined) =>
+  setCookie?.split(";")[0] ?? "";
+
+const NOW_MS = 1_800_000_000_000;
+const NOW = NOW_MS / 1000;
+const AT = new Date(NOW_MS).toISOString();
+
+const OWNER = "owner@example.test";
+const EDITOR = "editor@example.test";
+const VIEWER = "viewer@example.test";
+const STRANGER = "stranger@example.test";
+
+type Visibility = "invited" | "private" | "public";
+
+interface SeedSite {
+  readonly name: string;
+  readonly visibility: Visibility;
+  readonly current?: number | null;
+  readonly revisions?: Readonly<
+    Record<number, { status: string; files: Readonly<Record<string, string>> }>
+  >;
+  readonly rules?: Readonly<Record<string, Visibility>>;
+  readonly invitations?: Readonly<Record<string, "editor" | "viewer">>;
+}
+
+describe("yoyou-delivery", () => {
+  let platform: LocalPlatform;
+  let signer: TestSigner;
+  let handler: ReturnType<typeof createHandler>;
+
+  beforeAll(async () => {
+    platform = await startLocalPlatform({
+      ACCESS_AUD: TEST_AUD,
+      ACCESS_TEAM_DOMAIN: TEST_TEAM_DOMAIN,
+      BASE_DOMAIN,
+    });
+    signer = await createSigner("kid-1");
+    handler = createHandler({
+      keyStore: fakeJwks([signer.jwk], () => NOW_MS).keyStore,
+      now: () => NOW_MS,
+    });
+  });
+
+  beforeEach(async () => {
+    await platform.wipe();
+  });
+
+  afterAll(async () => {
+    await platform.dispose();
+  });
+
+  const seed = async (site: SeedSite): Promise<void> => {
+    const { DB, SITES } = platform.env;
+    const revisions = Object.entries(site.revisions ?? {});
+
+    await DB.batch([
+      DB.prepare(
+        `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(site.name, site.visibility, OWNER, site.current ?? null, AT, AT),
+      ...revisions.map(([number, revision]) =>
+        DB.prepare(
+          "INSERT INTO revisions (site, number, status, created_at) VALUES (?, ?, ?, ?)"
+        ).bind(site.name, Number(number), revision.status, AT)
+      ),
+      ...Object.entries(site.rules ?? {}).map(([path, visibility]) =>
+        DB.prepare(
+          "INSERT INTO site_path_rules (site, path_prefix, visibility, created_at) VALUES (?, ?, ?, ?)"
+        ).bind(site.name, path, visibility, AT)
+      ),
+      ...Object.entries(site.invitations ?? {}).map(([email, role]) =>
+        DB.prepare(
+          "INSERT INTO site_invitations (site, email, role, created_at) VALUES (?, ?, ?, ?)"
+        ).bind(site.name, email, role, AT)
+      ),
+    ]);
+
+    await Promise.all(
+      revisions.flatMap(([number, revision]) =>
+        Object.entries(revision.files).map(
+          async ([path, body]) =>
+            await SITES.put(
+              `sites/${site.name}/revisions/${number}/${path}`,
+              body,
+              { httpMetadata: { contentType: "text/html; charset=utf-8" } }
+            )
+        )
+      )
+    );
+  };
+
+  /** 典型的なサイト: rev 1・2 が ready（現行 2）、3 は uploading、4 は failed。 */
+  const seedLunch = async (
+    visibility: Visibility,
+    extra: Partial<SeedSite> = {}
+  ): Promise<void> => {
+    await seed({
+      current: 2,
+      invitations: { [EDITOR]: "editor", [VIEWER]: "viewer" },
+      name: "lunch",
+      revisions: {
+        1: { files: { "index.html": "v1" }, status: "ready" },
+        2: {
+          files: {
+            "docs/index.html": "docs",
+            "drafts/plan.html": "plan",
+            "index.html": "v2",
+            "public/hello.html": "hello",
+            "日本語 ファイル.html": "nihongo",
+          },
+          status: "ready",
+        },
+        3: { files: { "index.html": "v3" }, status: "uploading" },
+        4: { files: { "index.html": "v4" }, status: "failed" },
+      },
+      visibility,
+      ...extra,
+    });
+  };
+
+  interface FetchOptions {
+    readonly host?: string;
+    readonly as?: string | null;
+    readonly via?: "cookie" | "header";
+    readonly token?: string;
+    readonly method?: string;
+    readonly env?: Env;
+    /** 追加のリクエストヘッダ（Cookie など）。 */
+    readonly headers?: Readonly<Record<string, string>>;
+  }
+
+  /** options.as のメールアドレスで署名した JWT（または options.token）を載せる。 */
+  const authHeaders = async (options: FetchOptions): Promise<Headers> => {
+    const email = options.as ?? null;
+
+    const token =
+      options.token ??
+      (email === null ? null : await signer.sign(accessClaims(email, NOW)));
+
+    if (token === null) {
+      return new Headers();
+    }
+
+    return new Headers(
+      options.via === "cookie"
+        ? { Cookie: `theme=dark; ${SESSION_COOKIE}=${token}` }
+        : { "Cf-Access-Jwt-Assertion": token }
+    );
+  };
+
+  const get = async (path: string, options: FetchOptions = {}) => {
+    const headers = await authHeaders(options);
+
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      headers.set(name, value);
+    }
+
+    const request = new Request(
+      `https://${options.host ?? `lunch.${BASE_DOMAIN}`}${path}`,
+      { headers, method: options.method ?? "GET", redirect: "manual" }
+    );
+
+    return await handler.fetch(request, options.env ?? platform.env);
+  };
+
+  const bodyOf = async (path: string, options: FetchOptions = {}) => {
+    const res = await get(path, options);
+
+    return { body: await res.text(), headers: res.headers, status: res.status };
+  };
+
+  const statusOf = async (path: string, options: FetchOptions = {}) => {
+    const res = await get(path, options);
+
+    return res.status;
+  };
+
+  const textOf = async (path: string, options: FetchOptions = {}) => {
+    const res = await get(path, options);
+
+    return await res.text();
+  };
+
+  describe("ホストとサイトの解決", () => {
+    it.each([
+      BASE_DOMAIN,
+      `api.${BASE_DOMAIN}`,
+      `a.b.${BASE_DOMAIN}`,
+      "lunch.other.test",
+    ])("サイトでないホスト %s は 404", async (host) => {
+      await seedLunch("public");
+
+      await expect(statusOf("/", { host })).resolves.toBe(404);
+    });
+
+    it("無いサイトは 404", async () => {
+      await expect(
+        statusOf("/", { host: `nope.${BASE_DOMAIN}` })
+      ).resolves.toBe(404);
+    });
+
+    it("現行リビジョンの無いサイトは 404", async () => {
+      await seedLunch("public", { current: null });
+
+      await expect(statusOf("/")).resolves.toBe(404);
+    });
+
+    it("GET / HEAD 以外は 405", async () => {
+      await seedLunch("public");
+
+      const res = await get("/", { method: "POST" });
+
+      expect(res.status).toBe(405);
+      expect(res.headers.get("allow")).toBe("GET, HEAD");
+    });
+  });
+
+  describe("public", () => {
+    it("誰でも現行リビジョンを見られる", async () => {
+      await seedLunch("public");
+
+      const res = await bodyOf("/");
+
+      expect(res).toMatchObject({ body: "v2", status: 200 });
+      expect(res.headers.get("x-yoyou-revision")).toBe("2");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex");
+      expect(res.headers.get("cache-control")).toBeNull();
+    });
+
+    it("ディレクトリは index.html、無いファイルは 404", async () => {
+      await seedLunch("public");
+
+      await expect(textOf("/docs/")).resolves.toBe("docs");
+      await expect(statusOf("/missing.html")).resolves.toBe(404);
+    });
+
+    it("Access が未設定でも public は見られる", async () => {
+      await seedLunch("public");
+
+      const env = { ...platform.env, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" };
+
+      await expect(statusOf("/", { env })).resolves.toBe(200);
+    });
+  });
+
+  describe("private", () => {
+    it.each([
+      ["所有者", OWNER],
+      ["editor", EDITOR],
+      ["大文字の所有者アドレス", "Owner@Example.TEST"],
+    ])("%s は見られる", async (_label, email) => {
+      await seedLunch("private");
+
+      const res = await bodyOf("/", { as: email });
+
+      expect(res).toMatchObject({ body: "v2", status: 200 });
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    });
+
+    it.each([
+      ["未ログイン", null],
+      ["viewer", VIEWER],
+      ["招待されていない人", STRANGER],
+    ])("%s は 404", async (_label, email) => {
+      await seedLunch("private");
+
+      await expect(statusOf("/", { as: email })).resolves.toBe(404);
+    });
+
+    it("404 は無いサイトと同じ応答（存在を漏らさない）", async () => {
+      await seedLunch("private");
+
+      const denied = await bodyOf("/", { as: STRANGER });
+
+      const missing = await bodyOf("/", {
+        as: STRANGER,
+        host: `nope.${BASE_DOMAIN}`,
+      });
+
+      expect(denied.status).toBe(404);
+      expect(denied.body).toBe(missing.body);
+      expect([...denied.headers]).toStrictEqual([...missing.headers]);
+    });
+  });
+
+  describe("invited", () => {
+    it.each([
+      ["viewer", VIEWER],
+      ["editor", EDITOR],
+      ["所有者", OWNER],
+      ["大文字の viewer アドレス", "VIEWER@example.test"],
+    ])("%s は見られる", async (_label, email) => {
+      await seedLunch("invited");
+
+      await expect(bodyOf("/", { as: email })).resolves.toMatchObject({
+        body: "v2",
+        status: 200,
+      });
+    });
+
+    it.each([
+      ["未ログイン", null],
+      ["招待されていない人", STRANGER],
+    ])("%s は 404", async (_label, email) => {
+      await seedLunch("invited");
+
+      await expect(statusOf("/", { as: email })).resolves.toBe(404);
+    });
+
+    it("__Host- の Cookie で同定できる", async () => {
+      await seedLunch("invited");
+
+      await expect(statusOf("/", { as: VIEWER, via: "cookie" })).resolves.toBe(
+        200
+      );
+    });
+
+    it("壊れた Cookie が先にあっても本物で同定する", async () => {
+      await seedLunch("invited");
+
+      const real = await signer.sign(accessClaims(VIEWER, NOW));
+
+      const headers = new Headers({
+        "Cf-Access-Jwt-Assertion": "",
+        Cookie: `${SESSION_COOKIE}=planted.bogus.token; ${SESSION_COOKIE}=${real}`,
+      });
+
+      const res = await handler.fetch(
+        new Request(`https://lunch.${BASE_DOMAIN}/`, { headers }),
+        platform.env
+      );
+
+      expect(res.status).toBe(200);
+    });
+
+    it("別人の JWT が Cookie に混ざっていたら同定しない", async () => {
+      await seedLunch("invited");
+
+      const [planted, real] = await Promise.all([
+        signer.sign(accessClaims(STRANGER, NOW)),
+        signer.sign(accessClaims(VIEWER, NOW)),
+      ]);
+
+      const headers = new Headers({
+        Cookie: `${SESSION_COOKIE}=${planted}; ${SESSION_COOKIE}=${real}`,
+      });
+
+      const res = await handler.fetch(
+        new Request(`https://lunch.${BASE_DOMAIN}/`, { headers }),
+        platform.env
+      );
+
+      expect(res.status).toBe(404);
+    });
+
+    it("CF_Authorization Cookie（別サイトから押し込める）では同定しない", async () => {
+      await seedLunch("invited");
+
+      const tossed = await signer.sign(accessClaims(VIEWER, NOW));
+
+      const res = await handler.fetch(
+        new Request(`https://lunch.${BASE_DOMAIN}/`, {
+          headers: { Cookie: `CF_Authorization=${tossed}` },
+        }),
+        platform.env
+      );
+
+      expect(res.status).toBe(404);
+    });
+
+    it("別の AUD・期限切れ・署名違いの JWT は未ログインと同じ", async () => {
+      await seedLunch("invited");
+
+      const other = await createSigner("kid-1");
+
+      const tokens = [
+        await signer.sign(accessClaims(VIEWER, NOW, { aud: ["other"] })),
+        await signer.sign(accessClaims(VIEWER, NOW, { exp: NOW - 3600 })),
+        await other.sign(accessClaims(VIEWER, NOW)),
+      ];
+
+      const statuses = await Promise.all(
+        tokens.map(async (token) => await statusOf("/", { token }))
+      );
+
+      expect(statuses).toStrictEqual([404, 404, 404]);
+    });
+
+    it("Access が未設定なら JWT があっても同定しない", async () => {
+      await seedLunch("invited");
+
+      const env = { ...platform.env, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" };
+
+      await expect(statusOf("/", { as: VIEWER, env })).resolves.toBe(404);
+    });
+
+    it("404 にはログインへの導線を付ける", async () => {
+      await seedLunch("invited");
+
+      await expect(textOf("/docs/?a=1")).resolves.toContain(
+        `href="/_yoyou/login?next=${encodeURIComponent("/docs/?a=1")}"`
+      );
+    });
+  });
+
+  describe("パス単位の公開範囲", () => {
+    const rules = { "/drafts/": "private", "/public/": "public" } as const;
+
+    it("public の規則は未ログインでも見られる", async () => {
+      await seedLunch("invited", { rules });
+
+      await expect(bodyOf("/public/hello.html")).resolves.toMatchObject({
+        body: "hello",
+        status: 200,
+      });
+    });
+
+    it("private の規則は viewer に見せない", async () => {
+      await seedLunch("invited", { rules });
+
+      await expect(statusOf("/drafts/plan.html", { as: VIEWER })).resolves.toBe(
+        404
+      );
+      await expect(statusOf("/drafts/plan.html", { as: EDITOR })).resolves.toBe(
+        200
+      );
+    });
+
+    it.each(["/%64rafts/plan.html", "/drafts/%70lan.html"])(
+      "percent-encoding（%s）で規則をすり抜けられない",
+      async (path) => {
+        await seedLunch("public", { rules });
+
+        await expect(statusOf(path, { as: VIEWER })).resolves.toBe(404);
+        await expect(statusOf(path, { as: EDITOR })).resolves.toBe(200);
+      }
+    );
+
+    it("percent-encoded で書かれた規則もデコードして当てる", async () => {
+      await seedLunch("public", {
+        rules: {
+          [`/${encodeURIComponent("日本語 ファイル.html")}`]: "private",
+        },
+      });
+
+      const path = `/${encodeURIComponent("日本語 ファイル.html")}`;
+
+      await expect(statusOf(path)).resolves.toBe(404);
+      await expect(statusOf(path, { as: OWNER })).resolves.toBe(200);
+    });
+
+    it("ファイル名に文字どおり %20 を含むときも、書いたままの規則で守られる", async () => {
+      await seed({
+        current: 1,
+        name: "lunch",
+        revisions: {
+          1: { files: { "report%20final/x.html": "secret" }, status: "ready" },
+        },
+        rules: { "/report%20final/": "private" },
+        visibility: "public",
+      });
+
+      await expect(statusOf("/report%2520final/x.html")).resolves.toBe(404);
+      await expect(
+        statusOf("/report%2520final/x.html", { as: OWNER })
+      ).resolves.toBe(200);
+    });
+
+    it("ディレクトリの規則は index.html を補ったパスで判定する", async () => {
+      await seedLunch("public", { rules: { "/docs/index.html": "private" } });
+
+      await expect(statusOf("/docs/")).resolves.toBe(404);
+      await expect(statusOf("/docs/", { as: OWNER })).resolves.toBe(200);
+    });
+  });
+
+  describe("パスのデコード", () => {
+    it("percent-encoded のパスをデコードして R2 のキーにする", async () => {
+      await seedLunch("public");
+
+      const path = `/${encodeURIComponent("日本語 ファイル.html")}`;
+
+      await expect(textOf(path)).resolves.toBe("nihongo");
+    });
+
+    it.each(["/%2E%2E/x", "/a%2Fb", "/a%00b", "/%E6%97", "/a//b"])(
+      "不正なパス %s は 404",
+      async (path) => {
+        await seedLunch("public");
+
+        await expect(statusOf(path)).resolves.toBe(404);
+      }
+    );
+  });
+
+  describe("/rev/<n>/ プレビュー", () => {
+    it("ready のリビジョンを返す", async () => {
+      await seedLunch("invited");
+
+      const res = await bodyOf("/rev/1/", { as: VIEWER });
+
+      expect(res).toMatchObject({ body: "v1", status: 200 });
+      expect(res.headers.get("x-yoyou-revision")).toBe("1");
+    });
+
+    it("public のサイトでもプレビューは招待された人だけ", async () => {
+      await seedLunch("public");
+
+      await expect(statusOf("/rev/1/")).resolves.toBe(404);
+      await expect(statusOf("/rev/1/", { as: STRANGER })).resolves.toBe(404);
+      await expect(statusOf("/rev/1/", { as: VIEWER })).resolves.toBe(200);
+    });
+
+    it("private のサイトのプレビューは所有者と editor だけ", async () => {
+      await seedLunch("private");
+
+      await expect(statusOf("/rev/1/", { as: VIEWER })).resolves.toBe(404);
+      await expect(statusOf("/rev/1/", { as: EDITOR })).resolves.toBe(200);
+    });
+
+    it.each(["/rev/3/", "/rev/4/", "/rev/99/", "/rev/0/", "/rev/x/"])(
+      "ready でない・無いリビジョン %s は所有者にも 404",
+      async (path) => {
+        await seedLunch("private");
+
+        await expect(statusOf(path, { as: OWNER })).resolves.toBe(404);
+      }
+    );
+
+    it("/rev/<n> は末尾スラッシュへ 301（クエリは保つ）", async () => {
+      await seedLunch("public");
+
+      const res = await get("/rev/1?x=1");
+
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe("/rev/1/?x=1");
+    });
+
+    it("現行と同じリビジョンもプレビューできる", async () => {
+      await seedLunch("invited");
+
+      await expect(textOf("/rev/2/docs/", { as: VIEWER })).resolves.toBe(
+        "docs"
+      );
+    });
+  });
+
+  /** /_yoyou/login を通り、/_yoyou/auth の URL と state の Cookie を得る。 */
+  const startLogin = async (next = "/docs/") => {
+    const res = await get(`/_yoyou/login?next=${encodeURIComponent(next)}`);
+    const location = new URL(res.headers.get("location") ?? "");
+
+    return {
+      authPath: `${location.pathname}${location.search}`,
+      res,
+      state: location.searchParams.get("state") ?? "",
+      stateCookie: pairOf(setCookieOf(res, LOGIN_STATE_COOKIE)),
+    };
+  };
+
+  describe("/_yoyou/login（入口）", () => {
+    it("state を __Host- の Cookie に置いて /_yoyou/auth へ送る（next は保つ）", async () => {
+      const { res, state, stateCookie } = await startLogin("/docs/?a=1");
+      const location = new URL(res.headers.get("location") ?? "");
+
+      expect(res.status).toBe(302);
+      expect(`${location.origin}${location.pathname}`).toBe(
+        `https://lunch.${BASE_DOMAIN}/_yoyou/auth`
+      );
+      expect(location.searchParams.get("next")).toBe("/docs/?a=1");
+      expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+      expect(stateCookie).toBe(`${LOGIN_STATE_COOKIE}=${state}`);
+    });
+
+    it("state の Cookie は __Host- の条件を満たし、10 分で切れる", async () => {
+      const { res, state } = await startLogin();
+
+      expect(setCookieOf(res, LOGIN_STATE_COOKIE)).toBe(
+        `${LOGIN_STATE_COOKIE}=${state}; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Lax`
+      );
+    });
+
+    it("state は毎回違う", async () => {
+      const [first, second] = await Promise.all([startLogin(), startLogin()]);
+
+      expect(first.state).not.toBe(second.state);
+    });
+
+    it("親ドメインに押し込まれた CF_Authorization を、/_yoyou/auth に届くパスの分だけ消す（Partitioned も）", async () => {
+      const { res } = await startLogin();
+
+      expect(
+        setCookies(res).filter((value) => value.startsWith("CF_Authorization="))
+      ).toStrictEqual(
+        ["/", "/_yoyou", "/_yoyou/", "/_yoyou/auth"].flatMap((path) => {
+          const cookie = `CF_Authorization=; Domain=${BASE_DOMAIN}; Path=${path}; Max-Age=0; Secure`;
+
+          return [cookie, `${cookie}; SameSite=None; Partitioned`];
+        })
+      );
+    });
+
+    it("Access が未設定なら 404 で、Cookie も置かない", async () => {
+      const env = { ...platform.env, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" };
+      const res = await get("/_yoyou/login", { env });
+
+      expect(res.status).toBe(404);
+      expect(setCookies(res)).toStrictEqual([]);
+    });
+  });
+
+  describe("/_yoyou/auth（Access を掛けるパス）", () => {
+    it("state が合えば、Access のヘッダの JWT を __Host- の Cookie に載せ替えて next へ戻す", async () => {
+      await seedLunch("invited");
+
+      const { authPath, stateCookie } = await startLogin("/docs/?a=1");
+      const token = await signer.sign(accessClaims(VIEWER, NOW));
+
+      const res = await get(authPath, {
+        headers: { Cookie: stateCookie },
+        token,
+      });
+
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe(
+        `https://lunch.${BASE_DOMAIN}/docs/?a=1`
+      );
+      expect(setCookieOf(res, SESSION_COOKIE)).toBe(
+        `${SESSION_COOKIE}=${token}; Max-Age=3600; Path=/; Secure; HttpOnly; SameSite=Lax`
+      );
+      // state は使い捨て。
+      expect(setCookieOf(res, LOGIN_STATE_COOKIE)).toBe(
+        `${LOGIN_STATE_COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`
+      );
+    });
+
+    it("入口から通すと、載せ替えた Cookie で招待されたページを開ける", async () => {
+      await seedLunch("invited");
+
+      const { authPath, stateCookie } = await startLogin("/docs/");
+
+      const res = await get(authPath, {
+        as: VIEWER,
+        headers: { Cookie: stateCookie },
+      });
+
+      const page = await handler.fetch(
+        new Request(res.headers.get("location") ?? "", {
+          headers: { Cookie: pairOf(setCookieOf(res, SESSION_COOKIE)) },
+        }),
+        platform.env
+      );
+
+      await expect(page.text()).resolves.toBe("docs");
+    });
+
+    it.each([
+      [
+        "state の Cookie が無い（別サイトから直接送られた）",
+        (state: string) => ({ path: state, cookie: "" }),
+      ],
+      [
+        "state が Cookie と違う",
+        (state: string) => ({ path: `x${state.slice(1)}`, cookie: state }),
+      ],
+      [
+        "state がクエリに無い",
+        (state: string) => ({ path: "", cookie: state }),
+      ],
+    ])(
+      "%s なら Cookie を発行せず、やり直しの導線を付けた 404",
+      async (_label, make) => {
+        await seedLunch("invited");
+
+        const { state } = await startLogin();
+        const { path, cookie } = make(state);
+
+        const res = await get(
+          `/_yoyou/auth?next=${encodeURIComponent("/docs/")}${path === "" ? "" : `&state=${path}`}`,
+          {
+            as: VIEWER,
+            headers:
+              cookie === ""
+                ? {}
+                : { Cookie: `${LOGIN_STATE_COOKIE}=${cookie}` },
+          }
+        );
+
+        expect(res.status).toBe(404);
+        expect(setCookieOf(res, SESSION_COOKIE)).toBeUndefined();
+        await expect(res.text()).resolves.toContain(
+          `href="/_yoyou/login?next=${encodeURIComponent("/docs/")}"`
+        );
+      }
+    );
+
+    it("state の Cookie が 2 つ届いたら通さない", async () => {
+      const { authPath, state } = await startLogin();
+
+      const res = await get(authPath, {
+        as: VIEWER,
+        headers: {
+          Cookie: `${LOGIN_STATE_COOKIE}=${state}; ${LOGIN_STATE_COOKIE}=${state}`,
+        },
+      });
+
+      expect(res.status).toBe(404);
+    });
+
+    it("Access のヘッダが無ければ、Cookie に JWT があっても通さない（押し込まれた Cookie を昇格させない）", async () => {
+      const { authPath, stateCookie } = await startLogin();
+      const tossed = await signer.sign(accessClaims(STRANGER, NOW));
+
+      const res = await get(authPath, {
+        headers: {
+          Cookie: `${stateCookie}; CF_Authorization=${tossed}; ${SESSION_COOKIE}=${tossed}`,
+        },
+      });
+
+      expect(res.status).toBe(404);
+      expect(setCookieOf(res, SESSION_COOKIE)).toBeUndefined();
+    });
+
+    it("時計のずれの許容内で期限切れの JWT は、すぐ消える Cookie にせずやり直させる", async () => {
+      const { authPath, stateCookie } = await startLogin();
+
+      const token = await signer.sign(
+        accessClaims(VIEWER, NOW, { exp: NOW - 10 })
+      );
+
+      const res = await get(authPath, {
+        headers: { Cookie: stateCookie },
+        token,
+      });
+
+      expect(res.status).toBe(404);
+      expect(setCookieOf(res, SESSION_COOKIE)).toBeUndefined();
+    });
+
+    it.each(["//evil.test/", "/.//evil.test", "https://evil.test/"])(
+      "外部への next（%s）はサイトのトップに倒す",
+      async (next) => {
+        const { authPath, stateCookie } = await startLogin(next);
+
+        const res = await get(authPath, {
+          as: VIEWER,
+          headers: { Cookie: stateCookie },
+        });
+
+        expect(new URL(res.headers.get("location") ?? "").host).toBe(
+          `lunch.${BASE_DOMAIN}`
+        );
+      }
+    );
+
+    it("Access が未設定なら 404", async () => {
+      const env = { ...platform.env, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" };
+      const res = await get("/_yoyou/auth?state=x", { as: VIEWER, env });
+
+      expect(res.status).toBe(404);
+      expect(setCookies(res)).toStrictEqual([]);
+    });
+  });
+
+  describe("/_yoyou/logout", () => {
+    it.each([
+      ["直接開いた", "none"],
+      ["サイト自身のリンク", "same-origin"],
+    ])(
+      "%s なら __Host- の Cookie を消して Access のログアウトへ送る",
+      async (_label, site) => {
+        const res = await get("/_yoyou/logout", {
+          headers: { "Sec-Fetch-Site": site },
+        });
+
+        expect(res.status).toBe(302);
+        expect(res.headers.get("location")).toBe(
+          `https://lunch.${BASE_DOMAIN}/cdn-cgi/access/logout`
+        );
+        expect(setCookies(res)).toStrictEqual([
+          `${SESSION_COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`,
+        ]);
+      }
+    );
+
+    it.each(["same-site", "cross-site"])(
+      "別サイトから（Sec-Fetch-Site: %s）は 403 でログアウトさせない",
+      async (site) => {
+        const res = await get("/_yoyou/logout", {
+          headers: { "Sec-Fetch-Site": site },
+        });
+
+        expect(res.status).toBe(403);
+        expect(setCookies(res)).toStrictEqual([]);
+      }
+    );
+
+    it("Access が未設定ならサイトのトップへ", async () => {
+      const env = { ...platform.env, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" };
+      const res = await get("/_yoyou/logout", { env });
+
+      expect(res.headers.get("location")).toBe(`https://lunch.${BASE_DOMAIN}/`);
+    });
+  });
+});

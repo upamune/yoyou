@@ -1,5 +1,12 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "ignoreDependencies": ["@effect/language-service"],
-  "ignorePatterns": ["dist/**", ".wrangler/**"]
+  "ignorePatterns": ["dist/**", ".wrangler/**"],
+  "supportEntry": ["workers/api/src/testing/worker.ts"],
+  "usedClassMembers": [
+    {
+      "extends": "DurableObject",
+      "members": ["*"]
+    }
+  ]
 }

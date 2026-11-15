@@ -10,6 +10,7 @@
   "scripts": {
     "build": "bun run --filter @yoyou/delivery-worker --filter @yoyou/api-worker build",
     "check": "ultracite check --type-aware",
+    "configure": "bun workers/api/scripts/configure.ts",
     "dev": "bun run --filter @yoyou/api-worker dev",
     "fallow": "fallow audit",
     "fix": "ultracite fix --type-aware",

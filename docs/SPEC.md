@@ -130,10 +130,10 @@ const res = await quick.ai.chat([
 | IAP（社員認証） | **Cloudflare Access** | 許可はメールアドレス単位、OTP ログイン。無料枠 50 ユーザー |
 | `quick deploy`（rsync ラッパー） | **CLI**（API 経由で R2 へアップロード） | `deploy` コマンド1発でフォルダ→URL |
 | Cloud SQL + API サーバー（単一） | **API Worker + D1** | DB はドキュメント型 API を D1 上に実装 |
-| AI プロキシ（キーサーバー側） | **API Worker** が LLM 各社へ中継（キーは Secrets） | Workers AI も利用可 |
+| AI プロキシ（キーサーバー側） | **API Worker** が **Workers AI** へ中継（バインディング。モデル・上限は環境変数） | 外部の LLM 各社への中継は未実装 |
 | ファイルアップロード | **R2**（API 経由） |  |
-| データウェアハウス（BigQuery） | 外部接続は API Worker 経由のクエリ中継 | 初期は省略可 |
-| WebSocket | **Durable Objects** | ルーム単位で DO を割り当て |
+| データウェアハウス（BigQuery） | **Durable Object**（サイトごとのキー・バリュー。SQLite） | 外部ウェアハウスからの取り込みは提供しない（2026-11-15 決定） |
+| WebSocket | **Durable Objects** | ルーム単位で DO を割り当て。DB の変更通知（購読）も同じ DO で配る |
 | Identity API | Access の JWT からメール等を解決して返す | 氏名・チーム等は自前プロフィール表で補完 |
 | `quick init` + スキル同梱 | `init` コマンドでスキル／MCP 定義をプロジェクトに配置 | エージェント向け IF は MCP サーバーも用意 |
 
@@ -175,7 +175,7 @@ const res = await quick.ai.chat([
    - コードは公開前提で書く。ドメイン（yoyou.win）・アカウント ID・トークン・メールアドレス等の
      個人値は一切ハードコードせず、設定／環境変数に外出しする
    - 他人が自分の Cloudflare アカウント＋自分のドメインでそのまま立てられること：
-     セットアップ手順（R2/D1 作成、マイグレーション、Access 設定、デプロイ）を README に用意
+     セットアップ手順（R2/D1 作成、マイグレーション、Access 設定、デプロイ）を用意（[SETUP.md](SETUP.md)。README から辿れる）
    - 秘密情報は Secrets／環境変数のみ。サンプル設定（ダミー値）を同梱する
    - ライセンスは未決（agentpost と同じ MIT が想定線）
 
@@ -190,8 +190,8 @@ const res = await quick.ai.chat([
 ## 4. 未決事項
 
 - DB API の互換度：本家の `quick.db` 互換 API をそのまま名乗るか、自前命名にするか
-- Warehouse 対応の要否（初期スコープから外すか）
-- エージェント向け IF の主系統：CLI / MCP / 両方
+- ~~Warehouse 対応の要否（初期スコープから外すか）~~ → Durable Object のストレージをサイトごとのキー・バリューとして提供する（外部接続は無し。[PLATFORM.md](PLATFORM.md)）
+- ~~エージェント向け IF の主系統：CLI / MCP / 両方~~ → 両方を同じパッケージで提供（`yoyou` CLI と `yoyou mcp`。[CLI.md](CLI.md)）
 
 ## 5. 決定済みリソース
 

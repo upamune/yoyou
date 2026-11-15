@@ -1,0 +1,20 @@
+{
+  "name": "@yoyou/access",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudflare Access の JWT を検証して閲覧者のメールアドレスを得る（配信 Worker と API Worker で共有）。",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && effect-tsgo diagnostics --project tsconfig.json"
+  },
+  "dependencies": {
+    "effect": "^4.1.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261115.1"
+  }
+}

@@ -6,7 +6,11 @@
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir dist",
     "dev": "wrangler dev",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && effect-tsgo diagnostics --project tsconfig.json"
+  },
+  "dependencies": {
+    "@yoyou/access": "workspace:*",
+    "effect": "^4.1.4"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",

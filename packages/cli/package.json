@@ -1,16 +1,26 @@
 {
   "name": "@upamune/yoyou",
   "version": "0.1.0",
-  "description": "yoyou の CLI。フォルダをデプロイして URL を受け取る。",
+  "description": "yoyou の CLI。フォルダをデプロイして URL を受け取る。エージェント向けの MCP サーバーも同梱する。",
   "license": "MIT",
   "bin": {
     "yoyou": "./src/cli.ts"
   },
+  "files": [
+    "src",
+    "!src/**/*.test.ts",
+    "!src/testing",
+    "templates"
+  ],
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && effect-tsgo diagnostics --project tsconfig.json"
+  },
+  "dependencies": {
+    "effect": "^4.1.4"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4"
+    "@types/bun": "^1.4.4",
+    "wrangler": "4.162.0"
   }
 }
