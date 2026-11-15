@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "lib": ["ES2022"],
+    "lib": ["ES2023"],
     "types": ["@cloudflare/workers-types"]
   },
   "extends": "../../tsconfig.base.json",

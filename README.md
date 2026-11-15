@@ -15,7 +15,7 @@ Shopify の社内基盤 Quick の体験（デプロイの手軽さと、サイ�
 
 | パッケージ | 役割 |
 | --- | --- |
-| `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決する |
+| `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決し、公開範囲を判定する（[docs/DELIVERY.md](docs/DELIVERY.md)） |
 | `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API（[docs/PLATFORM.md](docs/PLATFORM.md)） |
 | `packages/access` | Cloudflare Access の JWT 検証（配信 Worker と API Worker で共有） |
 | `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init`）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |

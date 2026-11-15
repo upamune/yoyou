@@ -1,14 +1,29 @@
 {
-  // 配信 Worker。サイトごとのサブドメインを R2 のプレフィックスへ解決する。
+  // 配信 Worker。サイトごとのサブドメインを R2 のプレフィックスへ解決し、
+  // D1 の公開範囲（public / invited / private）と招待で閲覧を判定する。
   // ルートは自分のドメインに合わせて有効化する（OSS として配布するため、
   // 特定のドメインはここに書かない）。
   // "routes": [
   //   { "pattern": "*.example.com/*", "zone_name": "example.com" }
   // ],
   "compatibility_date": "2026-11-01",
+  // database_id はセットアップ時に自分の D1 の ID へ差し替える（管理 API と同じ DB）。
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "yoyou",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
   "main": "src/index.ts",
   "name": "yoyou-delivery",
   "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
-  "vars": { "BASE_DOMAIN": "example.com" },
+  // ACCESS_TEAM_DOMAIN（例: myteam.cloudflareaccess.com）と ACCESS_AUD（Access アプリの
+  // AUD タグ）は自分の値に差し替える。空のままだと閲覧者を同定できず、public だけが見える。
+  "vars": {
+    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "",
+    "BASE_DOMAIN": "example.com",
+  },
   "workers_dev": true,
 }
