@@ -2,8 +2,8 @@
 
 `packages/cli`（npm の `@upamune/yoyou`、コマンド名 `yoyou`）。管理 API（[API.md](API.md)）の薄いクライアントで、
 人が使う CLI と、エージェントが使う MCP サーバー（`yoyou mcp`）を 1 つのパッケージで提供する。
-実行には [Bun](https://bun.sh/) 1.3 以上が要る（`bin` は TypeScript のまま配布する）。
-公開後は `bun add -g @upamune/yoyou` で入れるか、`bunx @upamune/yoyou <コマンド>` で入れずに使う。
+実行には [Node.js](https://nodejs.org/) 24 以上が要る（npm には esbuild で束ねた 1 ファイルの JS を配布する）。
+公開後は `npm install -g @upamune/yoyou` で入れるか、`npx @upamune/yoyou <コマンド>` で入れずに使う。
 npm にはまだ公開していないので、それまではリポジトリから動かす（[RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。
 版付けと公開の手順も [RELEASE.md](RELEASE.md)。
 
@@ -223,14 +223,14 @@ yoyou audit --site lunch --limit 20
 | `.claude/skills/yoyou/SKILL.md` | yoyou でサイトを作って公開する手順（公開範囲・制約・MCP ツール） |
 | `.claude/skills/yoyou/client.md` | ページの JS からプラットフォーム API を呼ぶ同梱クライアント（`/_yoyou/client.js`）の使い方と通し例 |
 | `.claude/skills/yoyou/platform-api.md` | ページの JS から使うプラットフォーム API の要約 |
-| `.mcp.json` | `mcpServers.yoyou`（`bunx @upamune/yoyou@<版> mcp`。版は CLI と同じに固定）。他のサーバーの定義は残す |
+| `.mcp.json` | `mcpServers.yoyou`（`npx -y @upamune/yoyou@<版> mcp`。版は CLI と同じに固定）。他のサーバーの定義は残す |
 
 どちらにもトークンや URL は書かない。MCP サーバーは起動した環境の `YOYOU_API_URL` / `YOYOU_TOKEN` か
 設定ファイルを読む。
 
 `.mcp.json` の版は CLI の版に固定される（置いたスキルと MCP サーバーの中身を揃えるため）。CLI を上げたら、
 新しい版で `yoyou init --force` を実行して書き直す。npm に公開する前にリポジトリから使うときは、
-`.mcp.json` の `yoyou` を次のように書き換える（`bun link` を使う形などは
+`.mcp.json` の `yoyou` を次のように書き換える（`npm link` を使う形などは
 [RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。書き換えた後は `--force` を付けない限り
 `yoyou init` で上書きされない。
 
@@ -238,7 +238,7 @@ yoyou audit --site lunch --limit 20
 {
   "mcpServers": {
     "yoyou": {
-      "command": "bun",
+      "command": "node",
       "args": ["/path/to/yoyou/packages/cli/src/cli.ts", "mcp"]
     }
   }
@@ -284,15 +284,15 @@ admin を既定にしない。`deploy` と `issue_token` は破壊的な操作�
 
 ```bash
 cd workers/api
-bunx wrangler d1 migrations apply yoyou --local
-bun run token:bootstrap -- --email you@example.com
+npx wrangler d1 migrations apply yoyou --local
+npm run token:bootstrap -- --email you@example.com
 # 表示された wrangler d1 execute コマンドの --remote を --local にして実行する
 mise run dev                                   # http://localhost:8787
 
 # 別の端末で
 export YOYOU_API_URL=http://localhost:8787
 export YOYOU_TOKEN=...                         # 上で表示されたトークン
-bun packages/cli/src/cli.ts deploy ./site lunch
+node packages/cli/src/cli.ts deploy ./site lunch
 ```
 
 結合テスト（`packages/cli/src/integration.test.ts`）は同じことを自動で行う:

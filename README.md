@@ -46,13 +46,13 @@ Shopify の社内基盤 [Quick](https://shopify.engineering/quick) の体験を�
 ## はじめる
 
 自分の Cloudflare アカウントとドメインで立てる手順は **[docs/SETUP.md](docs/SETUP.md)**。
-R2 / D1 の作成、DNS、Access の設定、`.env` と `bun run configure` による wrangler の設定、
+R2 / D1 の作成、DNS、Access の設定、`.env` と `npm run configure` による wrangler の設定、
 両 Worker のデプロイ、最初の管理トークンの発行までをコマンド付きでたどれる。
 
 ```bash
-mise install && bun install
+mise install && npm install
 cp .env.example .env && $EDITOR .env    # ドメイン、D1 の ID、Access の値
-bun run configure                       # → workers/*/wrangler.local.jsonc（コミットしない）
+npm run configure                       # → workers/*/wrangler.local.jsonc（コミットしない）
 ```
 
 ドメインやアカウント ID などの個人値はリポジトリに書かず、`.env`（と生成される `wrangler.local.jsonc`）で与える。
@@ -60,13 +60,13 @@ bun run configure                       # → workers/*/wrangler.local.jsonc（�
 
 ## 使う
 
-CLI は npm の `@upamune/yoyou`（実行には [Bun](https://bun.sh/) が要る）。
+CLI は npm の `@upamune/yoyou`（実行には [Node.js](https://nodejs.org/) 24 以上が要る）。
 
 ```bash
-bun add -g @upamune/yoyou     # 公開後。入れずに使うなら bunx @upamune/yoyou <コマンド>
+npm install -g @upamune/yoyou     # 公開後。入れずに使うなら npx @upamune/yoyou <コマンド>
 ```
 
-npm にはまだ公開していない。それまではリポジトリから動かす（`alias yoyou="bun $PWD/packages/cli/src/cli.ts"`、
+npm にはまだ公開していない。それまではリポジトリから動かす（`alias yoyou="node $PWD/packages/cli/src/cli.ts"`、
 ほかの方法は [docs/RELEASE.md](docs/RELEASE.md#公開前に手元で使う)）。
 
 ```bash
