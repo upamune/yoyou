@@ -22,16 +22,21 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
     },
   ],
-  // WebSocket のルーム（Room）と Data warehouse（Warehouse）の Durable Object。
-  // どちらも SQLite のストレージを使う（無料プランでも使える）。
+  // WebSocket のルーム（Room）、Data warehouse（Warehouse）、Database / File / Warehouse の
+  // 回数の上限を数える Limiter の Durable Object。どれも SQLite のクラスとして宣言する（無料プランでも使える。
+  // Limiter はストレージを使わずメモリで数える）。Limiter を消すと回数は数えない。
   "durable_objects": {
     "bindings": [
       { "class_name": "Room", "name": "ROOMS" },
       { "class_name": "Warehouse", "name": "WAREHOUSE" },
+      { "class_name": "Limiter", "name": "RATE_LIMITER" },
     ],
   },
   "main": "src/index.ts",
-  "migrations": [{ "new_sqlite_classes": ["Room", "Warehouse"], "tag": "v1" }],
+  "migrations": [
+    { "new_sqlite_classes": ["Room", "Warehouse"], "tag": "v1" },
+    { "new_sqlite_classes": ["Limiter"], "tag": "v2" },
+  ],
   "name": "yoyou-api",
   "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
   // AI の呼び出し回数の上限（閲覧者ごと、全サイト合わせて 60 秒に 20 回）。
@@ -49,6 +54,10 @@
   //
   // AI_MODEL は Workers AI のモデル名（空なら AI の API は 503）、AI_MAX_TOKENS は 1 回の応答の
   // 最大トークン数の上限、AI_GATEWAY_ID は経由させる AI Gateway の ID（任意。空なら直接呼ぶ）。
+  //
+  // RATE_LIMIT_<DB|FILES|WAREHOUSE>_<SITE|VIEWER> は Database / File / Warehouse の API の
+  // 60 秒あたりの回数の上限（SITE はサイト全体、VIEWER はそのサイトでの閲覧者 1 人。匿名は IP ごと）。
+  // 0 で数えない。空なら既定値（docs/PLATFORM.md）。
   "vars": {
     "ACCESS_AUD": "",
     "ACCESS_TEAM_DOMAIN": "",
@@ -56,6 +65,12 @@
     "AI_MAX_TOKENS": "1024",
     "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "BASE_DOMAIN": "example.com",
+    "RATE_LIMIT_DB_SITE": "3000",
+    "RATE_LIMIT_DB_VIEWER": "300",
+    "RATE_LIMIT_FILES_SITE": "3000",
+    "RATE_LIMIT_FILES_VIEWER": "600",
+    "RATE_LIMIT_WAREHOUSE_SITE": "3000",
+    "RATE_LIMIT_WAREHOUSE_VIEWER": "300",
   },
   "workers_dev": true,
 }

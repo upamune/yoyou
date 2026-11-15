@@ -235,6 +235,17 @@ describe("yoyou-delivery", () => {
       await expect(statusOf("/")).resolves.toBe(404);
     });
 
+    it("削除中（管理 API の DELETE が掃除している最中）のサイトは 404", async () => {
+      await seedLunch("public");
+      await platform.env.DB.prepare(
+        "UPDATE sites SET deleting_at = ? WHERE name = 'lunch'"
+      )
+        .bind(AT)
+        .run();
+
+      await expect(statusOf("/")).resolves.toBe(404);
+    });
+
     it("GET / HEAD 以外は 405", async () => {
       await seedLunch("public");
 

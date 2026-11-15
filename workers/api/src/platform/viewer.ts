@@ -22,6 +22,11 @@ export type ViewerRole = "editor" | "owner" | "viewer";
 
 export interface SiteAccess {
   readonly site: string;
+  /**
+   * サイトの代（sites.created_at）。消して同じ名前で作り直したサイトを前のサイトと区別する
+   * （Durable Object は名前で選ぶので、前のサイトのものに当たりうる）。
+   */
+  readonly incarnation: string;
   readonly visibility: Visibility;
   /** Access で同定できた閲覧者のメールアドレス（小文字）。匿名なら null。 */
   readonly email: string | null;
@@ -129,7 +134,8 @@ export const resolveAccess = (input: ResolveInput) =>
 
     const site = yield* findSite(input.env.DB, name);
 
-    if (site === null) {
+    // 削除中のサイトは無いものとして扱う（削除が掃除している最中に書かせない）。
+    if (site === null || site.deletingAt !== null) {
       return yield* notFound();
     }
 
@@ -143,6 +149,7 @@ export const resolveAccess = (input: ResolveInput) =>
     return {
       canWrite: email !== null,
       email,
+      incarnation: site.createdAt,
       role,
       site: name,
       visibility: site.visibility,

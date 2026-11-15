@@ -12,6 +12,8 @@
  */
 import { Option, Schema } from "effect";
 
+import { FieldPath, MAX_FILTERS, MAX_IN_VALUES, Scalar } from "./query";
+
 /** ルームに参加している 1 接続。id は接続ごとに振る推測できない値。 */
 const Peer = Schema.Struct({
   displayName: Schema.NullOr(Schema.String),
@@ -20,6 +22,30 @@ const Peer = Schema.Struct({
 });
 
 export type PeerValue = typeof Peer.Type;
+
+type ScalarValue = typeof Scalar.Type;
+
+/**
+ * Database の購読の絞り込みの 1 条件。検索（query.ts）の eq / in と同じ意味:
+ * 型も含めて等しい（"1" と 1 と true は別物）、null はフィールドが無い文書にも当たる。
+ */
+const SubscriptionCondition = Schema.Union([
+  Schema.Struct({ field: FieldPath, op: Schema.Literal("eq"), value: Scalar }),
+  Schema.Struct({
+    field: FieldPath,
+    op: Schema.Literal("in"),
+    value: Schema.Array(Scalar).pipe(
+      Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_IN_VALUES))
+    ),
+  }),
+]);
+
+/** 購読の絞り込み（条件はすべて AND）。 */
+export const SubscriptionFilter = Schema.Array(SubscriptionCondition).pipe(
+  Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_FILTERS))
+);
+
+export type SubscriptionFilterValue = typeof SubscriptionFilter.Type;
 
 /**
  * 接続に付けて保存する情報（Durable Object のハイバネーションをまたいで残る）。
@@ -37,6 +63,14 @@ export const Attachment = Schema.Struct({
    * ログインした人のメールアドレスが漏れるので見せない（DB が書き手を返さないのと同じ）。
    */
   showEmails: Schema.Boolean,
+  /**
+   * サイトの代（sites.created_at）。サイトを消して同じ名前で作り直すと Durable Object は同じものに
+   * 当たるので、前のサイトの接続を新しいサイトの接続と混ぜないために使う。
+   * この仕組みより前に繋がった接続には無い。
+   */
+  incarnation: Schema.optionalKey(Schema.String),
+  /** db の購読の絞り込み。あれば条件に合う文書の変更だけを届ける。 */
+  filter: Schema.optionalKey(SubscriptionFilter),
   /**
    * 接続数を数える単位（メールアドレス、匿名なら接続元の IP）。他の参加者には見せない。
    * 1 人で接続を埋めてルームを使えなくさせないために使う。
@@ -317,3 +351,80 @@ export const rejectPayload = (
         "TooManyConnections",
         `1 人が 1 ルームに張れる接続は ${MAX_CONNECTIONS_PER_VIEWER} 本まで`
       );
+
+// --- サイトの代 ------------------------------------------------------------------
+
+/** 接続（と、これから参加・配信する側の代）の中でいちばん新しいサイトの代。無ければ null。 */
+export const newestIncarnation = (
+  attachments: readonly AttachmentValue[],
+  extra?: string
+): string | null =>
+  [...attachments.map((attachment) => attachment.incarnation), extra].reduce<
+    string | null
+  >(
+    (newest, incarnation) =>
+      incarnation !== undefined && (newest === null || incarnation > newest)
+        ? incarnation
+        : newest,
+    null
+  );
+
+/**
+ * 削除済みのサイト（古い代）の接続か。閉じて再接続させる（再接続では閲覧者を確かめ直すので、
+ * 消したサイトの閲覧者が作り直したサイトのやりとりを受け取り続けない）。代を持たない接続は残す。
+ */
+export const isStaleConnection = (
+  attachment: AttachmentValue,
+  newest: string | null
+): boolean =>
+  attachment.incarnation !== undefined &&
+  newest !== null &&
+  attachment.incarnation < newest;
+
+// --- 購読の絞り込み ----------------------------------------------------------------
+
+const isPlainObject = (
+  value: unknown
+): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** "a.b.c" のフィールドの値。途中がオブジェクトでなければ undefined（無い）。 */
+const fieldValue = (data: unknown, path: string): unknown =>
+  path
+    .split(".")
+    .reduce<unknown>(
+      (value, segment) =>
+        isPlainObject(value) && Object.hasOwn(value, segment)
+          ? value[segment]
+          : undefined,
+      data
+    );
+
+const scalarEquals = (actual: unknown, expected: ScalarValue): boolean =>
+  expected === null
+    ? actual === undefined || actual === null
+    : actual === expected;
+
+/** 文書の本体（data）が絞り込みの条件にすべて当たるか。 */
+export const matchesFilter = (
+  filter: SubscriptionFilterValue,
+  data: unknown
+): boolean =>
+  filter.every((condition) => {
+    const actual = fieldValue(data, condition.field);
+
+    return condition.op === "eq"
+      ? scalarEquals(actual, condition.value)
+      : condition.value.some((expected) => scalarEquals(actual, expected));
+  });
+
+/**
+ * 変更通知を届けるか。絞り込みの無い購読には常に届ける。絞り込みのある購読には、
+ * 変更後の文書（削除なら消える前の文書）が条件に当たるときだけ届ける。
+ */
+export const wantsNotice = (
+  attachment: AttachmentValue,
+  data: unknown
+): boolean =>
+  attachment.filter === undefined ||
+  (data !== undefined && matchesFilter(attachment.filter, data));

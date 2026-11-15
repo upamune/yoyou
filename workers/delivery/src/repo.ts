@@ -58,7 +58,7 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(
 
 /**
  * サイト・パス規則・（プレビューなら）リビジョンの状態を 1 往復で読む。
- * サイトが無ければ null。
+ * サイトが無ければ null。削除中（管理 API の DELETE が掃除している最中）のサイトも無いものとして扱う。
  */
 export const loadSite = (
   db: D1Database,
@@ -71,7 +71,7 @@ export const loadSite = (
         .prepare(
           `SELECT visibility, owner_email AS ownerEmail,
                   current_revision AS currentRevision
-             FROM sites WHERE name = ?`
+             FROM sites WHERE name = ? AND deleting_at IS NULL`
         )
         .bind(site),
       db

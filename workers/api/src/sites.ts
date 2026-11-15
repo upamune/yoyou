@@ -4,6 +4,7 @@ import type { Schema } from "effect";
 import { requireScope } from "./auth";
 import type { Role, Visibility } from "./domain";
 import { Conflict, Forbidden, NotFound } from "./errors";
+import type { Limiter } from "./objects/limiter";
 import type { Room } from "./objects/room";
 import type { Warehouse } from "./objects/warehouse";
 import {
@@ -56,6 +57,17 @@ export interface Bindings {
   readonly ROOMS?: DurableObjectNamespace<Room>;
   /** Data warehouse: サイトごとのキー・バリューの Durable Object。無ければ 503。 */
   readonly WAREHOUSE?: DurableObjectNamespace<Warehouse>;
+  /**
+   * Database / File / Warehouse の回数の上限を数える Durable Object（サイトごと）。
+   * 無ければ数えない。上限は下の RATE_LIMIT_*（60 秒あたり。0 で数えない。空なら既定値）。
+   */
+  readonly RATE_LIMITER?: DurableObjectNamespace<Limiter>;
+  readonly RATE_LIMIT_DB_SITE?: string;
+  readonly RATE_LIMIT_DB_VIEWER?: string;
+  readonly RATE_LIMIT_FILES_SITE?: string;
+  readonly RATE_LIMIT_FILES_VIEWER?: string;
+  readonly RATE_LIMIT_WAREHOUSE_SITE?: string;
+  readonly RATE_LIMIT_WAREHOUSE_VIEWER?: string;
 }
 
 /** Workers AI に渡す会話の 1 発言。 */
@@ -139,7 +151,8 @@ const audit = (
 const syncPointer = (ctx: RequestContext, name: string) =>
   findSite(ctx.env.DB, name).pipe(
     Effect.flatMap((site) => {
-      const revision = site?.currentRevision ?? null;
+      // 削除中のサイトには書き出さない（削除が消した R2 にポインタを戻さない）。
+      const revision = site?.deletingAt === null ? site.currentRevision : null;
 
       return revision === null
         ? Effect.void
@@ -152,6 +165,21 @@ const loadSite = (ctx: RequestContext, name: string) =>
     Effect.filterOrFail(
       (site): site is SiteRow => site !== null,
       () => new NotFound({ message: `site ${name} not found` })
+    )
+  );
+
+/** 削除中のサイトへの変更（デプロイ・ロールバック・共有設定）は 409。 */
+export const siteBeingDeleted = (site: string) =>
+  new Conflict({
+    message: `site ${site} は削除中です（DELETE /v1/sites/${site} をやり直すと削除を完了します）`,
+  });
+
+/** 変更の対象にできるサイト（存在して、削除中でない）。 */
+const loadActiveSite = (ctx: RequestContext, name: string) =>
+  loadSite(ctx, name).pipe(
+    Effect.filterOrFail(
+      (site) => site.deletingAt === null,
+      () => siteBeingDeleted(name)
     )
   );
 
@@ -226,6 +254,7 @@ const createSiteRecord = (
 const toSiteView = (env: Bindings, site: SiteRow) => ({
   createdAt: site.createdAt,
   currentRevision: site.currentRevision,
+  deletingAt: site.deletingAt,
   name: site.name,
   ownerEmail: site.ownerEmail,
   updatedAt: site.updatedAt,
@@ -249,7 +278,7 @@ export const createSite = (
 
     if (!created) {
       return yield* new Conflict({
-        message: `site ${input.name} already exists`,
+        message: `site ${input.name} already exists（削除中を含む）`,
       });
     }
 
@@ -302,11 +331,17 @@ const ensureDeployableSite = (ctx: RequestContext, name: string) =>
   Effect.gen(function* ensure() {
     yield* requireScope(ctx.principal, "deploy");
 
-    if ((yield* findSite(ctx.env.DB, name)) === null) {
+    const existing = yield* findSite(ctx.env.DB, name);
+
+    if (existing === null) {
       yield* requireNamespace(ctx, name);
       yield* createSiteRecord(ctx, name, DEFAULT_VISIBILITY);
     } else {
       yield* requireDeploy(ctx, name);
+
+      if (existing.deletingAt !== null) {
+        return yield* siteBeingDeleted(name);
+      }
     }
   });
 
@@ -349,6 +384,11 @@ export const deploy = (
       site,
       ctx.principal.tokenId,
       ctx.now
+    ).pipe(
+      Effect.filterOrFail(
+        (allocated): allocated is number => allocated !== null,
+        () => siteBeingDeleted(site)
+      )
     );
 
     yield* uploadRevision(ctx, site, revision, files);
@@ -426,7 +466,7 @@ export const rollback = (
   Effect.gen(function* run() {
     yield* requireDeploy(ctx, name);
 
-    const site = yield* loadSite(ctx, name);
+    const site = yield* loadActiveSite(ctx, name);
     const target = yield* resolveRollbackTarget(ctx, site, requested);
 
     if (target === null || target.status !== "ready") {
@@ -469,7 +509,7 @@ const changeSharing = (
   Effect.gen(function* run() {
     yield* requireShare(ctx, name);
 
-    const site = yield* loadSite(ctx, name);
+    const site = yield* loadActiveSite(ctx, name);
     const change = build(site);
 
     yield* batch(ctx.env.DB, action, [

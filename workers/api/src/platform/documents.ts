@@ -245,6 +245,7 @@ export const patchDocument = (
         AND length(CAST(json_patch(data, ?4) AS BLOB)) <= ?7`,
   });
 
+/** 文書を消す。消える前の本体（購読の絞り込みの判定に使う）も返す。 */
 export const deleteDocument = (
   ctx: PlatformContext,
   collection: string,
@@ -253,21 +254,28 @@ export const deleteDocument = (
   Effect.gen(function* remove() {
     yield* requireWrite(ctx.access);
 
-    const result = yield* d1(
+    const row = yield* d1(
       "documents.delete",
       async () =>
         await ctx.env.DB.prepare(
-          "DELETE FROM db_documents WHERE site = ? AND collection = ? AND id = ?"
+          `DELETE FROM db_documents WHERE site = ? AND collection = ? AND id = ?
+           RETURNING data`
         )
           .bind(ctx.access.site, collection, id)
-          .run()
+          .first<{ data: string }>()
     );
 
-    if (result.meta.changes === 0) {
+    if (row === null) {
       return yield* documentNotFound(collection, id);
     }
 
-    return { deleted: true, id };
+    const data = yield* Effect.try({
+      catch: (cause) =>
+        new StorageError({ cause, operation: "documents.parse" }),
+      try: (): unknown => JSON.parse(row.data),
+    });
+
+    return { data, id };
   });
 
 /** コレクションの文書を条件・並び順・件数で探す。 */

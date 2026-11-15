@@ -15,7 +15,7 @@ const FIELD_PATTERN = new RegExp(
   "u"
 );
 
-const FieldPath = Schema.String.pipe(
+export const FieldPath = Schema.String.pipe(
   Schema.check(
     Schema.isPattern(FIELD_PATTERN, {
       message: "フィールドは英数字と _（先頭は数字以外）を . でつないだ名前",
@@ -23,7 +23,7 @@ const FieldPath = Schema.String.pipe(
   )
 );
 
-const Scalar = Schema.Union([
+export const Scalar = Schema.Union([
   Schema.String,
   Schema.Finite,
   Schema.Boolean,
@@ -34,7 +34,7 @@ type ScalarValue = typeof Scalar.Type;
 
 const Comparable = Schema.Union([Schema.String, Schema.Finite]);
 
-const MAX_IN_VALUES = 30;
+export const MAX_IN_VALUES = 30;
 
 const Filter = Schema.Union([
   Schema.Struct({
@@ -61,7 +61,7 @@ type FilterValue = typeof Filter.Type;
 /** 1 回で返す件数の上限（文書の上限 64KiB と掛けて 32MB 程度に収める）。 */
 const MAX_LIMIT = 500;
 const DEFAULT_LIMIT = 100;
-const MAX_FILTERS = 10;
+export const MAX_FILTERS = 10;
 
 const Direction = Schema.Literals(["asc", "desc"]);
 

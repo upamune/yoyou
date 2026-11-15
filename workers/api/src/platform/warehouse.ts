@@ -146,7 +146,7 @@ export const getEntry = (ctx: PlatformContext, key: string) =>
     const entry = yield* call(
       ctx,
       "warehouse.get",
-      async (stub) => await stub.get(key)
+      async (stub) => await stub.get(ctx.access.incarnation, key)
     );
 
     return entry === null ? yield* notFound(key) : yield* toView(entry);
@@ -164,7 +164,12 @@ export const listEntries = (
       ctx,
       "warehouse.list",
       async (stub) =>
-        await stub.list(params.prefix ?? "", params.cursor ?? "", limit)
+        await stub.list(
+          ctx.access.incarnation,
+          params.prefix ?? "",
+          params.cursor ?? "",
+          limit
+        )
     );
 
     const entries = yield* Effect.forEach(result.entries, toView);
@@ -189,7 +194,7 @@ export const putEntry = (
     const result = yield* call(
       ctx,
       "warehouse.put",
-      async (stub) => await stub.put(key, json, ctx.now)
+      async (stub) => await stub.put(ctx.access.incarnation, key, json, ctx.now)
     );
 
     return yield* written(key, result);
@@ -203,7 +208,8 @@ export const incrementEntry = (ctx: PlatformContext, key: string, by: number) =>
     const result = yield* call(
       ctx,
       "warehouse.increment",
-      async (stub) => await stub.increment(key, by, ctx.now)
+      async (stub) =>
+        await stub.increment(ctx.access.incarnation, key, by, ctx.now)
     );
 
     return yield* written(key, result);
@@ -216,7 +222,7 @@ export const deleteEntry = (ctx: PlatformContext, key: string) =>
     const removed = yield* call(
       ctx,
       "warehouse.delete",
-      async (stub) => await stub.delete(key)
+      async (stub) => await stub.delete(ctx.access.incarnation, key)
     );
 
     return removed ? { deleted: true, key } : yield* notFound(key);

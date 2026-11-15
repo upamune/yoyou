@@ -7,6 +7,12 @@
  *
  * サイトの名前空間は API Worker がインスタンスを選ぶ（idFromName(<site>)）ことで分ける。
  * ここに届くのは API Worker のバインディングからだけ。
+ *
+ * サイトは消して同じ名前で作り直せるので、インスタンスは同じ名前の別のサイトに使い回される。
+ * どの呼び出しにもサイトの代（incarnation = sites.created_at）を付け、インスタンスは最後に見た代を持つ:
+ * - 新しい代が来たら、前の代の中身を消してから引き継ぐ（削除の clear が届かなかった場合の保険）
+ * - 古い代（削除済みのサイトからの遅れた呼び出し）は断る（StaleIncarnation を投げ、API Worker では 500）
+ * サイトを消すときは clear で中身を消す（API Worker の deleteSite）。
  */
 import { DurableObject } from "cloudflare:workers";
 import { Option, Schema } from "effect";
@@ -52,7 +58,15 @@ const SCHEMA = [
      bytes INTEGER NOT NULL
    )`,
   "INSERT OR IGNORE INTO usage (id, bytes) VALUES (1, 0)",
+  // このインスタンスを使っているサイトの代（sites.created_at）。
+  `CREATE TABLE IF NOT EXISTS meta (
+     id INTEGER PRIMARY KEY CHECK (id = 1),
+     incarnation TEXT NOT NULL
+   )`,
 ];
+
+/** 削除済みのサイト（古い代）からの呼び出し。 */
+export const STALE_INCARNATION = "StaleIncarnation";
 
 /** 値が数値の JSON か（加算できるか）。 */
 const decodeNumber = Schema.decodeUnknownOption(
@@ -110,7 +124,57 @@ const store = (sql: SqlStorage) => {
     return { entry: { key, updatedAt: now, value }, ok: true };
   };
 
+  const wipe = (): void => {
+    sql.exec("DELETE FROM entries");
+    sql.exec("UPDATE usage SET bytes = 0 WHERE id = 1");
+  };
+
+  const currentIncarnation = (): string | null =>
+    sql
+      .exec<{ incarnation: string }>(
+        "SELECT incarnation FROM meta WHERE id = 1"
+      )
+      .toArray()[0]?.incarnation ?? null;
+
+  /**
+   * 呼び出し元のサイトの代に合わせる。同じ代ならそのまま、新しい代なら前の代の中身を消して
+   * 引き継ぐ。古い代なら false（中身には触れさせない）。代を持たない（この仕組みより前に作られた）
+   * インスタンスは、中身ごと今の代のものとして引き継ぐ。
+   */
+  const enter = (incarnation: string): boolean => {
+    const current = currentIncarnation();
+
+    if (current === incarnation) {
+      return true;
+    }
+
+    if (current !== null && incarnation < current) {
+      return false;
+    }
+
+    if (current !== null) {
+      wipe();
+    }
+
+    sql.exec(
+      `INSERT INTO meta (id, incarnation) VALUES (1, ?)
+       ON CONFLICT (id) DO UPDATE SET incarnation = excluded.incarnation`,
+      incarnation
+    );
+
+    return true;
+  };
+
   return {
+    /** 中身をすべて消す（サイトの削除）。新しい代がすでに使っていれば何もしない。 */
+    clear: (incarnation: string): void => {
+      if (enter(incarnation)) {
+        wipe();
+      }
+    },
+
+    enter,
+
     get: (key: string): WarehouseEntry | null => {
       const row = find(key);
 
@@ -185,27 +249,61 @@ export class Warehouse extends DurableObject {
     this.store = store(sql);
   }
 
-  get(key: string): WarehouseEntry | null {
-    return this.store.get(key);
+  /** 代を確かめてから run を 1 トランザクションで走らせる。古い代なら投げる。 */
+  private within<A>(incarnation: string, run: () => A): A {
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.store.enter(incarnation)) {
+        throw new Error(STALE_INCARNATION);
+      }
+
+      return run();
+    });
   }
 
-  list(prefix: string, after: string, limit: number): WarehouseList {
-    return this.store.list(prefix, after, limit);
+  get(incarnation: string, key: string): WarehouseEntry | null {
+    return this.within(incarnation, () => this.store.get(key));
   }
 
-  put(key: string, value: string, now: string): WarehouseWrite {
-    return this.ctx.storage.transactionSync(() =>
-      this.store.put(key, value, now)
+  list(
+    incarnation: string,
+    prefix: string,
+    after: string,
+    limit: number
+  ): WarehouseList {
+    return this.within(incarnation, () =>
+      this.store.list(prefix, after, limit)
     );
   }
 
-  increment(key: string, by: number, now: string): WarehouseWrite {
-    return this.ctx.storage.transactionSync(() =>
-      this.store.increment(key, by, now)
-    );
+  put(
+    incarnation: string,
+    key: string,
+    value: string,
+    now: string
+  ): WarehouseWrite {
+    return this.within(incarnation, () => this.store.put(key, value, now));
   }
 
-  delete(key: string): boolean {
-    return this.ctx.storage.transactionSync(() => this.store.remove(key));
+  increment(
+    incarnation: string,
+    key: string,
+    by: number,
+    now: string
+  ): WarehouseWrite {
+    return this.within(incarnation, () => this.store.increment(key, by, now));
+  }
+
+  delete(incarnation: string, key: string): boolean {
+    return this.within(incarnation, () => this.store.remove(key));
+  }
+
+  /**
+   * サイトを消すときに API Worker が呼ぶ（バインディング経由でしか届かない内部の入口）。
+   * 中身をすべて消す。何度呼んでも同じ結果になる。
+   */
+  clear(incarnation: string): void {
+    this.ctx.storage.transactionSync(() => {
+      this.store.clear(incarnation);
+    });
   }
 }
