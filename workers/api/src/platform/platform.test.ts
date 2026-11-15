@@ -1,0 +1,940 @@
+import { accessClaims, createSigner, fakeJwks } from "@yoyou/access/testing";
+import type { TestSigner } from "@yoyou/access/testing";
+import { Schema } from "effect";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { createApp } from "../app";
+import type { Visibility } from "../domain";
+import { startTestEnv } from "../testing/env";
+import type { TestEnv } from "../testing/env";
+
+const OWNER = "owner@example.test";
+const VIEWER = "viewer@example.test";
+const EDITOR = "editor@example.test";
+const STRANGER = "stranger@example.test";
+
+interface PlatformCall {
+  readonly method?: string;
+  /** 閲覧者のメールアドレス（CF_Authorization Cookie に JWT を載せる）。省略で匿名。 */
+  readonly as?: string;
+  readonly json?: Schema.Json;
+  readonly form?: FormData;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** 書き込みに付ける Origin。既定はサイト自身のオリジン、null で付けない。 */
+  readonly origin?: string | null;
+}
+
+interface Result {
+  readonly status: number;
+  /** JSON の応答は解析済みの値、それ以外は本文のテキスト。 */
+  readonly body: unknown;
+  readonly headers: Headers;
+}
+
+const WithId = Schema.Struct({ id: Schema.String });
+const WithCreatedAt = Schema.Struct({ createdAt: Schema.String });
+const DocumentList = Schema.Struct({ documents: Schema.Array(WithId) });
+
+const idOf = (result: Result): string =>
+  Schema.decodeUnknownSync(WithId)(result.body).id;
+
+const documentIds = (result: Result): readonly string[] =>
+  Schema.decodeUnknownSync(DocumentList)(result.body).documents.map(
+    (doc) => doc.id
+  );
+
+const fileForm = (name: string, content: string, type: string): FormData => {
+  const form = new FormData();
+  form.append("file", new File([content], name, { type }));
+
+  return form;
+};
+
+const methodOf = (options: PlatformCall): string =>
+  options.method ?? (options.form === undefined ? "GET" : "POST");
+
+const requestBody = (options: PlatformCall) => {
+  if (options.form !== undefined) {
+    return options.form;
+  }
+
+  return options.json === undefined ? undefined : JSON.stringify(options.json);
+};
+
+describe("プラットフォーム API", () => {
+  let t: TestEnv;
+  let signer: TestSigner;
+  let app: ReturnType<typeof createApp>;
+
+  beforeAll(async () => {
+    t = await startTestEnv();
+    signer = await createSigner("test-key");
+    app = createApp({ keyStore: fakeJwks([signer.jwk]).keyStore });
+  });
+
+  beforeEach(async () => {
+    await t.reset();
+  });
+
+  afterAll(async () => {
+    await t.dispose();
+  });
+
+  const seedSite = async (
+    name: string,
+    visibility: Visibility,
+    invitations: Readonly<Record<string, "editor" | "viewer">> = {}
+  ) => {
+    const now = new Date().toISOString();
+
+    await t.env.DB.batch([
+      t.env.DB.prepare(
+        `INSERT INTO sites (name, visibility, owner_email, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).bind(name, visibility, OWNER, now, now),
+      ...Object.entries(invitations).map(([email, role]) =>
+        t.env.DB.prepare(
+          `INSERT INTO site_invitations (site, email, role, created_at)
+           VALUES (?, ?, ?, ?)`
+        ).bind(name, email, role, now)
+      ),
+    ]);
+  };
+
+  const jwtFor = async (email: string) =>
+    await signer.sign(accessClaims(email, Math.floor(Date.now() / 1000)));
+
+  const buildHeaders = async (site: string, options: PlatformCall) => {
+    const headers = new Headers(options.headers);
+
+    if (options.as !== undefined) {
+      headers.set("Cookie", `CF_Authorization=${await jwtFor(options.as)}`);
+    }
+
+    if (options.json !== undefined) {
+      headers.set("Content-Type", "application/json");
+    }
+
+    const origin =
+      options.origin === undefined
+        ? `https://${site}.example.test`
+        : options.origin;
+
+    if (methodOf(options) !== "GET" && origin !== null) {
+      headers.set("Origin", headers.get("Origin") ?? origin);
+    }
+
+    return headers;
+  };
+
+  const call = async (
+    site: string,
+    path: string,
+    options: PlatformCall = {}
+  ): Promise<Result> => {
+    const res = await app.request(
+      `https://${site}.example.test/_yoyou/api${path}`,
+      {
+        body: requestBody(options),
+        headers: await buildHeaders(site, options),
+        method: methodOf(options),
+      },
+      t.env
+    );
+
+    const isJson =
+      res.headers.get("content-type")?.startsWith("application/json") ?? false;
+
+    const body: unknown = isJson ? await res.json() : await res.text();
+
+    return { body, headers: res.headers, status: res.status };
+  };
+
+  const statusOf = async (
+    site: string,
+    path: string,
+    options: PlatformCall = {}
+  ) => {
+    const result = await call(site, path, options);
+
+    return result.status;
+  };
+
+  const createPost = async () => {
+    await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+    const created = await call("lunch", "/db/posts", {
+      as: VIEWER,
+      json: { status: "draft", tags: ["a"], title: "Hello" },
+      method: "POST",
+    });
+
+    return { created, id: idOf(created) };
+  };
+
+  const query = async (body: Schema.Json) =>
+    await call("blog", "/db/items/query", { json: body, method: "POST" });
+
+  const uploadMenu = async () => {
+    await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+    const uploaded = await call("lunch", "/files", {
+      as: VIEWER,
+      form: fileForm("../menu.png", "PNGDATA", "image/png"),
+    });
+
+    return { id: idOf(uploaded), uploaded };
+  };
+
+  describe("呼び出し元サイトと閲覧者の同定", () => {
+    it("public は匿名でも読めるが書けない", async () => {
+      await seedSite("blog", "public");
+
+      await expect(call("blog", "/identity")).resolves.toMatchObject({
+        body: {
+          canWrite: false,
+          displayName: null,
+          email: null,
+          loginUrl: "/_yoyou/login",
+          role: null,
+          site: "blog",
+        },
+        status: 200,
+      });
+      await expect(
+        statusOf("blog", "/db/posts", { json: { a: 1 }, method: "POST" })
+      ).resolves.toBe(401);
+    });
+
+    it("public でもログインしていれば誰でも書ける", async () => {
+      await seedSite("blog", "public");
+
+      await expect(
+        call("blog", "/identity", { as: STRANGER })
+      ).resolves.toMatchObject({
+        body: { canWrite: true, email: STRANGER, role: null },
+      });
+      await expect(
+        statusOf("blog", "/db/posts", {
+          as: STRANGER,
+          json: { a: 1 },
+          method: "POST",
+        })
+      ).resolves.toBe(201);
+    });
+
+    it("invited は所有者と招待された人だけ。それ以外は 404", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+      await expect(
+        call("lunch", "/identity", { as: VIEWER })
+      ).resolves.toMatchObject({
+        body: { canWrite: true, email: VIEWER, role: "viewer" },
+        status: 200,
+      });
+      await expect(
+        call("lunch", "/identity", { as: "Owner@Example.test" })
+      ).resolves.toMatchObject({ body: { role: "owner" }, status: 200 });
+
+      const denied = await Promise.all([
+        statusOf("lunch", "/identity"),
+        statusOf("lunch", "/identity", { as: STRANGER }),
+        statusOf("lunch", "/db/posts", { as: STRANGER }),
+      ]);
+
+      expect(denied).toStrictEqual([404, 404, 404]);
+    });
+
+    it("private は所有者と editor だけ（viewer は 404）", async () => {
+      await seedSite("diary", "private", {
+        [EDITOR]: "editor",
+        [VIEWER]: "viewer",
+      });
+
+      await expect(
+        call("diary", "/identity", { as: EDITOR })
+      ).resolves.toMatchObject({ body: { role: "editor" }, status: 200 });
+
+      const statuses = await Promise.all([
+        statusOf("diary", "/identity", { as: OWNER }),
+        statusOf("diary", "/identity", { as: VIEWER }),
+      ]);
+
+      expect(statuses).toStrictEqual([200, 404]);
+    });
+
+    it("無いサイト・サイトでないホストは 404", async () => {
+      const res = await app.request(
+        "https://api.example.test/_yoyou/api/identity",
+        {},
+        t.env
+      );
+
+      expect(res.status).toBe(404);
+      await expect(statusOf("nothing", "/identity")).resolves.toBe(404);
+    });
+
+    it("検証できない JWT は匿名として扱う", async () => {
+      await seedSite("blog", "public");
+      const other = await createSigner("test-key");
+
+      const forged = await other.sign(
+        accessClaims(OWNER, Math.floor(Date.now() / 1000))
+      );
+
+      await expect(
+        call("blog", "/identity", {
+          headers: { Cookie: `CF_Authorization=${forged}` },
+        })
+      ).resolves.toMatchObject({ body: { email: null }, status: 200 });
+    });
+
+    it("表示名を登録すると Identity に出る", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+      await expect(
+        call("lunch", "/identity/profile", {
+          as: VIEWER,
+          json: { displayName: "  ビューア  " },
+          method: "PUT",
+        })
+      ).resolves.toMatchObject({
+        body: { displayName: "ビューア", email: VIEWER },
+        status: 200,
+      });
+      await expect(
+        call("lunch", "/identity", { as: VIEWER })
+      ).resolves.toMatchObject({ body: { displayName: "ビューア" } });
+    });
+
+    it("表示名はサイトごとで、別のサイトには出ない", async () => {
+      await Promise.all([
+        seedSite("alpha", "public"),
+        seedSite("beta", "public"),
+      ]);
+      await call("alpha", "/identity/profile", {
+        as: VIEWER,
+        json: { displayName: "アルファでの名前" },
+        method: "PUT",
+      });
+
+      await expect(
+        call("beta", "/identity", { as: VIEWER })
+      ).resolves.toMatchObject({ body: { displayName: null, email: VIEWER } });
+    });
+
+    it("CF_Authorization Cookie が多すぎるときは誰とも同定しない", async () => {
+      await seedSite("blog", "public");
+      const jwt = await jwtFor(OWNER);
+
+      const cookie = [
+        ...Array.from({ length: 4 }, (_, i) => `CF_Authorization=junk${i}`),
+        `CF_Authorization=${jwt}`,
+      ].join("; ");
+
+      await expect(
+        call("blog", "/identity", { headers: { Cookie: cookie } })
+      ).resolves.toMatchObject({ body: { email: null }, status: 200 });
+    });
+
+    it("空の表示名は 400、匿名の登録は 401", async () => {
+      await seedSite("blog", "public");
+
+      const statuses = await Promise.all([
+        statusOf("blog", "/identity/profile", {
+          as: VIEWER,
+          json: { displayName: "   " },
+          method: "PUT",
+        }),
+        statusOf("blog", "/identity/profile", {
+          json: { displayName: "x" },
+          method: "PUT",
+        }),
+      ]);
+
+      expect(statuses).toStrictEqual([400, 401]);
+    });
+  });
+
+  describe("別オリジンからの書き込み", () => {
+    it("同じ親ドメインの別サイトからの書き込みは 403", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+      const statuses = await Promise.all([
+        statusOf("lunch", "/db/votes", {
+          as: VIEWER,
+          json: { a: 1 },
+          method: "POST",
+          origin: "https://evil.example.test",
+        }),
+        statusOf("lunch", "/db/votes", {
+          as: VIEWER,
+          headers: { "Sec-Fetch-Site": "same-site" },
+          json: { a: 1 },
+          method: "POST",
+        }),
+      ]);
+
+      expect(statuses).toStrictEqual([403, 403]);
+      await expect(call("lunch", "/db", { as: VIEWER })).resolves.toMatchObject(
+        { body: { collections: [] } }
+      );
+    });
+
+    it("同一オリジンと、Origin を付けないクライアントは通す", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+      const statuses = await Promise.all([
+        statusOf("lunch", "/db/votes", {
+          as: VIEWER,
+          headers: { "Sec-Fetch-Site": "same-origin" },
+          json: { a: 1 },
+          method: "POST",
+        }),
+        statusOf("lunch", "/db/votes", {
+          as: VIEWER,
+          json: { a: 2 },
+          method: "POST",
+          origin: null,
+        }),
+      ]);
+
+      expect(statuses).toStrictEqual([201, 201]);
+    });
+
+    it("応答は別オリジンに埋め込ませず、キャッシュさせない", async () => {
+      await seedSite("blog", "public");
+      const { headers } = await call("blog", "/identity");
+
+      expect(headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(headers.get("cache-control")).toBe("private, no-store");
+      expect(headers.get("x-content-type-options")).toBe("nosniff");
+    });
+  });
+
+  describe("Database", () => {
+    it("作成して取得できる", async () => {
+      const { created, id } = await createPost();
+
+      expect(created).toMatchObject({
+        body: { data: { status: "draft", title: "Hello" } },
+        status: 201,
+      });
+      await expect(
+        call("lunch", `/db/posts/${id}`, { as: VIEWER })
+      ).resolves.toMatchObject({ body: { data: { title: "Hello" }, id } });
+    });
+
+    it("PATCH は Merge Patch（null のキーは消える）", async () => {
+      const { id } = await createPost();
+
+      await expect(
+        call("lunch", `/db/posts/${id}`, {
+          as: VIEWER,
+          json: { status: "published", tags: null },
+          method: "PATCH",
+        })
+      ).resolves.toMatchObject({
+        body: { data: { status: "published", title: "Hello" } },
+      });
+
+      const patched = await call("lunch", `/db/posts/${id}`, { as: VIEWER });
+
+      expect(patched.body).not.toHaveProperty("data.tags");
+    });
+
+    it("PUT は丸ごと置き換える", async () => {
+      const { id } = await createPost();
+
+      await call("lunch", `/db/posts/${id}`, {
+        as: VIEWER,
+        json: { title: "Replaced" },
+        method: "PUT",
+      });
+
+      const replaced = await call("lunch", `/db/posts/${id}`, { as: VIEWER });
+
+      expect(replaced.body).toMatchObject({ data: { title: "Replaced" } });
+      expect(replaced.body).not.toHaveProperty("data.status");
+    });
+
+    it("削除すると 404 になる。無い文書の更新・削除も 404", async () => {
+      const { id } = await createPost();
+
+      await expect(
+        call("lunch", `/db/posts/${id}`, { as: VIEWER, method: "DELETE" })
+      ).resolves.toMatchObject({ body: { deleted: true, id }, status: 200 });
+
+      const statuses = await Promise.all([
+        statusOf("lunch", `/db/posts/${id}`, { as: VIEWER }),
+        statusOf("lunch", `/db/posts/${id}`, { as: VIEWER, method: "DELETE" }),
+        statusOf("lunch", "/db/posts/missing", {
+          as: VIEWER,
+          json: { a: 1 },
+          method: "PATCH",
+        }),
+      ]);
+
+      expect(statuses).toStrictEqual([404, 404, 404]);
+    });
+
+    it("PUT は指定した ID で作り、作成日時は置き換えても変わらない", async () => {
+      await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
+
+      const first = await call("lunch", "/db/settings/main", {
+        as: VIEWER,
+        json: { theme: "dark" },
+        method: "PUT",
+      });
+
+      const second = await call("lunch", "/db/settings/main", {
+        as: OWNER,
+        json: { theme: "light" },
+        method: "PUT",
+      });
+
+      expect(idOf(first)).toBe("main");
+      expect(second.body).toMatchObject({
+        createdAt: Schema.decodeUnknownSync(WithCreatedAt)(first.body)
+          .createdAt,
+        data: { theme: "light" },
+      });
+    });
+
+    it("サイトごとに名前空間が分かれ、他サイトの文書に触れない", async () => {
+      await Promise.all([
+        seedSite("alpha", "public"),
+        seedSite("beta", "public"),
+      ]);
+      await call("alpha", "/db/notes/shared", {
+        as: STRANGER,
+        json: { from: "alpha" },
+        method: "PUT",
+      });
+
+      const fromBeta = await Promise.all([
+        statusOf("beta", "/db/notes/shared"),
+        statusOf("beta", "/db/notes/shared", {
+          as: STRANGER,
+          json: { x: 1 },
+          method: "PATCH",
+        }),
+        statusOf("beta", "/db/notes/shared", {
+          as: STRANGER,
+          method: "DELETE",
+        }),
+      ]);
+
+      expect(fromBeta).toStrictEqual([404, 404, 404]);
+      await expect(call("beta", "/db/notes")).resolves.toMatchObject({
+        body: { documents: [], hasMore: false },
+      });
+    });
+
+    it("同じコレクション・ID でもサイトが違えば別の文書", async () => {
+      await Promise.all([
+        seedSite("alpha", "public"),
+        seedSite("beta", "public"),
+      ]);
+      await Promise.all(
+        ["alpha", "beta"].map(
+          async (site) =>
+            await call(site, "/db/notes/shared", {
+              as: STRANGER,
+              json: { from: site },
+              method: "PUT",
+            })
+        )
+      );
+
+      await expect(call("alpha", "/db/notes/shared")).resolves.toMatchObject({
+        body: { data: { from: "alpha" } },
+      });
+      await expect(call("beta", "/db")).resolves.toMatchObject({
+        body: { collections: [{ count: 1, name: "notes" }] },
+      });
+    });
+
+    it("一覧は作成順。order=desc・limit・offset でページを送れる", async () => {
+      await seedSite("blog", "public");
+      // 作成日時が同じでも rowid で作成順に並ぶ。
+      await t.env.DB.batch(
+        ["i1", "i2", "i3"].map((id) =>
+          t.env.DB.prepare(
+            `INSERT INTO db_documents (site, collection, id, data, created_at, updated_at)
+             VALUES ('blog', 'items', ?, '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`
+          ).bind(id)
+        )
+      );
+
+      const pages = await Promise.all([
+        call("blog", "/db/items"),
+        call("blog", "/db/items?order=desc"),
+        call("blog", "/db/items?limit=2&offset=1"),
+        call("blog", "/db/items?limit=2"),
+      ]);
+
+      expect(pages.map(documentIds)).toStrictEqual([
+        ["i1", "i2", "i3"],
+        ["i3", "i2", "i1"],
+        ["i2", "i3"],
+        ["i1", "i2"],
+      ]);
+      expect(pages.map((page) => page.body)).toMatchObject([
+        { hasMore: false },
+        { hasMore: false },
+        { hasMore: false },
+        { hasMore: true },
+      ]);
+    });
+
+    it("一覧の不正なクエリ文字列は 400", async () => {
+      await seedSite("blog", "public");
+
+      const statuses = await Promise.all([
+        statusOf("blog", "/db/items?limit=0"),
+        statusOf("blog", "/db/items?limit=abc"),
+        statusOf("blog", "/db/items?order=sideways"),
+        statusOf("blog", "/db/items?offset=1e300"),
+        statusOf("blog", "/db/items?limit=501"),
+      ]);
+
+      expect(statuses).toStrictEqual([400, 400, 400, 400, 400]);
+    });
+
+    describe("query", () => {
+      const ITEMS = {
+        a: { author: { name: "ann" }, done: true, n: 1, tags: ["x"] },
+        b: { author: { name: "bob" }, done: false, n: 2, tags: ["x", "y"] },
+        c: { done: true, n: "1", tags: [] },
+        d: { n: 3, tags: "x" },
+      } satisfies Record<string, Schema.Json>;
+
+      const seedItems = async () => {
+        await seedSite("blog", "public");
+        await Promise.all(
+          Object.entries(ITEMS).map(
+            async ([id, data]) =>
+              await call("blog", `/db/items/${id}`, {
+                as: OWNER,
+                json: data,
+                method: "PUT",
+              })
+          )
+        );
+      };
+
+      it.each<[string, Schema.Json, readonly string[]]>([
+        [
+          "eq は型を区別する（数値 1）",
+          [{ field: "n", op: "eq", value: 1 }],
+          ["a"],
+        ],
+        [
+          "eq は型を区別する（文字列 '1'）",
+          [{ field: "n", op: "eq", value: "1" }],
+          ["c"],
+        ],
+        ["真偽値", [{ field: "done", op: "eq", value: true }], ["a", "c"]],
+        [
+          "ne はフィールドの無い文書も含む",
+          [{ field: "done", op: "ne", value: true }],
+          ["b", "d"],
+        ],
+        [
+          "null はフィールドが無い文書に当たる",
+          [{ field: "author", op: "eq", value: null }],
+          ["c", "d"],
+        ],
+        [
+          "範囲（数値だけを比べる）",
+          [{ field: "n", op: "gte", value: 2 }],
+          ["b", "d"],
+        ],
+        ["in", [{ field: "n", op: "in", value: [1, 3] }], ["a", "d"]],
+        [
+          "入れ子のフィールド",
+          [{ field: "author.name", op: "eq", value: "bob" }],
+          ["b"],
+        ],
+        [
+          "contains は配列の要素に当たる",
+          [{ field: "tags", op: "contains", value: "x" }],
+          ["a", "b"],
+        ],
+        [
+          "複数条件は AND",
+          [
+            { field: "tags", op: "contains", value: "x" },
+            { field: "n", op: "lt", value: 2 },
+          ],
+          ["a"],
+        ],
+      ])("%s", async (_name, where, expected) => {
+        await seedItems();
+        const result = await query({ where });
+
+        expect(documentIds(result).toSorted()).toStrictEqual(expected);
+      });
+
+      it("orderBy と limit", async () => {
+        await seedItems();
+
+        await expect(
+          query({
+            limit: 2,
+            orderBy: { direction: "desc", field: "author.name" },
+            where: [{ field: "author", op: "ne", value: null }],
+          })
+        ).resolves.toMatchObject({
+          body: { documents: [{ id: "b" }, { id: "a" }], hasMore: false },
+        });
+      });
+
+      it.each<[string, Schema.Json]>([
+        ["未知の演算子", { where: [{ field: "n", op: "like", value: "%" }] }],
+        [
+          "不正なフィールド名",
+          { where: [{ field: "n') OR 1=1 --", op: "eq", value: 1 }] },
+        ],
+        ["範囲に null", { where: [{ field: "n", op: "lt", value: null }] }],
+        [
+          "条件が多すぎる",
+          {
+            where: Array.from({ length: 11 }, () => ({
+              field: "n",
+              op: "eq",
+              value: 1,
+            })),
+          },
+        ],
+        [
+          "バインド変数の上限を超える",
+          {
+            where: Array.from({ length: 4 }, () => ({
+              field: "n",
+              op: "in",
+              value: Array.from({ length: 30 }, (_, i) => i),
+            })),
+          },
+        ],
+      ])("%s は 400", async (_name, body) => {
+        await seedItems();
+        const result = await query(body);
+
+        expect(result.status).toBe(400);
+      });
+    });
+
+    it("入力の検証", async () => {
+      await seedSite("blog", "public");
+
+      const write = async (path: string, json: Schema.Json, method = "POST") =>
+        await statusOf("blog", path, { as: OWNER, json, method });
+
+      const statuses = await Promise.all([
+        write("/db/items", [1, 2]),
+        write("/db/items", "text"),
+        write("/db/bad name", { a: 1 }),
+        write("/db/items/bad.id", { a: 1 }, "PUT"),
+        write("/db/items", { big: "x".repeat(300 * 1024) }),
+        statusOf("blog", "/db/items", {
+          as: OWNER,
+          headers: { "Content-Type": "application/json" },
+          method: "POST",
+        }),
+      ]);
+
+      expect(statuses).toStrictEqual([400, 400, 400, 400, 413, 400]);
+    });
+
+    it("サイトの文書数が上限に達したら新規は 413、既存の置き換えはできる", async () => {
+      await seedSite("blog", "public");
+      // 上限（20000 件）まで 1 文で埋める。
+      await t.env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+         INSERT INTO db_documents (site, collection, id, data, created_at, updated_at)
+         SELECT 'blog', 'fill', 'd' || i, '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z' FROM n`
+      ).run();
+
+      const statuses = await Promise.all(
+        [
+          ["/db/fill", "POST"],
+          ["/db/fill/new-id", "PUT"],
+          ["/db/fill/d1", "PUT"],
+          ["/db/fill/d2", "PATCH"],
+        ].map(
+          async ([path, method]) =>
+            await statusOf("blog", path ?? "", {
+              as: OWNER,
+              json: { a: 1 },
+              method,
+            })
+        )
+      );
+
+      expect(statuses).toStrictEqual([413, 413, 200, 200]);
+    });
+
+    it("PATCH を重ねて文書の上限を超えさせない", async () => {
+      await seedSite("blog", "public");
+      await call("blog", "/db/items/big", {
+        as: OWNER,
+        json: { a: "x".repeat(40 * 1024) },
+        method: "PUT",
+      });
+
+      const patch = async (id: string) =>
+        await statusOf("blog", `/db/items/${id}`, {
+          as: OWNER,
+          json: { b: "y".repeat(40 * 1024) },
+          method: "PATCH",
+        });
+
+      const statuses = await Promise.all([patch("big"), patch("missing")]);
+
+      expect(statuses).toStrictEqual([413, 404]);
+      await expect(call("blog", "/db/items/big")).resolves.not.toHaveProperty(
+        "body.data.b"
+      );
+    });
+  });
+
+  describe("File uploads", () => {
+    it("アップロードすると R2 の uploads/<site>/ に置かれ、一覧に出る", async () => {
+      const { id, uploaded } = await uploadMenu();
+
+      expect(uploaded).toMatchObject({
+        body: {
+          contentType: "image/png",
+          name: "menu.png",
+          size: 7,
+          url: `/_yoyou/api/files/${id}`,
+        },
+        status: 201,
+      });
+      await expect(
+        t.env.SITES.head(`uploads/lunch/${id}`)
+      ).resolves.not.toBeNull();
+      await expect(
+        call("lunch", "/files", { as: VIEWER })
+      ).resolves.toMatchObject({
+        body: { files: [{ id, name: "menu.png" }], hasMore: false },
+      });
+    });
+
+    it("画像はそのまま表示でき、ETag で 304 を返す", async () => {
+      const { id } = await uploadMenu();
+      const served = await call("lunch", `/files/${id}`, { as: VIEWER });
+
+      expect(served).toMatchObject({ body: "PNGDATA", status: 200 });
+      expect(served.headers.get("content-type")).toBe("image/png");
+      expect(served.headers.get("content-disposition")).toMatch(/^inline;/u);
+      await expect(
+        statusOf("lunch", `/files/${id}`, {
+          as: VIEWER,
+          headers: { "If-None-Match": served.headers.get("etag") ?? "" },
+        })
+      ).resolves.toBe(304);
+    });
+
+    it("削除すると取れなくなり、R2 の本体も消える", async () => {
+      const { id } = await uploadMenu();
+
+      await expect(
+        call("lunch", `/files/${id}`, { as: VIEWER, method: "DELETE" })
+      ).resolves.toMatchObject({ body: { deleted: true }, status: 200 });
+      await expect(
+        statusOf("lunch", `/files/${id}`, { as: VIEWER })
+      ).resolves.toBe(404);
+      await expect(t.env.SITES.head(`uploads/lunch/${id}`)).resolves.toBeNull();
+    });
+
+    it.each([
+      ["x.html", "text/html"],
+      ["x.svg", "image/svg+xml"],
+    ])(
+      "%s はダウンロードとして返し、スクリプトを動かさない",
+      async (name, type) => {
+        await seedSite("blog", "public");
+
+        const id = idOf(
+          await call("blog", "/files", {
+            as: OWNER,
+            form: fileForm(name, "<script>alert(1)</script>", type),
+          })
+        );
+
+        const { headers } = await call("blog", `/files/${id}`);
+
+        expect(headers.get("content-type")).toBe("application/octet-stream");
+        expect(headers.get("content-disposition")).toMatch(/^attachment;/u);
+        expect(headers.get("content-security-policy")).toContain("sandbox");
+      }
+    );
+
+    it("他サイトのファイルは取れず、匿名やファイル無しのアップロードは拒む", async () => {
+      await Promise.all([
+        seedSite("alpha", "public"),
+        seedSite("beta", "public"),
+      ]);
+
+      const id = idOf(
+        await call("alpha", "/files", {
+          as: OWNER,
+          form: fileForm("a.txt", "secret", "text/plain"),
+        })
+      );
+
+      const statuses = await Promise.all([
+        statusOf("beta", `/files/${id}`),
+        statusOf("beta", `/files/${id}`, { as: OWNER, method: "DELETE" }),
+        statusOf("alpha", `/files/${id}`),
+        statusOf("alpha", "/files", {
+          form: fileForm("b.txt", "x", "text/plain"),
+        }),
+        statusOf("alpha", "/files", { as: OWNER, form: new FormData() }),
+      ]);
+
+      expect(statuses).toStrictEqual([404, 404, 200, 401, 400]);
+    });
+
+    it("日本語のファイル名は filename* で渡す", async () => {
+      await seedSite("blog", "public");
+
+      const id = idOf(
+        await call("blog", "/files", {
+          as: OWNER,
+          form: fileForm("献立 (1).txt", "x", "text/plain"),
+        })
+      );
+
+      const { headers } = await call("blog", `/files/${id}`);
+
+      expect(headers.get("content-disposition")).toBe(
+        `inline; filename="__ (1).txt"; filename*=UTF-8''%E7%8C%AE%E7%AB%8B%20%281%29.txt`
+      );
+    });
+
+    it("サイトのファイルの合計が上限を超えるアップロードは 413 で、R2 にも残らない", async () => {
+      await seedSite("blog", "public");
+      await t.env.DB.prepare(
+        `INSERT INTO site_files (site, id, name, content_type, size, created_at)
+         VALUES ('blog', 'huge', 'huge.bin', 'application/octet-stream', ?, '2026-01-01T00:00:00.000Z')`
+      )
+        .bind(1024 * 1024 * 1024)
+        .run();
+
+      await expect(
+        statusOf("blog", "/files", {
+          as: OWNER,
+          form: fileForm("a.txt", "x", "text/plain"),
+        })
+      ).resolves.toBe(413);
+
+      const listed = await t.env.SITES.list({ prefix: "uploads/blog/" });
+
+      expect(listed.objects).toStrictEqual([]);
+    });
+  });
+});

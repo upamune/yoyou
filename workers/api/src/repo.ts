@@ -4,7 +4,7 @@ import type { Role, Visibility } from "./domain";
 import { StorageError } from "./errors";
 
 /** D1 の呼び出しを Effect に包む。失敗は StorageError に寄せる。 */
-const d1 = <A>(operation: string, run: () => Promise<A>) =>
+export const d1 = <A>(operation: string, run: () => Promise<A>) =>
   Effect.tryPromise({
     catch: (cause) => new StorageError({ cause, operation }),
     try: run,

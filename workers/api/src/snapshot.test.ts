@@ -29,6 +29,7 @@ describe(normalizePath, () => {
     expect(normalizePath("./index.html")).toBe("index.html");
     expect(normalizePath("/assets/app.js")).toBe("assets/app.js");
     expect(normalizePath("rev")).toBe("rev");
+    expect(normalizePath("_yoyou")).toBe("_yoyou");
   });
 
   it.each([
@@ -42,6 +43,7 @@ describe(normalizePath, () => {
     "dir/",
     "x".repeat(513),
     "rev/1/index.html",
+    "_yoyou/login",
   ])("不正なパス %j は拒否", (raw) => {
     expect(normalizePath(raw)).toBeNull();
   });

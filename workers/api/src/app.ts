@@ -1,5 +1,6 @@
+import { makeKeyStore } from "@yoyou/access";
+import type { KeyStore } from "@yoyou/access";
 import { Effect, Schema } from "effect";
-import { flow } from "effect/Function";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
@@ -18,7 +19,8 @@ import {
   VisibilityBody,
 } from "./domain";
 import { BadRequest, Forbidden, toErrorResponse } from "./errors";
-import type { AppError } from "./errors";
+import { decode, readBody, readForm, respond } from "./http";
+import { createPlatformApp, PLATFORM_BASE } from "./platform/routes";
 import { listAudit } from "./repo";
 import {
   createSite,
@@ -46,24 +48,6 @@ type AppContext = Context<Env>;
 
 const health = Effect.succeed({ ok: true, service: "yoyou-api" } as const);
 
-/** Schema の検証エラーを 400 に寄せる。 */
-const decode = <S extends Schema.Decoder<unknown>>(schema: S) =>
-  flow(
-    Schema.decodeUnknownEffect(schema),
-    Effect.mapError((issue) => new BadRequest({ message: issue.message }))
-  );
-
-const readJson = (c: AppContext) =>
-  Effect.tryPromise({
-    catch: () => new BadRequest({ message: "JSON の本文が必要です" }),
-    try: async () => await c.req.json<unknown>(),
-  });
-
-const readBody = <S extends Schema.Decoder<unknown>>(
-  c: AppContext,
-  schema: S
-) => readJson(c).pipe(Effect.flatMap(decode(schema)));
-
 /** 本文が空なら {} として、空でなければ JSON として schema で検証する（壊れていれば 400）。 */
 const readOptionalBody = <S extends Schema.Decoder<unknown>>(
   c: AppContext,
@@ -80,13 +64,6 @@ const readOptionalBody = <S extends Schema.Decoder<unknown>>(
       : yield* decode(Schema.fromJsonString(schema))(text);
   });
 
-const readForm = (c: AppContext) =>
-  Effect.tryPromise({
-    catch: () =>
-      new BadRequest({ message: "multipart/form-data の本文が必要です" }),
-    try: async () => await c.req.formData(),
-  });
-
 const siteParam = (c: AppContext) => decode(SiteName)(c.req.param("site"));
 
 const requestContext = (c: AppContext): RequestContext => ({
@@ -94,36 +71,6 @@ const requestContext = (c: AppContext): RequestContext => ({
   now: c.get("now"),
   principal: c.get("principal"),
 });
-
-/**
- * Effect の境界。成功は JSON、AppError は対応するステータスで返す。
- * ここ以外で Effect.runPromise を呼ばない。
- */
-const respond = async (
-  c: AppContext,
-  effect: Effect.Effect<unknown, AppError>,
-  successStatus: 200 | 201 = 200
-): Promise<Response> => {
-  const result = await Effect.runPromise(
-    effect.pipe(
-      Effect.match({
-        onFailure: (error) => {
-          if (error._tag === "StorageError") {
-            console.error("storage error", error.operation, error.cause);
-          }
-
-          return toErrorResponse(error);
-        },
-        onSuccess: (body) => ({
-          body: body ?? { ok: true },
-          status: successStatus,
-        }),
-      })
-    )
-  );
-
-  return c.json(result.body, result.status);
-};
 
 const registerSiteRoutes = (app: Hono<Env>) => {
   app.get(
@@ -339,8 +286,20 @@ const registerAdminRoutes = (app: Hono<Env>) => {
   );
 };
 
-export const createApp = () => {
+export interface AppOptions {
+  /** Access の公開鍵の取得とキャッシュ（テストではネットワークに出ない実装に差し替える）。 */
+  readonly keyStore?: KeyStore;
+}
+
+export const createApp = (options: AppOptions = {}) => {
   const app = new Hono<Env>();
+
+  // サイトのページから使うプラットフォーム API（DB / File / Identity）。
+  // Host（<site>.<BASE_DOMAIN>）で呼び出し元サイトを、Access の JWT で閲覧者を決める。
+  app.route(
+    PLATFORM_BASE,
+    createPlatformApp({ keyStore: options.keyStore ?? makeKeyStore() })
+  );
 
   app.get("/health", async (c) => c.json(await Effect.runPromise(health)));
 

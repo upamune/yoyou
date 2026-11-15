@@ -20,7 +20,7 @@ export default defineConfig({
   },
   overrides: [
     {
-      files: ["workers/api/src/app.ts"],
+      files: ["workers/api/src/app.ts", "workers/api/src/platform/routes.ts"],
       rules: {
         // Hono の middleware の next は Node 式コールバックではなく、
         // 戻り値が void の dispatch 関数なので callback-return は誤検知。

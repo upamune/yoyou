@@ -1,3 +1,4 @@
+import { TEST_AUD, TEST_TEAM_DOMAIN } from "@yoyou/access/testing";
 import { Effect } from "effect";
 import { getPlatformProxy } from "wrangler";
 
@@ -22,7 +23,11 @@ const toStatements = (sql: string): string[] =>
     .map((statement) => statement.trim())
     .filter((statement) => statement.length > 0);
 
+/** 外部キーの子から順に消す。 */
 const TABLES = [
+  "db_documents",
+  "site_files",
+  "profiles",
   "audit_log",
   "site_invitations",
   "site_path_rules",
@@ -52,12 +57,14 @@ const clearBucket = async (bucket: R2Bucket): Promise<void> => {
 
 /** wrangler のローカル D1 / R2（永続化なし）を立ち上げ、マイグレーションを適用する。 */
 export const startTestEnv = async (): Promise<TestEnv> => {
-  const proxy = await getPlatformProxy<Omit<Bindings, "BASE_DOMAIN">>({
+  const proxy = await getPlatformProxy<Pick<Bindings, "DB" | "SITES">>({
     configPath: "workers/api/wrangler.jsonc",
     persist: false,
   });
 
   const env: Bindings = {
+    ACCESS_AUD: TEST_AUD,
+    ACCESS_TEAM_DOMAIN: TEST_TEAM_DOMAIN,
     BASE_DOMAIN: "example.test",
     DB: proxy.env.DB,
     SITES: proxy.env.SITES,

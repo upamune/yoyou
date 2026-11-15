@@ -1,0 +1,90 @@
+/**
+ * Identity: 今ページを見ているのが誰か（SPEC 1.3 / 2）。
+ *
+ * 身元は Access の JWT のメールアドレスだけを信じる。Access の JWT（OTP ログイン）は
+ * 氏名を持たないので、表示名は本人がサイトごとに profiles に登録したものを返す（SPEC 2:「自前プロフィール表で補完」）。
+ */
+import { Effect, Schema } from "effect";
+
+import { Unauthorized } from "../errors";
+import { d1 } from "../repo";
+import { LOGIN_PATH } from "./viewer";
+import type { PlatformContext } from "./viewer";
+
+const MAX_DISPLAY_NAME = 64;
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+export const ProfileBody = Schema.Struct({
+  // 前後の空白を落としてから長さと文字を確かめる。
+  displayName: Schema.Trim.pipe(
+    Schema.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_DISPLAY_NAME),
+      Schema.makeFilter((value: string) =>
+        CONTROL_CHARACTER.test(value) ? "表示名に制御文字は使えない" : true
+      )
+    )
+  ),
+});
+
+const findDisplayName = (db: D1Database, site: string, email: string) =>
+  d1(
+    "profiles.find",
+    async () =>
+      await db
+        .prepare(
+          "SELECT display_name AS displayName FROM profiles WHERE site = ? AND email = ?"
+        )
+        .bind(site, email)
+        .first<{ displayName: string }>()
+  ).pipe(Effect.map((row) => row?.displayName ?? null));
+
+/**
+ * 閲覧者の身元と、このサイトでの立場。匿名なら email は null で、
+ * ページは loginUrl へ誘導できる（?next= に戻り先のパスを付ける）。
+ */
+export const getIdentity = (ctx: PlatformContext) =>
+  Effect.gen(function* identity() {
+    const { email } = ctx.access;
+
+    return {
+      canWrite: ctx.access.canWrite,
+      displayName:
+        email === null
+          ? null
+          : yield* findDisplayName(ctx.env.DB, ctx.access.site, email),
+      email,
+      loginUrl: LOGIN_PATH,
+      role: ctx.access.role,
+      site: ctx.access.site,
+    };
+  });
+
+/** このサイトでの自分の表示名を登録する。匿名は 401。 */
+export const putProfile = (
+  ctx: PlatformContext,
+  body: typeof ProfileBody.Type
+) =>
+  Effect.gen(function* put() {
+    const { email } = ctx.access;
+
+    if (email === null) {
+      return yield* new Unauthorized({
+        message: `表示名の登録にはログインが必要です（${LOGIN_PATH}）`,
+      });
+    }
+
+    yield* d1(
+      "profiles.put",
+      async () =>
+        await ctx.env.DB.prepare(
+          `INSERT INTO profiles (site, email, display_name, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (site, email) DO UPDATE SET
+             display_name = excluded.display_name, updated_at = excluded.updated_at`
+        )
+          .bind(ctx.access.site, email, body.displayName, ctx.now)
+          .run()
+    );
+
+    return { displayName: body.displayName, email };
+  });

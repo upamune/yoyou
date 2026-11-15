@@ -2,6 +2,14 @@
   // 管理 API Worker。サイト・リビジョン・トークンの管理と、
   // サイト内から使うプラットフォーム API（DB / File / AI / WebSocket / Identity）を提供する。
   // database_id はセットアップ時に自分の D1 の ID へ差し替える（ダミー値をコミットしない）。
+  //
+  // ルートは自分のドメインに合わせて有効化する（OSS として配布するため、特定のドメインは書かない）。
+  // 管理 API は api.<ドメイン>、プラットフォーム API はサイトと同一オリジンの /_yoyou/api/ に置く。
+  // 後者は配信 Worker の *.<ドメイン>/* より具体的なので、このパスだけがこの Worker に来る。
+  // "routes": [
+  //   { "pattern": "api.example.com/*", "zone_name": "example.com" },
+  //   { "pattern": "*.example.com/_yoyou/api/*", "zone_name": "example.com" }
+  // ],
   "compatibility_date": "2026-11-01",
   "d1_databases": [
     {
@@ -13,6 +21,13 @@
   "main": "src/index.ts",
   "name": "yoyou-api",
   "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
-  "vars": { "BASE_DOMAIN": "example.com" },
+  // ACCESS_TEAM_DOMAIN（例: myteam.cloudflareaccess.com）と ACCESS_AUD（Access アプリの
+  // AUD タグ）は配信 Worker と同じ値にする。空のままだとプラットフォーム API は閲覧者を
+  // 同定できず、public のサイトを読むことしかできない。
+  "vars": {
+    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "",
+    "BASE_DOMAIN": "example.com",
+  },
   "workers_dev": true,
 }

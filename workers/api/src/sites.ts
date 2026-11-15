@@ -35,6 +35,10 @@ export interface Bindings {
   readonly BASE_DOMAIN: string;
   readonly DB: D1Database;
   readonly SITES: R2Bucket;
+  /** Access のチームドメイン（例: myteam.cloudflareaccess.com）。プラットフォーム API の閲覧者の同定に使う。 */
+  readonly ACCESS_TEAM_DOMAIN?: string;
+  /** Access アプリケーションの AUD タグ（カンマ区切りで複数可）。 */
+  readonly ACCESS_AUD?: string;
 }
 
 /** 1 リクエスト分の実行文脈。 */

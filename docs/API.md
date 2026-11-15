@@ -2,7 +2,7 @@
 
 管理 API Worker（`workers/api`）のエンドポイント。サイトの作成・デプロイ・ロールバック、
 公開範囲と招待、トークン、監査ログを扱う。サイト内から使うプラットフォーム API
-（DB / File / AI / Warehouse / WebSocket / Identity）は別節で扱う。
+（DB / File / AI / Warehouse / WebSocket / Identity）は [PLATFORM.md](PLATFORM.md) で扱う。
 
 ## 認証
 
@@ -65,7 +65,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 - 既定で現行ポインタ（D1 の `sites.current_revision` と R2 の `sites/<site>/current.json`）を切り替える。
   `?activate=false` ならアップロードだけ行い、`/rev/<n>/` でプレビューできる
 - Content-Type は拡張子から決める。`..`・空セグメント・制御文字を含むパスは 400
-- サイト直下の `rev/` 以下はプレビュー用に予約しているため置けない（400）
+- サイト直下の `rev/`（プレビュー）と `_yoyou/`（ログイン導線）以下は配信 Worker が使うため置けない（400）
 - 上限: 1 回 900 ファイル、1 ファイル 25MiB（Workers の 1 リクエストの上限による）
 
 応答例:
