@@ -18,14 +18,14 @@ https://<site>.<BASE_DOMAIN>/_yoyou/api/...
   具体的なので、このパスだけが API Worker に来る）。`workers/api/wrangler.jsonc` の例を参照
 - サイト直下の `_yoyou/` はデプロイで置けない（管理 API が 400 を返す）ので、サイトのファイルと衝突しない
 - 同一オリジンなので、ページからは `fetch("/_yoyou/api/db/posts")` のように相対パスで呼べ、
-  ログイン済みのブラウザが送る Access の Cookie もそのまま届く
+  ログイン済みのブラウザが送る `__Host-yoyou-access` Cookie（ホスト限定）もそのまま届く
 
 ## 呼び出し元サイトと閲覧者の同定
 
 | 何を | どう決めるか |
 | --- | --- |
 | 呼び出し元サイト | リクエストの Host（`<site>.<BASE_DOMAIN>` の `<site>`）。ベースドメイン直下の 1 ラベルで、予約名（`api` / `www`）以外 |
-| 閲覧者 | 配信 Worker と同じ Cloudflare Access の JWT。`Cf-Access-Jwt-Assertion` ヘッダか `CF_Authorization` Cookie を検証してメールアドレスを得る（[DELIVERY.md](DELIVERY.md) の「閲覧者の同定」と同じ規則。共通実装は `packages/access`） |
+| 閲覧者 | 配信 Worker と同じ Cloudflare Access の JWT。`Cf-Access-Jwt-Assertion` ヘッダか、配信 Worker がログイン導線で発行する `__Host-yoyou-access` Cookie を検証してメールアドレスを得る。Access の `CF_Authorization` は別サイトから押し込めるので使わない（[DELIVERY.md](DELIVERY.md) の「閲覧者の同定」と同じ規則。共通実装は `packages/access`） |
 
 サイトの名前空間は Host で決まり、ページの JS からは変えられない。別サイトの JS は
 オリジンが違うので、このサイトの API の応答を読めない（SPEC 3.6 のオリジン分離）。
@@ -57,7 +57,7 @@ Access の設定（`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`）は配信 Worker と同
 ## 別オリジンからの書き込み（CSRF）の拒否
 
 全サイトが同じ親ドメインの下にあるため、別サイトのページからの `fetch` は same-site で、
-Access の Cookie が付いて届きうる。そこで書き込みのメソッド（GET / HEAD / OPTIONS 以外）と
+閲覧者の Cookie（`__Host-yoyou-access`。`SameSite=Lax` は same-site のリクエストを止めない）が付いて届きうる。そこで書き込みのメソッド（GET / HEAD / OPTIONS 以外）と
 WebSocket の接続（GET だが、繋がれると別サイトから閲覧者の立場で送受信できてしまう）は
 
 - `Origin` が付いていて、自分のオリジン（`https://<site>.<BASE_DOMAIN>`）と違えば 403

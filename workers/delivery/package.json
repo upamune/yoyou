@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit && effect-tsgo diagnostics --project tsconfig.json"
   },
   "dependencies": {
+    "@yoyou/access": "workspace:*",
     "effect": "^4.1.4"
   },
   "devDependencies": {

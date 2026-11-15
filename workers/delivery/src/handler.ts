@@ -5,10 +5,17 @@
  * 判定してから R2 のオブジェクトを返す。サイトが無い・ファイルが無い・閲覧者を同定できない・
  * 権限が無いは、すべて同じ 404 にして存在自体を漏らさない。
  */
+import {
+  clearSessionCookie,
+  identifyLogin,
+  identifyViewer,
+  makeKeyStore,
+  readAccessConfig,
+  sessionCookie,
+} from "@yoyou/access";
+import type { AccessConfig, KeyStore } from "@yoyou/access";
 import { Effect } from "effect";
 
-import { identifyViewer, makeKeyStore, readAccessConfig } from "./access";
-import type { AccessConfig, KeyStore } from "./access";
 import {
   effectiveVisibility,
   isOwner,
@@ -18,6 +25,14 @@ import {
 import type { PathRule, Visibility } from "./acl";
 import { parseSiteSubdomain } from "./lib";
 import {
+  clearLoginStateCookie,
+  clearTossedAccessCookies,
+  loginStateCookie,
+  matchesLoginState,
+  newLoginState,
+} from "./login";
+import {
+  AUTH_PATH,
   decodePathPrefix,
   LOGIN_PATH,
   objectKey,
@@ -217,22 +232,117 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
     return yield* serveObject(ctx, revision, filePath, effective);
   });
 
+const withCookies = (
+  response: Response,
+  cookies: readonly string[]
+): Response => {
+  for (const cookie of cookies) {
+    response.headers.append("set-cookie", cookie);
+  }
+
+  return response;
+};
+
+/** 戻り先（同じオリジンのパス）。外部や別ホストに解釈されうるものはサイトのトップ。 */
+const nextUrl = (ctx: RequestContext): string =>
+  safeNextUrl(ctx.url.searchParams.get("next"), ctx.url.origin);
+
+/** ログインをやり直す導線を付けた 404（next は保つ）。 */
+const restartLogin = (ctx: RequestContext): Response =>
+  notFound(ctx.access, new URL(nextUrl(ctx)));
+
 /**
- * /_yoyou/login: Access のアプリケーションをこのパスに掛けておくと、未ログインなら
- * Access がログインさせ、通過後に next（同じホストのパス）へ戻す。
- * ログイン後は CF_Authorization Cookie で他のパスでも閲覧者を同定できる。
+ * /_yoyou/login: ログインの入口（Access は掛けない。404 のリンクや Identity の loginUrl はここを指す）。
+ * 使い捨ての state を `__Host-` の Cookie に置き、別サイトが押し込んだ CF_Authorization を消して、
+ * Access を掛けた /_yoyou/auth へ送る（login.ts）。
  */
 const login = (ctx: RequestContext) =>
-  viewerEmail(ctx).pipe(
-    Effect.map((email) =>
-      email === null
-        ? notFound(ctx.access, null)
-        : redirect(
-            safeNextUrl(ctx.url.searchParams.get("next"), ctx.url.origin),
-            302
-          )
-    )
+  ctx.access === null
+    ? Effect.succeed(notFound(null, null))
+    : Effect.sync(() => {
+        const state = newLoginState();
+        const target = new URL(AUTH_PATH, ctx.url.origin);
+
+        target.searchParams.set(
+          "next",
+          ctx.url.searchParams.get("next") ?? "/"
+        );
+        target.searchParams.set("state", state);
+
+        return withCookies(redirect(target.href, 302), [
+          loginStateCookie(state),
+          ...clearTossedAccessCookies(ctx.env.BASE_DOMAIN),
+        ]);
+      });
+
+/**
+ * /_yoyou/auth: Access のアプリケーションをこのパスに掛けておくと、未ログインなら Access が
+ * ログインさせ、通過したリクエストに Cf-Access-Jwt-Assertion ヘッダを付ける。state が入口で
+ * 置いた Cookie と一致するときだけ、その JWT をこのホスト専用の `__Host-` Cookie に載せ替えて
+ * next へ戻す。以後はその Cookie で他のパス（と同じホストのプラットフォーム API）でも閲覧者を同定する。
+ * 閲覧者の Cookie は見ない（別サイトから押し込める Cookie を、このホストの Cookie に昇格させない）。
+ */
+const auth = (ctx: RequestContext) => {
+  if (
+    ctx.access === null ||
+    !matchesLoginState(ctx.request, ctx.url.searchParams.get("state"))
+  ) {
+    return Effect.succeed(restartLogin(ctx));
+  }
+
+  return identifyLogin(
+    ctx.request,
+    ctx.access,
+    ctx.keyStore,
+    ctx.nowSeconds
+  ).pipe(
+    Effect.map((verified) => {
+      if (verified === null) {
+        return restartLogin(ctx);
+      }
+
+      const lifetime = verified.expiresAt - ctx.nowSeconds;
+
+      // 時計のずれの許容内で期限を過ぎた JWT は検証を通るが、Cookie にしてもすぐ消える。
+      if (lifetime <= 0) {
+        return restartLogin(ctx);
+      }
+
+      return withCookies(redirect(nextUrl(ctx), 302), [
+        sessionCookie(verified.token, lifetime),
+        clearLoginStateCookie(),
+      ]);
+    })
   );
+};
+
+/** ブラウザがこのサイト自身から、または直接（アドレスバー・ブックマーク）開いたか。 */
+const isFirstParty = (request: Request): boolean => {
+  const site = request.headers.get("Sec-Fetch-Site");
+
+  return site === null || site === "same-origin" || site === "none";
+};
+
+/**
+ * /_yoyou/logout: このホストの Cookie を消し、Access のログアウト（Access のセッションと
+ * このホストの CF_Authorization を消す）へ送る。Access が未設定ならサイトのトップへ。
+ * 別サイトの `<img>` などから閲覧者をログアウトさせられないよう、Sec-Fetch-Site が
+ * same-origin / none 以外なら 403。
+ */
+const logout = (ctx: RequestContext) => {
+  if (!isFirstParty(ctx.request)) {
+    return Effect.succeed(plain(403, "Forbidden"));
+  }
+
+  const location =
+    ctx.access === null
+      ? `${ctx.url.origin}/`
+      : `${ctx.url.origin}/cdn-cgi/access/logout`;
+
+  return Effect.succeed(
+    withCookies(redirect(location, 302), [clearSessionCookie()])
+  );
+};
 
 const dispatch = (ctx: RequestContext, route: Route) => {
   if (route.kind === "redirect") {
@@ -241,6 +351,14 @@ const dispatch = (ctx: RequestContext, route: Route) => {
 
   if (route.kind === "login") {
     return login(ctx);
+  }
+
+  if (route.kind === "auth") {
+    return auth(ctx);
+  }
+
+  if (route.kind === "logout") {
+    return logout(ctx);
   }
 
   return serveContent(ctx, route);

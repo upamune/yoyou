@@ -30,7 +30,7 @@ export interface TestWorker {
   readonly origin: string;
   /** D1 に SQL を流す（1 つの batch で順番どおり）。 */
   readonly sql: (statements: readonly SqlStatement[]) => Promise<void>;
-  /** その閲覧者の Access の JWT（CF_Authorization Cookie に載せる値）。 */
+  /** その閲覧者の Access の JWT（__Host- の Cookie に載せる値）。 */
   readonly jwtFor: (email: string) => Promise<string>;
   readonly dispose: () => Promise<void>;
 }

@@ -3,6 +3,7 @@
  * Workers AI と Rate Limiting のバインディングだけを記録する偽物に差し替える
  * （本物の Workers AI はリモートでしか動かず、費用もかかるため）。
  */
+import { SESSION_COOKIE } from "@yoyou/access";
 import { accessClaims, createSigner, fakeJwks } from "@yoyou/access/testing";
 import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
@@ -154,7 +155,7 @@ describe("AI プロキシ", () => {
         accessClaims(options.as, Math.floor(Date.now() / 1000))
       );
 
-      headers.set("Cookie", `CF_Authorization=${jwt}`);
+      headers.set("Cookie", `${SESSION_COOKIE}=${jwt}`);
     }
 
     const res = await app.request(
@@ -442,7 +443,7 @@ describe("Durable Object が無い環境", () => {
 
     const headers = new Headers(init.headers);
 
-    headers.set("Cookie", `CF_Authorization=${jwt}`);
+    headers.set("Cookie", `${SESSION_COOKIE}=${jwt}`);
     headers.set("Origin", "https://lunch.example.test");
 
     const res = await app.request(

@@ -1,3 +1,4 @@
+import { SESSION_COOKIE } from "@yoyou/access";
 import { accessClaims, createSigner, fakeJwks } from "@yoyou/access/testing";
 import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
@@ -15,7 +16,7 @@ const STRANGER = "stranger@example.test";
 
 interface PlatformCall {
   readonly method?: string;
-  /** 閲覧者のメールアドレス（CF_Authorization Cookie に JWT を載せる）。省略で匿名。 */
+  /** 閲覧者のメールアドレス（__Host- の Cookie に JWT を載せる）。省略で匿名。 */
   readonly as?: string;
   readonly json?: Schema.Json;
   readonly form?: FormData;
@@ -108,7 +109,7 @@ describe("プラットフォーム API", () => {
     const headers = new Headers(options.headers);
 
     if (options.as !== undefined) {
-      headers.set("Cookie", `CF_Authorization=${await jwtFor(options.as)}`);
+      headers.set("Cookie", `${SESSION_COOKIE}=${await jwtFor(options.as)}`);
     }
 
     if (options.json !== undefined) {
@@ -284,7 +285,18 @@ describe("プラットフォーム API", () => {
 
       await expect(
         call("blog", "/identity", {
-          headers: { Cookie: `CF_Authorization=${forged}` },
+          headers: { Cookie: `${SESSION_COOKIE}=${forged}` },
+        })
+      ).resolves.toMatchObject({ body: { email: null }, status: 200 });
+    });
+
+    it("CF_Authorization Cookie（別サイトから押し込める）では同定しない", async () => {
+      await seedSite("blog", "public");
+      const jwt = await jwtFor(OWNER);
+
+      await expect(
+        call("blog", "/identity", {
+          headers: { Cookie: `CF_Authorization=${jwt}` },
         })
       ).resolves.toMatchObject({ body: { email: null }, status: 200 });
     });
@@ -323,13 +335,13 @@ describe("プラットフォーム API", () => {
       ).resolves.toMatchObject({ body: { displayName: null, email: VIEWER } });
     });
 
-    it("CF_Authorization Cookie が多すぎるときは誰とも同定しない", async () => {
+    it("セッション Cookie が多すぎるときは誰とも同定しない", async () => {
       await seedSite("blog", "public");
       const jwt = await jwtFor(OWNER);
 
       const cookie = [
-        ...Array.from({ length: 4 }, (_, i) => `CF_Authorization=junk${i}`),
-        `CF_Authorization=${jwt}`,
+        ...Array.from({ length: 4 }, (_, i) => `${SESSION_COOKIE}=junk${i}`),
+        `${SESSION_COOKIE}=${jwt}`,
       ].join("; ");
 
       await expect(

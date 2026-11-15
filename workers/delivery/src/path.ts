@@ -15,7 +15,7 @@ const CONTROL_CHARACTER = /\p{Cc}/u;
 /** 旧リビジョンのプレビュー（/rev/<n>/）。管理 API がサイト直下の rev/ を予約している。 */
 const PREVIEW_DIRECTORY = "rev";
 
-/** 配信 Worker 自身が使う経路（ログイン導線）。管理 API がサイト直下の _yoyou/ を予約している。 */
+/** 配信 Worker 自身が使う経路（ログイン・ログアウト）。管理 API がサイト直下の _yoyou/ を予約している。 */
 const SYSTEM_DIRECTORY = "_yoyou";
 
 const REVISION_PATTERN = /^[1-9]\d{0,8}$/u;
@@ -84,8 +84,12 @@ export type Route =
     }
   /** /rev/<n> → /rev/<n>/ のように、末尾スラッシュを補うリダイレクト。 */
   | { readonly kind: "redirect"; readonly location: string }
-  /** /_yoyou/login（Access でログインしてから元のページへ戻る）。 */
-  | { readonly kind: "login" };
+  /** /_yoyou/login（ログインの入口。Access は掛けない。/_yoyou/auth へ送る）。 */
+  | { readonly kind: "login" }
+  /** /_yoyou/auth（Access を掛けるパス。通過したら Cookie を発行して元のページへ戻る）。 */
+  | { readonly kind: "auth" }
+  /** /_yoyou/logout（このホストの Cookie を消して Access からもログアウトする）。 */
+  | { readonly kind: "logout" };
 
 const parsePreview = (rest: readonly string[]): Route | null => {
   const [revision, ...inner] = rest;
@@ -101,8 +105,14 @@ const parsePreview = (rest: readonly string[]): Route | null => {
   return { kind: "preview", path: toPath(inner), revision: Number(revision) };
 };
 
+const SYSTEM_ROUTES: ReadonlyMap<string, Route> = new Map([
+  ["auth", { kind: "auth" }],
+  ["login", { kind: "login" }],
+  ["logout", { kind: "logout" }],
+]);
+
 const parseSystem = (rest: readonly string[]): Route | null =>
-  rest.length === 1 && rest[0] === "login" ? { kind: "login" } : null;
+  rest.length === 1 ? (SYSTEM_ROUTES.get(rest[0] ?? "") ?? null) : null;
 
 /**
  * pathname を経路に振り分ける。デコードできないもの、予約済みディレクトリの
@@ -141,6 +151,9 @@ export const objectKey = (
 ): string => `sites/${site}/revisions/${revision}${filePath}`;
 
 export const LOGIN_PATH = `/${SYSTEM_DIRECTORY}/login`;
+
+/** Access のアプリケーションを掛けるパス（ログインの入口から state を付けて送る）。 */
+export const AUTH_PATH = `/${SYSTEM_DIRECTORY}/auth`;
 
 /**
  * ログイン後に戻る先。同じオリジンの URL だけを許し（オープンリダイレクト防止）、

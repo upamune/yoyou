@@ -4,7 +4,7 @@
  * - サイト: リクエストの Host（<site>.<BASE_DOMAIN>）。API はサイトと同一オリジンの
  *   /_yoyou/api/ に置くので、ページの JS からは相対パスで呼べ、別サイトの JS は
  *   同一オリジンとして読めない（SPEC 3.6 のオリジン分離をそのまま使う）
- * - 閲覧者: 配信 Worker と同じ Cloudflare Access の JWT（ヘッダか CF_Authorization Cookie）
+ * - 閲覧者: 配信 Worker と同じ Cloudflare Access の JWT（ヘッダか、配信 Worker が発行する __Host- の Cookie）
  * - 可否: サイトの公開範囲で「読める」を決め、読める人のうち同定できた人が書ける
  */
 import { identifyViewer, readAccessConfig } from "@yoyou/access";

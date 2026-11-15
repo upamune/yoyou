@@ -1,13 +1,23 @@
 /**
  * Cloudflare Access の JWT から閲覧者のメールアドレスを得る。
  *
- * Access のアプリケーションを通ったリクエストには Cf-Access-Jwt-Assertion ヘッダが付く。
- * ヘッダが無いパス（public のページなど Access を通していないパス）でも、ログイン済みなら
- * ブラウザは同じ JWT を CF_Authorization Cookie で送ってくるので、そちらも同じ検証で受け付ける。
+ * Access のアプリケーションはログイン導線（/_yoyou/login）だけに掛け、そこを通ったリクエストに
+ * Access が付ける Cf-Access-Jwt-Assertion ヘッダの JWT を、配信 Worker がこのホスト専用の
+ * `__Host-` Cookie に載せ替える（./session.ts）。以後のリクエストはその Cookie で同定する。
+ *
+ * Access 自身の CF_Authorization Cookie は使わない: 全サイトが同じ親ドメインの下にあるので、
+ * 別サイトの JS が `Domain=<親ドメイン>` 付きで自分の JWT を押し込め、閲覧者を押し込んだ側の
+ * 身元でログインさせられる（ログイン CSRF）。`__Host-` の Cookie は Domain 属性を持てず、
+ * 別のホストからは置けない。
+ *
  * 署名（RS256、チームの公開鍵）・発行者・AUD・有効期限をすべて確かめ、1 つでも外れたら
  * 「閲覧者不明」として扱う。
  */
 import { Data, Effect, Schema } from "effect";
+
+import { SESSION_COOKIE } from "./session";
+
+export { clearSessionCookie, SESSION_COOKIE, sessionCookie } from "./session";
 
 /** チームドメイン（例: myteam.cloudflareaccess.com）と AUD は環境変数で与える。 */
 export interface AccessConfig {
@@ -21,7 +31,6 @@ class InvalidAccessToken extends Data.TaggedError("InvalidAccessToken")<{
 }> {}
 
 const ASSERTION_HEADER = "Cf-Access-Jwt-Assertion";
-const AUTHORIZATION_COOKIE = "CF_Authorization";
 
 /** 時計のずれの許容（秒）。 */
 const CLOCK_SKEW_SECONDS = 60;
@@ -74,31 +83,49 @@ export const readAccessConfig = (
   return { audiences, certsUrl: `${issuer}/cdn-cgi/access/certs`, issuer };
 };
 
-const readCookies = (header: string | null, name: string): string[] =>
+/** Cookie ヘッダの区切りの空白（ASCII の SP と HTAB だけ）。 */
+const COOKIE_PADDING = /^[ \t]+|[ \t]+$/gu;
+
+/**
+ * Cookie ヘッダから name の値をすべて取り出す（空の値は除く）。
+ *
+ * 名前は厳密に比べ、前後から落とすのは ASCII の SP / HTAB だけにする。String#trim は
+ * U+2000 などの Unicode の空白も落とすので、別サイトが `\u2000__Host-…` という名前で
+ * （ブラウザの `__Host-` の検査をすり抜けて）押し込んだ Cookie を `__Host-…` と読んでしまう。
+ */
+export const readCookieValues = (
+  header: string | null,
+  name: string
+): string[] =>
   (header ?? "")
     .split(";")
-    .map((part) => part.trim())
+    .map((part) => part.replaceAll(COOKIE_PADDING, ""))
     .filter((part) => part.startsWith(`${name}=`))
     .map((part) => part.slice(name.length + 1))
     .filter((value) => value !== "");
 
-/**
- * リクエストから Access の JWT の候補を取り出す。ヘッダがあればそれだけを使う。
- * 無ければ CF_Authorization Cookie をすべて候補にする: 全サイトが同じ親ドメインの下にあるので、
- * 別サイトの JS が Domain 属性付きで同名の Cookie を押し込める（先頭の 1 つだけを見ると、
- * 押し込まれた値で本物が隠れる）。
- */
-export const readAccessTokens = (request: Request): readonly string[] => {
+/** Access が付けた Cf-Access-Jwt-Assertion ヘッダ（無い・空なら null）。 */
+export const readAccessAssertion = (request: Request): string | null => {
   const header = request.headers.get(ASSERTION_HEADER)?.trim() ?? "";
 
-  if (header !== "") {
+  return header === "" ? null : header;
+};
+
+/**
+ * リクエストから Access の JWT の候補を取り出す。ヘッダがあればそれだけを使う。
+ * 無ければ `__Host-` の Cookie をすべて候補にする。`__Host-` の Cookie は Path=/ のホスト限定で
+ * 本来 1 つしか届かないが、2 つ以上届いたら（ブラウザの検査の穴などで押し込まれたもの）
+ * 先頭の 1 つだけを信じず、全部を検証して食い違えば同定しない。
+ */
+export const readAccessTokens = (request: Request): readonly string[] => {
+  const header = readAccessAssertion(request);
+
+  if (header !== null) {
     return [header];
   }
 
   const tokens = [
-    ...new Set(
-      readCookies(request.headers.get("Cookie"), AUTHORIZATION_COOKIE)
-    ),
+    ...new Set(readCookieValues(request.headers.get("Cookie"), SESSION_COOKIE)),
   ];
 
   return tokens.length > MAX_COOKIE_TOKENS ? [] : tokens;
@@ -368,16 +395,23 @@ const verifySignature = (
   );
 };
 
+/** 検証を通った JWT から読み取ったもの。 */
+export interface VerifiedAccessToken {
+  /** メールアドレス（そのまま。正規化は呼び出し側）。 */
+  readonly email: string;
+  /** 有効期限（UNIX 秒）。 */
+  readonly expiresAt: number;
+}
+
 /**
- * Access の JWT を検証して、閲覧者のメールアドレス（そのまま。正規化は呼び出し側）を返す。
- * nowSeconds は UNIX 秒。
+ * Access の JWT を検証して、閲覧者のメールアドレスと有効期限を返す。nowSeconds は UNIX 秒。
  */
 export const verifyAccessToken = (
   token: string,
   config: AccessConfig,
   keyStore: KeyStore,
   nowSeconds: number
-): Effect.Effect<string, InvalidAccessToken> =>
+): Effect.Effect<VerifiedAccessToken, InvalidAccessToken> =>
   Effect.gen(function* verify() {
     const [header, payload, signature, ...extra] = token.split(".");
 
@@ -402,8 +436,65 @@ export const verifyAccessToken = (
       return yield* invalid(problem ?? "no email");
     }
 
-    return claims.email;
+    return { email: claims.email, expiresAt: claims.exp };
   });
+
+const normalizeEmail = (email: string): string => email.trim().toLowerCase();
+
+/** 検証に失敗した JWT はログに理由だけ残して null にする（未ログインと同じ扱い）。 */
+const verifyOrNull = (
+  token: string,
+  config: AccessConfig,
+  keyStore: KeyStore,
+  nowSeconds: number
+): Effect.Effect<VerifiedAccessToken | null> =>
+  verifyAccessToken(token, config, keyStore, nowSeconds).pipe(
+    Effect.catchTag("InvalidAccessToken", (rejected) =>
+      Effect.sync(() => {
+        console.warn("access token rejected:", rejected.reason);
+
+        return null;
+      })
+    )
+  );
+
+/** ログイン導線で Access が付けたヘッダから得た、Cookie に載せ替える JWT。 */
+export interface AccessLogin {
+  readonly token: string;
+  /** メールアドレス（小文字）。 */
+  readonly email: string;
+  /** 有効期限（UNIX 秒）。 */
+  readonly expiresAt: number;
+}
+
+/**
+ * ログイン導線（Access のアプリを掛けたパス）で、Access が付けたヘッダの JWT を検証する。
+ * Cookie は見ない（別サイトから押し込める Cookie を、このホスト専用の Cookie に昇格させないため）。
+ */
+export const identifyLogin = (
+  request: Request,
+  config: AccessConfig,
+  keyStore: KeyStore,
+  nowSeconds: number
+): Effect.Effect<AccessLogin | null> => {
+  const token = readAccessAssertion(request);
+
+  if (token === null) {
+    return Effect.succeed(null);
+  }
+
+  return verifyOrNull(token, config, keyStore, nowSeconds).pipe(
+    Effect.map((verified) =>
+      verified === null
+        ? null
+        : {
+            email: normalizeEmail(verified.email),
+            expiresAt: verified.expiresAt,
+            token,
+          }
+    )
+  );
+};
 
 /**
  * リクエストの閲覧者のメールアドレス（小文字）。候補の JWT を全部検証し、通ったものが
@@ -416,14 +507,9 @@ export const identifyViewer = (
   nowSeconds: number
 ): Effect.Effect<string | null> =>
   Effect.forEach(readAccessTokens(request), (token) =>
-    verifyAccessToken(token, config, keyStore, nowSeconds).pipe(
-      Effect.map((email) => email.trim().toLowerCase()),
-      Effect.catchTag("InvalidAccessToken", (rejected) =>
-        Effect.sync(() => {
-          console.warn("access token rejected:", rejected.reason);
-
-          return null;
-        })
+    verifyOrNull(token, config, keyStore, nowSeconds).pipe(
+      Effect.map((verified) =>
+        verified === null ? null : normalizeEmail(verified.email)
       )
     )
   ).pipe(

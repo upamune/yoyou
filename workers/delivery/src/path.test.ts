@@ -83,10 +83,13 @@ describe(parseRoute, () => {
     });
   });
 
-  it("/_yoyou/login はログイン導線、それ以外の _yoyou/ は null", () => {
+  it("/_yoyou/login・auth・logout は導線、それ以外の _yoyou/ は null", () => {
     expect(parseRoute("/_yoyou/login")).toStrictEqual({ kind: "login" });
-    expect(parseRoute("/_yoyou/other")).toBeNull();
-    expect(parseRoute("/_yoyou/login/")).toBeNull();
+    expect(parseRoute("/_yoyou/auth")).toStrictEqual({ kind: "auth" });
+    expect(parseRoute("/_yoyou/logout")).toStrictEqual({ kind: "logout" });
+    expect(
+      ["/_yoyou/logout/", "/_yoyou/other", "/_yoyou/login/"].map(parseRoute)
+    ).toStrictEqual([null, null, null]);
   });
 
   it("デコードできないパスは null", () => {

@@ -2,7 +2,7 @@
  * プラットフォーム API のルーティング。サイトと同一オリジンの /_yoyou/api/ 以下に置く
  * （ワーカーのルート <*.BASE_DOMAIN>/_yoyou/api/* をこの API Worker に向ける）。
  *
- * 認証は Cookie（Access の CF_Authorization）に乗るので、同じ親ドメインの別サイトからの
+ * 認証は Cookie（配信 Worker がログイン導線で発行する __Host- の Cookie）に乗るので、同じ親ドメインの別サイトからの
  * 書き込み（same-site だが cross-origin）を Origin / Sec-Fetch-Site で弾く。
  * 応答は Cross-Origin-Resource-Policy: same-origin で、別サイトのページへの埋め込みも拒む。
  */

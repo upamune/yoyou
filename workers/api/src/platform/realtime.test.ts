@@ -5,6 +5,7 @@
  */
 import { once } from "node:events";
 
+import { SESSION_COOKIE } from "@yoyou/access";
 import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -233,7 +234,7 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
     });
 
     if (as !== undefined) {
-      headers.set("cookie", `CF_Authorization=${await worker.jwtFor(as)}`);
+      headers.set("cookie", `${SESSION_COOKIE}=${await worker.jwtFor(as)}`);
     }
 
     return headers;
