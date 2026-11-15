@@ -1,0 +1,16 @@
+{
+  "name": "@upamune/yoyou",
+  "version": "0.1.0",
+  "description": "yoyou の CLI。フォルダをデプロイして URL を受け取る。",
+  "license": "MIT",
+  "bin": {
+    "yoyou": "./src/cli.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4"
+  }
+}

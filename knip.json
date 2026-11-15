@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreDependencies": ["@effect/language-service"],
+  "workspaces": {
+    "packages/cli": { "project": ["src/**/*.ts"] },
+    "workers/api": { "project": ["src/**/*.ts"] },
+    "workers/delivery": { "project": ["src/**/*.ts"] }
+  }
+}

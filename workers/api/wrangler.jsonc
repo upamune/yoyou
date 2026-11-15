@@ -1,0 +1,18 @@
+{
+  // 管理 API Worker。サイト・リビジョン・トークンの管理と、
+  // サイト内から使うプラットフォーム API（DB / File / AI / WebSocket / Identity）を提供する。
+  // database_id はセットアップ時に自分の D1 の ID へ差し替える（ダミー値をコミットしない）。
+  "compatibility_date": "2026-11-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "yoyou",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "main": "src/index.ts",
+  "name": "yoyou-api",
+  "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
+  "vars": { "BASE_DOMAIN": "example.com" },
+  "workers_dev": true,
+}

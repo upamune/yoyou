@@ -1,0 +1,14 @@
+{
+  // 配信 Worker。サイトごとのサブドメインを R2 のプレフィックスへ解決する。
+  // ルートは自分のドメインに合わせて有効化する（OSS として配布するため、
+  // 特定のドメインはここに書かない）。
+  // "routes": [
+  //   { "pattern": "*.example.com/*", "zone_name": "example.com" }
+  // ],
+  "compatibility_date": "2026-11-01",
+  "main": "src/index.ts",
+  "name": "yoyou-delivery",
+  "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
+  "vars": { "BASE_DOMAIN": "example.com" },
+  "workers_dev": true,
+}

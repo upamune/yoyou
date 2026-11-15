@@ -1,0 +1,22 @@
+# yoyou
+
+Shopify Quick の体験を Cloudflare（Workers / R2 / D1 / Access）に再構成する OSS。
+仕様の正は `docs/SPEC.md`。実装前に該当節を読むこと。
+
+## コマンド
+
+- `mise run ci`: format / lint / typecheck / test / build の一式
+- `mise run dev`: API Worker の dev サーバ
+- タスク管理は backlog（`backlog task list` / `backlog task add`）
+
+## 制約
+
+- ツール管理は mise、Actions の `uses:` は完全なタグ＋ `.github/workflows/actions.lock` で固定
+- 個人値（ドメイン、アカウント ID、トークン、メールアドレス）をコードや設定にハードコードしない。
+  設定は環境変数と wrangler の vars / secrets で与える。シークレットは絶対にコミットしない
+- 能力セットは固定の 6 点（DB / File / AI / Warehouse / WebSocket / Identity）から増やさない。
+  カスタムバックエンド・cron は提供しない
+- デプロイは「フォルダを投げる」体験を崩さない（ビルド・設定ファイルをサイト側に要求しない）
+- 業務処理と副作用は Effect を返す。`Effect.runPromise` は handler などの境界に置く。
+  外部入力は Effect Schema で検証する
+- 生成ファイル（`dist/`、`.wrangler/`）はコミットしない

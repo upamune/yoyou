@@ -1,0 +1,4 @@
+max-cognitive = 8
+max-cyclomatic = 10
+exclude = ["dist/**", ".wrangler/**"]
+cache = false

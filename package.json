@@ -1,0 +1,35 @@
+{
+  "name": "yoyou",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "workers/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "bun run --filter @yoyou/delivery-worker --filter @yoyou/api-worker build",
+    "check": "ultracite check --type-aware",
+    "dev": "bun run --filter @yoyou/api-worker dev",
+    "fallow": "fallow audit",
+    "fix": "ultracite fix --type-aware",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "knip": "knip",
+    "lint": "oxlint --type-aware",
+    "lint:fix": "ultracite fix --type-aware",
+    "test": "vitest run",
+    "typecheck": "bun run --filter '*' typecheck"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "^0.69.0",
+    "fallow": "3.43.1",
+    "knip": "6.45.1",
+    "oxfmt": "^0.75.0",
+    "oxlint": "^1.90.0",
+    "oxlint-tsgolint": "^7.0.2005",
+    "typescript": "7.0.2",
+    "ultracite": "8.2.1",
+    "vitest": "5.1.0"
+  }
+}
