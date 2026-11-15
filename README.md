@@ -1,15 +1,65 @@
 # yoyou
 
-フォルダを投げると URL が返る、小さなホスティング基盤の Cloudflare 実装。
-Shopify の社内基盤 Quick の体験（デプロイの手軽さと、サイト側が使える固定の
-プラットフォーム API）を、Cloudflare Workers / R2 / D1 の上に再構成する。
+**フォルダを投げると URL が返ってくる**、自分用の小さなホスティング基盤。
+HTML と JS を入れたフォルダを `yoyou deploy` すると、その場で `https://<site>.<自分のドメイン>/` として公開される。
+ページの JS からは DB・ファイル保存・AI・WebSocket などの API を `fetch("/_yoyou/api/...")` で呼べるので、
+サーバーを書かずに「投票アプリ」や「共有メモ」のような動くサイトが作れる。キーも設定ファイルもサイト側には要らない。
 
-- サイトは `https://<site>.<BASE_DOMAIN>/` のサブドメインで配信される
-- サイト側 API は固定の 6 点（Database / File uploads / AI / Data warehouse / Websockets / Identity）
-- ページ単位の公開範囲（public / invited / private）と、メールアドレス単位の招待（viewer / editor）
-- デプロイごとのリビジョン管理（不変スナップショット＋ポインタ切替）
+Shopify の社内基盤 [Quick](https://shopify.engineering/quick) の体験を、自分の Cloudflare アカウント
+（Workers / R2 / D1 / Durable Objects / Access）の上に再構成した OSS。
 
+## どう動くか
+
+```text
+  yoyou deploy ./site lunch
+          │  multipart（フォルダの中身そのまま。ビルド不要）
+          ▼
+  api.example.com ── 管理 API Worker ──► R2: sites/lunch/revisions/3/…（不変のスナップショット）
+                                          D1: 現行リビジョン = 3、公開範囲、招待、監査ログ
+          │
+          └─► https://lunch.example.com/ を返す
+
+  ブラウザ ──► lunch.example.com/*             配信 Worker: サブドメイン → サイト、公開範囲を判定して R2 から返す
+          └──► lunch.example.com/_yoyou/api/*  API Worker: サイト側 API（同一オリジン。呼び出し元サイトと閲覧者はサーバーが決める）
+```
+
+- **デプロイ** — フォルダをそのまま送るだけ。デプロイごとにリビジョンが増え、ロールバックはポインタを戻すだけ。
+  旧版は `/rev/<n>/` でプレビューできる
+- **公開範囲** — サイト単位・パス単位で `public`（誰でも）／ `invited`（招待したメールアドレスだけ）／
+  `private`（自分と editor だけ）。閲覧者は Cloudflare Access のメール認証（One-time PIN）でログインする
+- **サイト側 API** — 固定の 6 点だけ: Database / File uploads / AI / Data warehouse / WebSocket / Identity
+  （[docs/PLATFORM.md](docs/PLATFORM.md)）。カスタムバックエンドや cron は足さない
+- **エージェント向け** — `yoyou init` でスキルと MCP の定義を置けば、エージェントに「作って公開して」と頼める。
+  エージェントごとに書けるサイトを絞ったトークンを発行し、誰が何を公開したかを監査ログに残す
+
+サイトはサブドメインごとに別オリジンになるので、あるサイトの JS が別のサイトの中身や API を読むことはできない。
 仕様の正は [docs/SPEC.md](docs/SPEC.md)。
+
+## はじめる
+
+自分の Cloudflare アカウントとドメインで立てる手順は **[docs/SETUP.md](docs/SETUP.md)**。
+R2 / D1 の作成、DNS、Access の設定、`.env` と `bun run configure` による wrangler の設定、
+両 Worker のデプロイ、最初の管理トークンの発行までをコマンド付きでたどれる。
+
+```bash
+mise install && bun install
+cp .env.example .env && $EDITOR .env    # ドメイン、D1 の ID、Access の値
+bun run configure                       # → workers/*/wrangler.local.jsonc（コミットしない）
+```
+
+ドメインやアカウント ID などの個人値はリポジトリに書かず、`.env`（と生成される `wrangler.local.jsonc`）で与える。
+どちらも `.gitignore` 済み。トークンなどの秘密はリポジトリに絶対にコミットしない。
+
+## 使う
+
+```bash
+yoyou login --api https://api.example.com    # トークンを ~/.config/yoyou/config.json に保存
+yoyou deploy ./site lunch                     # → https://lunch.example.com/
+yoyou init                                    # エージェント用のスキルと .mcp.json を置く
+```
+
+環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細は [docs/CLI.md](docs/CLI.md)、
+管理 API（公開範囲・招待・トークン・ロールバック）は [docs/API.md](docs/API.md)。
 
 ## 構成
 
@@ -17,55 +67,8 @@ Shopify の社内基盤 Quick の体験（デプロイの手軽さと、サイ�
 | --- | --- |
 | `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決し、公開範囲を判定する（[docs/DELIVERY.md](docs/DELIVERY.md)） |
 | `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API（[docs/PLATFORM.md](docs/PLATFORM.md)） |
-| `packages/access` | Cloudflare Access の JWT 検証（配信 Worker と API Worker で共有） |
+| `packages/access` | Cloudflare Access の JWT 検証とログイン Cookie（配信 Worker と API Worker で共有） |
 | `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init`）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |
-
-## 前提
-
-- [mise](https://mise.jdx.dev/)（ツールとタスクの管理）
-- 自分の Cloudflare アカウントと、配信に使うドメイン
-
-## セットアップ
-
-```bash
-mise install
-bun install
-```
-
-Cloudflare 側に R2 バケット（`yoyou-sites`）と D1 データベース（`yoyou`）を作り、
-`workers/api/wrangler.jsonc` の `database_id` を自分の ID に差し替える。
-プラットフォーム API（サイトのページから使う DB / File / AI / Warehouse / WebSocket / Identity）で
-閲覧者を同定するため、API Worker には Cloudflare Access のチームドメインと AUD
-（`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`）を与え、ルート `*.<BASE_DOMAIN>/_yoyou/api/*` を API Worker に向ける
-（[docs/PLATFORM.md](docs/PLATFORM.md)）。AI は Workers AI（モデルは `AI_MODEL`）、Warehouse と WebSocket は
-Durable Objects を使う。どちらも `workers/api/wrangler.jsonc` に定義済みで、初回の `wrangler deploy` で作られる
-（AI を使わないなら `AI_MODEL` を空にする）。
-ドメインやアカウント ID などの個人値はコードに書かず、wrangler の設定と
-環境変数（`.env.example` 参照）で与える。シークレットは `wrangler secret` で入れ、
-リポジトリには絶対にコミットしない。
-
-D1 にスキーマを入れ、最初の管理トークンを作る:
-
-```bash
-cd workers/api
-bunx wrangler d1 migrations apply yoyou --remote   # ローカルは --local
-bun run token:bootstrap -- --email you@example.com
-# 表示された wrangler d1 execute コマンドを実行して登録する
-```
-
-トークンの平文は手元で生成して一度だけ表示し、D1 にはハッシュだけを保存する。
-2 本目以降（エージェント用など）は、このトークンで `POST /v1/tokens`（MCP なら `issue_token`）から発行する。
-管理 API の一覧は [docs/API.md](docs/API.md)。
-
-## 使う
-
-```bash
-yoyou login --api https://api.<BASE_DOMAIN>    # トークンを ~/.config/yoyou/config.json に保存
-yoyou deploy ./site lunch                       # → https://lunch.<BASE_DOMAIN>/
-yoyou init                                      # エージェント用のスキルと .mcp.json を置く
-```
-
-環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細は [docs/CLI.md](docs/CLI.md)。
 
 ## 開発
 

@@ -1,0 +1,203 @@
+# セットアップ
+
+自分の Cloudflare アカウントと自分のドメインで yoyou を立てる手順。
+上から順にコマンドを実行すれば、最初のサイトを公開して開くところまで進む。
+
+以下では自分のドメインを `example.com`、サイトのベースドメイン（`BASE_DOMAIN`）も `example.com` とする。
+サイトは `https://<site>.example.com/`、管理 API は `https://api.example.com/` になる。
+
+## できあがる構成
+
+| Cloudflare の資源 | 名前 | 使い道 |
+| --- | --- | --- |
+| R2 バケット | `yoyou-sites` | サイトのファイル（リビジョンごとの不変スナップショット）とアップロードされたファイル |
+| D1 データベース | `yoyou` | サイト・リビジョン・公開範囲・招待・トークン・監査ログ、プラットフォーム API の DB |
+| Worker | `yoyou-delivery` | 配信。ルート `*.example.com/*` |
+| Worker | `yoyou-api` | 管理 API（`api.example.com/*`）とプラットフォーム API（`*.example.com/_yoyou/api/*`）。Durable Objects（WebSocket・Warehouse）と Workers AI を使う |
+| Access アプリケーション | 任意（例: `yoyou login`） | ログインのパス `*.example.com/_yoyou/auth` だけに掛ける |
+
+個人値（ドメイン・D1 の ID・Access の値）はリポジトリの `wrangler.jsonc` に書かない。
+`.env` に書き、`bun run configure` で各 Worker の `wrangler.local.jsonc` を作ってデプロイに使う。
+どちらも `.gitignore` 済みでコミットされない。
+
+## 0. 前提
+
+- Cloudflare のアカウントと、Cloudflare で DNS を管理しているドメイン（ゾーン）
+- R2 を有効にしてあること（ダッシュボードの R2 から有効化する。無料枠あり）
+- [mise](https://mise.jdx.dev/)（Bun などのツールを揃える）
+
+```bash
+git clone https://github.com/upamune/yoyou.git
+cd yoyou
+mise install
+bun install
+bunx wrangler login          # ブラウザで Cloudflare にログインする
+```
+
+`BASE_DOMAIN` はゾーンの直下（`example.com`）を勧める。Universal SSL の証明書は `*.example.com` の
+1 階層までなので、`sites.example.com` のような深い場所に置くと `*.sites.example.com` の証明書を
+別に用意する必要がある（Advanced Certificate Manager など）。
+
+## 1. R2 と D1 を作る
+
+```bash
+bunx wrangler r2 bucket create yoyou-sites
+bunx wrangler d1 create yoyou
+```
+
+`d1 create` の出力にある `database_id`（UUID）を控える。手順 4 で `.env` に入れる。
+（`wrangler.jsonc` への追記を尋ねられたら断る。リポジトリの設定はダミー値のままにする）
+
+## 2. DNS にワイルドカードのレコードを置く
+
+Worker のルートが動くには、そのホスト名がプロキシ済みの DNS レコードを持っている必要がある。
+ダッシュボードの「DNS」→「Records」で次のレコードを追加する（`api.example.com` もこれで賄える）。
+
+| Type   | Name | 内容    | Proxy                   |
+| ------ | ---- | ------- | ----------------------- |
+| `AAAA` | `*`  | `100::` | Proxied（オレンジの雲） |
+
+`100::` はどこにも届かないダミーのアドレスで、リクエストは Worker が返すのでオリジンは要らない。
+
+同じゾーンの `www.example.com` などで別のサイトを動かしているなら注意する。配信 Worker のルート
+`*.example.com/*` がそのホストも拾い、yoyou の予約名（`www` / `api`）は 404 を返す。
+そのホストだけ Worker を外すルート（Worker を「なし」にした `www.example.com/*`）を足すか、
+`BASE_DOMAIN` を別のゾーンにする。
+
+## 3. Cloudflare Access を設定する
+
+閲覧者は Cloudflare Access のメール認証（One-time PIN）でログインする。
+public のページは誰でも見られる必要があるので、Access はサイト全体ではなく
+**ログインのパス `/_yoyou/auth` だけ**に掛ける（仕組みは [DELIVERY.md](DELIVERY.md) の「閲覧者の同定」）。
+入口の `/_yoyou/login` には掛けない（入口で別サイトから押し込まれた Cookie を消してから Access に渡すため）。
+
+1. ダッシュボードの Zero Trust を開き、初回ならチーム名を決める。チームドメイン
+   `<チーム名>.cloudflareaccess.com` を控える（Free プランは 50 ユーザーまで）
+2. 「Settings」→「Authentication」の Login methods で **One-time PIN** が有効なことを確かめる
+3. 「Access」→「Applications」→「Add an application」→ **Self-hosted** を選び、次のように設定する
+
+   | 項目 | 値 |
+   | --- | --- |
+   | Application name | 任意（例: `yoyou login`） |
+   | Session Duration | 例: `24 hours`（ログインが持つ時間。yoyou の Cookie も同じ時間で切れる） |
+   | Public hostname | Subdomain `*`、Domain `example.com`、Path `_yoyou/auth` |
+   | Policy | Action `Allow`、Include に **Emails** で自分と招待する人のメールアドレス |
+   | Cookie settings | HttpOnly は有効のまま |
+
+4. 作ったアプリケーションの設定画面（Overview / Basic information）にある
+   **Application Audience (AUD) Tag** を控える
+
+Access のポリシーは「そもそもログインできる人」を決め、どのサイトを見られるかは yoyou の公開範囲と
+招待（[API.md](API.md)）で決まる。ポリシーを Everyone のように広げると、メールを受け取れる誰もが
+ログインでき、public のサイトの DB やファイルに書き込めるようになる
+（[PLATFORM.md](PLATFORM.md) の「読み書きの可否」）。招待する人のアドレスだけを並べておく。
+
+## 4. `.env` を書いて Worker の設定を作る
+
+```bash
+cp .env.example .env
+$EDITOR .env
+```
+
+| 変数 | 値 |
+| --- | --- |
+| `BASE_DOMAIN` | `example.com` |
+| `ZONE_NAME` | ゾーン名。`BASE_DOMAIN` と同じなら空でよい |
+| `D1_DATABASE_ID` | 手順 1 の `database_id` |
+| `ACCESS_TEAM_DOMAIN` | 手順 3-1 のチームドメイン（例: `myteam.cloudflareaccess.com`） |
+| `ACCESS_AUD` | 手順 3-4 の AUD タグ |
+| `AI_MODEL` など | 任意。書かなければ `workers/api/wrangler.jsonc` の既定値。`AI_MODEL=` と空にすると AI を止める |
+
+```bash
+bun run configure
+```
+
+`workers/api/wrangler.local.jsonc` と `workers/delivery/wrangler.local.jsonc` ができる。
+リポジトリの `wrangler.jsonc` に、`database_id`・`vars`・`routes` を差し込み、`workers_dev` を止めたもの。
+`.env` を直したら `bun run configure` で作り直す。
+
+## 5. マイグレーションと両 Worker のデプロイ
+
+```bash
+cd workers/api
+bunx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
+bunx wrangler deploy --config wrangler.local.jsonc
+
+cd ../delivery
+bunx wrangler deploy --config wrangler.local.jsonc
+cd ../..
+```
+
+API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse`）と AI の呼び出し回数の上限
+（`AI_RATE_LIMIT`）も作られる。どちらの Worker も、以後の更新は同じ `wrangler deploy` を繰り返す。
+
+## 6. 最初の管理トークンを発行する
+
+```bash
+cd workers/api
+bun run token:bootstrap -- --email you@example.com
+```
+
+トークンの平文が一度だけ表示されるので、パスワードマネージャなどに保存する。
+続けて表示された `bunx wrangler d1 execute ... --remote --config 'wrangler.local.jsonc' --command '...'` を
+そのまま実行すると、D1 にトークンのハッシュだけが登録される（平文は D1 にも SQL にも残らない）。
+
+- `--email` には Access でログインするときのメールアドレスを入れる。このトークンで作ったサイトの所有者になり、
+  private のサイトをブラウザで見られるのはこのアドレス（と招待した editor）になる
+- 既定は全権（`admin`、名前空間 `*`）。2 本目以降（エージェント用や招待した人用）は、
+  このトークンで `POST /v1/tokens`（MCP なら `issue_token`）から絞って発行する（[API.md](API.md)）
+
+```bash
+cd ../..
+export YOYOU_TOKEN='<表示されたトークン>'     # 試すときだけ。シェルの履歴に残したくなければ yoyou login を使う
+curl -H "Authorization: Bearer $YOYOU_TOKEN" https://api.example.com/v1/me
+```
+
+## 7. 最初のサイトを公開する
+
+CLI（[CLI.md](CLI.md)）は npm に公開されるまで、リポジトリから Bun で動かす。
+
+```bash
+alias yoyou="bun $PWD/packages/cli/src/cli.ts"
+
+yoyou login --api https://api.example.com     # トークンを貼る（~/.config/yoyou/config.json に保存）
+mkdir -p hello && echo '<h1>hello</h1>' > hello/index.html
+yoyou deploy ./hello hello                    # → https://hello.example.com/
+```
+
+新しいサイトは `private` で始まるので、開くと 404 と「ログインして開く」のリンクが出る。
+リンクから Access のメール認証を通ると、`--email` に入れたアドレスならページが見える。
+誰にでも見せるなら公開範囲を変える:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $YOYOU_TOKEN" -H "Content-Type: application/json" \
+  -d '{"visibility":"public"}' https://api.example.com/v1/sites/hello/visibility
+```
+
+友人に見せるなら `invited` にして招待する（`PUT /v1/sites/hello/invitations`。Access のポリシーにも
+その人のアドレスを足す）。エージェントに使わせるなら `yoyou init` でスキルと `.mcp.json` を置く。
+
+## 更新するとき
+
+```bash
+git pull
+bun install
+bun run configure                                   # .env か wrangler.jsonc が変わったとき
+cd workers/api
+bunx wrangler d1 migrations apply yoyou --remote --config wrangler.local.jsonc
+bunx wrangler deploy --config wrangler.local.jsonc
+cd ../delivery && bunx wrangler deploy --config wrangler.local.jsonc
+```
+
+## うまく動かないとき
+
+| 症状 | 見るところ |
+| --- | --- |
+| どのサイトも 404 | DNS の `*` レコードがプロキシ済みか、配信 Worker のルート（`wrangler.local.jsonc` の `routes`）が付いたか |
+| ログインしても 404 のまま | `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` が Access のアプリと合っているか（`bunx wrangler tail yoyou-delivery` に `access token rejected` が出る）。ログインしたアドレスが所有者か招待済みか |
+| 「ログインして開く」のあと 404 になり、Access の画面が出ない | Access のアプリの Public hostname が `*.example.com` / `_yoyou/auth` になっているか（`_yoyou/login` ではない） |
+| ページからの `/_yoyou/api/` が 404 | API Worker のルート `*.example.com/_yoyou/api/*` が付いたか |
+| `api.example.com` が証明書エラー・届かない | DNS の `*` レコード、`BASE_DOMAIN` がゾーン直下か（手順 0） |
+| AI の API が 503 | `AI_MODEL` が空になっていないか |
+
+ログアウトは `https://<site>.example.com/_yoyou/logout`（そのホストの yoyou の Cookie を消し、Access からもログアウトする）。

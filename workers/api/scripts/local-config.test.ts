@@ -1,0 +1,246 @@
+import { Effect, Exit, Schema } from "effect";
+import { describe, expect, it } from "vitest";
+
+import {
+  buildLocalConfigs,
+  WranglerConfigSchema,
+  parseSetupEnv,
+  renderLocalConfig,
+  SetupError,
+} from "./local-config";
+import type { LocalConfigs, SetupSettings } from "./local-config";
+
+const DATABASE_ID = "0123abcd-4567-89ef-0123-456789abcdef";
+
+const ENV = {
+  ACCESS_AUD: "aud-tag",
+  ACCESS_TEAM_DOMAIN: "myteam.cloudflareaccess.com",
+  BASE_DOMAIN: "example.test",
+  D1_DATABASE_ID: DATABASE_ID,
+};
+
+/** リポジトリの wrangler.jsonc と同じ形（関係するところだけ）。 */
+const BASE: LocalConfigs = {
+  api: {
+    ai: { binding: "AI" },
+    d1_databases: [
+      {
+        binding: "DB",
+        database_id: "00000000-0000-0000-0000-000000000000",
+        database_name: "yoyou",
+      },
+    ],
+    name: "yoyou-api",
+    vars: {
+      ACCESS_AUD: "",
+      ACCESS_TEAM_DOMAIN: "",
+      AI_GATEWAY_ID: "",
+      AI_MAX_TOKENS: "1024",
+      AI_MODEL: "@cf/default-model",
+      BASE_DOMAIN: "example.com",
+    },
+    workers_dev: true,
+  },
+  delivery: {
+    d1_databases: [
+      {
+        binding: "DB",
+        database_id: "00000000-0000-0000-0000-000000000000",
+        database_name: "yoyou",
+      },
+    ],
+    name: "yoyou-delivery",
+    vars: {
+      ACCESS_AUD: "",
+      ACCESS_TEAM_DOMAIN: "",
+      BASE_DOMAIN: "example.com",
+    },
+    workers_dev: true,
+  },
+};
+
+const parse = async (env: Record<string, string | undefined>) =>
+  await Effect.runPromiseExit(parseSetupEnv(env));
+
+const settingsOf = async (
+  env: Record<string, string | undefined>
+): Promise<SetupSettings> => await Effect.runPromise(parseSetupEnv(env));
+
+describe(parseSetupEnv, () => {
+  it("前後の空白を落とし、ホスト名と ID は小文字にする", async () => {
+    const settings = await settingsOf({
+      ...ENV,
+      BASE_DOMAIN: " Example.TEST ",
+      D1_DATABASE_ID: DATABASE_ID.toUpperCase(),
+    });
+
+    expect(settings.env.BASE_DOMAIN).toBe("example.test");
+    expect(settings.env.D1_DATABASE_ID).toBe(DATABASE_ID);
+    expect(settings.zoneName).toBe("example.test");
+    expect(settings.warnings).toStrictEqual([]);
+  });
+
+  it.each([
+    ["BASE_DOMAIN が無い", { BASE_DOMAIN: undefined }],
+    [
+      "BASE_DOMAIN がドメイン名でない",
+      { BASE_DOMAIN: "https://example.test/" },
+    ],
+    ["D1_DATABASE_ID が無い", { D1_DATABASE_ID: undefined }],
+    [
+      "D1_DATABASE_ID がダミーのまま",
+      { D1_DATABASE_ID: "00000000-0000-0000-0000-000000000000" },
+    ],
+    ["ZONE_NAME の外の BASE_DOMAIN", { ZONE_NAME: "other.test" }],
+    [
+      "チームドメインでない ACCESS_TEAM_DOMAIN",
+      { ACCESS_TEAM_DOMAIN: "not a host" },
+    ],
+    ["AI_MAX_TOKENS が数でない", { AI_MAX_TOKENS: "many" }],
+  ])("%s なら失敗する", async (_label, override) => {
+    const exit = await parse({ ...ENV, ...override });
+
+    expect(Exit.isFailure(exit)).toBeTruthy();
+  });
+
+  it("Access が空なら通すが、public しか見られない旨を警告する", async () => {
+    const settings = await settingsOf({
+      ...ENV,
+      ACCESS_AUD: "",
+      ACCESS_TEAM_DOMAIN: undefined,
+    });
+
+    expect(settings.warnings).toHaveLength(1);
+    expect(settings.warnings[0]).toContain("public");
+  });
+
+  it("ゾーンの直下でない BASE_DOMAIN は証明書の注意を出す", async () => {
+    const settings = await settingsOf({
+      ...ENV,
+      BASE_DOMAIN: "sites.example.test",
+      ZONE_NAME: "example.test",
+    });
+
+    expect(settings.zoneName).toBe("example.test");
+    expect(settings.warnings.join("\n")).toContain("Universal SSL");
+  });
+
+  it("空の ZONE_NAME は未指定と同じ", async () => {
+    await expect(settingsOf({ ...ENV, ZONE_NAME: " " })).resolves.toMatchObject(
+      {
+        zoneName: "example.test",
+      }
+    );
+  });
+});
+
+const build = async (
+  base: LocalConfigs,
+  env: Record<string, string | undefined>
+): Promise<LocalConfigs> =>
+  await Effect.runPromise(
+    Effect.flatMap(parseSetupEnv(env), (settings) =>
+      buildLocalConfigs(base, settings)
+    )
+  );
+
+describe(buildLocalConfigs, () => {
+  it("両 Worker に D1 の ID・ドメイン・Access の値を差し込み、workers.dev を止める", async () => {
+    const { api, delivery } = await build(BASE, ENV);
+
+    for (const config of [api, delivery]) {
+      expect(config.d1_databases).toStrictEqual([
+        { binding: "DB", database_id: DATABASE_ID, database_name: "yoyou" },
+      ]);
+      expect(config.vars).toMatchObject({
+        ACCESS_AUD: "aud-tag",
+        ACCESS_TEAM_DOMAIN: "myteam.cloudflareaccess.com",
+        BASE_DOMAIN: "example.test",
+      });
+      expect(config.workers_dev).toBeFalsy();
+    }
+  });
+
+  it("配信はワイルドカード、API は api. とサイト配下の /_yoyou/api/ にルートを張る", async () => {
+    const { api, delivery } = await build(BASE, ENV);
+
+    expect(delivery.routes).toStrictEqual([
+      { pattern: "*.example.test/*", zone_name: "example.test" },
+    ]);
+    expect(api.routes).toStrictEqual([
+      { pattern: "api.example.test/*", zone_name: "example.test" },
+      { pattern: "*.example.test/_yoyou/api/*", zone_name: "example.test" },
+    ]);
+  });
+
+  it("AI の変数は指定したものだけ上書きし、空の AI_MODEL は AI を止める", async () => {
+    const { api } = await build(BASE, { ...ENV, AI_MODEL: "" });
+
+    expect(api.vars).toMatchObject({
+      AI_GATEWAY_ID: "",
+      AI_MAX_TOKENS: "1024",
+      AI_MODEL: "",
+    });
+  });
+
+  it("元の設定（ダミー値）は書き換えない", async () => {
+    await build(BASE, ENV);
+
+    expect(BASE.api.vars.BASE_DOMAIN).toBe("example.com");
+    expect(BASE.delivery.d1_databases[0]?.database_id).toBe(
+      "00000000-0000-0000-0000-000000000000"
+    );
+  });
+
+  it("DB のバインディングが無い設定は SetupError で失敗する", async () => {
+    const settings = await settingsOf(ENV);
+
+    const exit = await Effect.runPromiseExit(
+      buildLocalConfigs(
+        { ...BASE, delivery: { d1_databases: [], name: "x", vars: {} } },
+        settings
+      )
+    );
+
+    expect(exit).toStrictEqual(
+      Exit.fail(
+        new SetupError({
+          message: "wrangler.jsonc に D1 のバインディング DB がない",
+        })
+      )
+    );
+  });
+});
+
+describe("wrangler.jsonc のスキーマ", () => {
+  const decode = Schema.decodeUnknownEffect(WranglerConfigSchema);
+
+  it("触らないキーはそのまま残す", async () => {
+    const value = {
+      ...BASE.api,
+      durable_objects: { bindings: [{ name: "ROOMS" }] },
+    };
+
+    await expect(Effect.runPromise(decode(value))).resolves.toStrictEqual(
+      value
+    );
+  });
+
+  it("d1_databases や vars が無い・形が違う設定は受け付けない", async () => {
+    const exit = await Effect.runPromiseExit(
+      decode({ name: "x", vars: { A: 1 } })
+    );
+
+    expect(Exit.isFailure(exit)).toBeTruthy();
+  });
+});
+
+describe(renderLocalConfig, () => {
+  it("生成物でありコミットしない旨のコメントを付けた JSONC", () => {
+    const text = renderLocalConfig({ d1_databases: [], name: "x", vars: {} });
+
+    expect(text.startsWith("// bun run configure")).toBeTruthy();
+    expect(text).toContain("コミットしない");
+    expect(text.trimEnd().endsWith("}")).toBeTruthy();
+  });
+});

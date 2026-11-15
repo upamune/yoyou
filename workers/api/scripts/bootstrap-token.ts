@@ -6,6 +6,9 @@
  *
  *   bun run --filter @yoyou/api-worker token:bootstrap -- --email you@example.com
  *
+ * 出力する wrangler コマンドは --config の設定ファイル（既定は bun run configure が作る
+ * wrangler.local.jsonc）で D1 を探す。workers/api で実行する。
+ *
  * 2 本目以降のトークンは、このトークンで POST /v1/tokens から発行する。
  */
 import { parseArgs } from "node:util";
@@ -17,6 +20,7 @@ import { generateToken, generateTokenId, hashToken } from "../src/token";
 
 const { values } = parseArgs({
   options: {
+    config: { default: "wrangler.local.jsonc", type: "string" },
     database: { default: "yoyou", type: "string" },
     email: { type: "string" },
     name: { default: "owner", type: "string" },
@@ -69,7 +73,7 @@ const sql = [
 const shellQuote = (value: string): string =>
   `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
-const command = `bunx wrangler d1 execute ${shellQuote(values.database)} --remote --command ${shellQuote(sql)}`;
+const command = `bunx wrangler d1 execute ${shellQuote(values.database)} --remote --config ${shellQuote(values.config)} --command ${shellQuote(sql)}`;
 
 process.stdout.write(
   [
