@@ -119,6 +119,13 @@ describe("yoyou-delivery", () => {
     );
   };
 
+  /** lunch のトップをそのヘッダで取る。 */
+  const fetchWith = async (headers: Record<string, string>) =>
+    await handler.fetch(
+      new Request(`https://lunch.${BASE_DOMAIN}/`, { headers }),
+      platform.env
+    );
+
   /** 典型的なサイト: rev 1・2 が ready（現行 2）、3 は uploading、4 は failed。 */
   const seedLunch = async (
     visibility: Visibility,
@@ -235,6 +242,17 @@ describe("yoyou-delivery", () => {
       await expect(statusOf("/")).resolves.toBe(404);
     });
 
+    it("削除中（管理 API の DELETE が掃除している最中）のサイトは 404", async () => {
+      await seedLunch("public");
+      await platform.env.DB.prepare(
+        "UPDATE sites SET deleting_at = ? WHERE name = 'lunch'"
+      )
+        .bind(AT)
+        .run();
+
+      await expect(statusOf("/")).resolves.toBe(404);
+    });
+
     it("GET / HEAD 以外は 405", async () => {
       await seedLunch("public");
 
@@ -242,6 +260,26 @@ describe("yoyou-delivery", () => {
 
       expect(res.status).toBe(405);
       expect(res.headers.get("allow")).toBe("GET, HEAD");
+    });
+
+    it("CORS のプリフライトも 405 で、別オリジンに独自ヘッダ（Access のヘッダなど）を許さない", async () => {
+      await seedLunch("public");
+
+      const res = await handler.fetch(
+        new Request(`https://lunch.${BASE_DOMAIN}/`, {
+          headers: {
+            "Access-Control-Request-Headers": "cf-access-jwt-assertion",
+            "Access-Control-Request-Method": "GET",
+            Origin: `https://evil.${BASE_DOMAIN}`,
+          },
+          method: "OPTIONS",
+        }),
+        platform.env
+      );
+
+      expect(res.status).toBe(405);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      expect(res.headers.get("access-control-allow-headers")).toBeNull();
     });
   });
 
@@ -381,6 +419,30 @@ describe("yoyou-delivery", () => {
       );
 
       expect(res.status).toBe(404);
+    });
+
+    it("Access のヘッダを Cookie より優先し、__Host- の Cookie と別人なら同定しない", async () => {
+      await seedLunch("invited");
+
+      const [viewer, stranger] = await Promise.all([
+        signer.sign(accessClaims(VIEWER, NOW)),
+        signer.sign(accessClaims(STRANGER, NOW)),
+      ]);
+
+      // 壊れた Cookie よりヘッダ、押し込まれた CF_Authorization は見ない。
+      await expect(
+        fetchWith({
+          "Cf-Access-Jwt-Assertion": viewer,
+          Cookie: `${SESSION_COOKIE}=garbage; CF_Authorization=${stranger}`,
+        })
+      ).resolves.toMatchObject({ status: 200 });
+      // ヘッダ（STRANGER）と __Host- の Cookie（VIEWER）が食い違えば未ログイン扱い。
+      await expect(
+        fetchWith({
+          "Cf-Access-Jwt-Assertion": stranger,
+          Cookie: `${SESSION_COOKIE}=${viewer}`,
+        })
+      ).resolves.toMatchObject({ status: 404 });
     });
 
     it("CF_Authorization Cookie（別サイトから押し込める）では同定しない", async () => {

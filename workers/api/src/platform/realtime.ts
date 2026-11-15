@@ -18,9 +18,10 @@ import { ATTACHMENT_HEADER } from "../objects/shared";
 import type { Bindings } from "../sites";
 import { findDisplayName } from "./identity";
 import { randomId } from "./random";
+import { viewerKey } from "./rate-limit";
 import { CONNECTION_TTL_MS } from "./room-protocol";
-import type { AttachmentValue } from "./room-protocol";
-import type { PlatformContext } from "./viewer";
+import type { AttachmentValue, SubscriptionFilterValue } from "./room-protocol";
+import type { PlatformContext, SiteAccess } from "./viewer";
 
 const ROOM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
 
@@ -59,7 +60,8 @@ const stubOf = (
 const attachmentFor = (
   ctx: PlatformContext,
   request: Request,
-  kind: RoomKind
+  kind: RoomKind,
+  filter: SubscriptionFilterValue | undefined
 ) =>
   Effect.gen(function* attach() {
     const { email } = ctx.access;
@@ -70,34 +72,36 @@ const attachmentFor = (
         : yield* findDisplayName(ctx.env.DB, ctx.access.site, email);
 
     // 匿名は接続元の IP で数える（Cloudflare が付ける。無い環境ではまとめて 1 人とみなす）。
-    const viewer =
-      email === null
-        ? `ip:${request.headers.get("CF-Connecting-IP") ?? "unknown"}`
-        : `email:${email}`;
+    const viewer = viewerKey(email, request);
 
-    return {
+    const attachment: AttachmentValue = {
       canSend: kind === "room" && ctx.access.canWrite,
       expiresAt: Date.parse(ctx.now) + CONNECTION_TTL_MS,
+      incarnation: ctx.access.incarnation,
       kind,
       peer: { displayName, email, id: randomId() },
       showEmails: ctx.access.visibility !== "public",
       viewer,
-    } satisfies AttachmentValue;
+    };
+
+    return filter === undefined ? attachment : { ...attachment, filter };
   });
 
 /**
  * WebSocket の接続を Durable Object に渡し、その 101 応答を返す。
  * 応答は作り直す（Durable Object から返った応答のヘッダは変更できず、共通ヘッダを付けられないため）。
+ * filter は db の購読の絞り込み（条件に合う文書の変更だけを届ける）。
  */
 export const connectRoom = (
   ctx: PlatformContext,
   request: Request,
   kind: RoomKind,
-  name: string
+  name: string,
+  filter?: SubscriptionFilterValue
 ) =>
   Effect.gen(function* connect() {
     const namespace = yield* roomsOf(ctx.env);
-    const attachment = yield* attachmentFor(ctx, request, kind);
+    const attachment = yield* attachmentFor(ctx, request, kind, filter);
 
     const headers = new Headers({
       [ATTACHMENT_HEADER]: JSON.stringify(attachment),
@@ -121,7 +125,7 @@ export const connectRoom = (
   });
 
 /** Database の変更通知の本文。 */
-export type DbEvent =
+type DbEvent =
   | { readonly type: "create" | "update"; readonly document: unknown }
   | {
       readonly type: "delete";
@@ -130,15 +134,21 @@ export type DbEvent =
       readonly deletedAt: string;
     };
 
+/** 変更通知と、購読の絞り込みの判定に使う文書の本体（削除なら消える前のもの）。 */
+export interface DbNotice {
+  readonly event: DbEvent;
+  readonly data: unknown;
+}
+
 /**
  * コレクションの購読者に変更を知らせる。書き込みはもう終わっているので、失敗しても
  * 書き込みの応答には影響させない（ログにだけ出す）。ROOMS が無ければ何もしない。
  */
 export const publishDbEvent = (
   env: Bindings,
-  site: string,
+  access: Pick<SiteAccess, "incarnation" | "site">,
   collection: string,
-  event: DbEvent
+  notice: DbNotice
 ) => {
   const namespace = env.ROOMS;
 
@@ -148,8 +158,10 @@ export const publishDbEvent = (
         catch: (cause) =>
           new StorageError({ cause, operation: "rooms.publish" }),
         try: async () =>
-          await stubOf(namespace, "db", site, collection).publish(
-            JSON.stringify({ collection, ...event })
+          await stubOf(namespace, "db", access.site, collection).publish(
+            JSON.stringify({ collection, ...notice.event }),
+            JSON.stringify(notice.data ?? null),
+            access.incarnation
           ),
       }).pipe(
         Effect.tapError((failure) =>

@@ -17,6 +17,8 @@ export interface SiteRow {
   readonly currentRevision: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** 削除を始めた時刻（削除の途中なら値がある。sites.ts の deleteSite）。 */
+  readonly deletingAt: string | null;
 }
 
 type RevisionStatus = "failed" | "ready" | "uploading";
@@ -76,7 +78,8 @@ interface AuditRow extends Omit<AuditEntry, "detail"> {
 }
 
 const SITE_COLUMNS = `name, visibility, owner_email AS ownerEmail,
-  current_revision AS currentRevision, created_at AS createdAt, updated_at AS updatedAt`;
+  current_revision AS currentRevision, created_at AS createdAt, updated_at AS updatedAt,
+  deleting_at AS deletingAt`;
 
 const REVISION_COLUMNS = `number, status, file_count AS fileCount,
   total_bytes AS totalBytes, token_id AS tokenId, created_at AS createdAt`;
@@ -290,7 +293,8 @@ export const setCurrentRevisionStatement = (
 ): D1PreparedStatement =>
   db
     .prepare(
-      "UPDATE sites SET current_revision = ?, updated_at = ? WHERE name = ?"
+      `UPDATE sites SET current_revision = ?, updated_at = ?
+        WHERE name = ? AND deleting_at IS NULL`
     )
     .bind(revision, at, site);
 
@@ -299,7 +303,8 @@ export const setCurrentRevisionStatement = (
 /**
  * 次のリビジョン番号を採番して uploading で確保する。
  * 単一文で MAX+1 を取るので、同時デプロイでも番号は重複しない
- * （競合した側は主キー違反で失敗する）。
+ * （競合した側は主キー違反で失敗する）。削除中のサイトには確保せず null を返す
+ * （削除が R2 を掃除したあとに書きかけのリビジョンが残らないように）。
  */
 export const allocateRevision = (
   db: D1Database,
@@ -313,24 +318,15 @@ export const allocateRevision = (
       await db
         .prepare(
           `INSERT INTO revisions (site, number, status, token_id, created_at)
-         SELECT ?1, COALESCE(MAX(number), 0) + 1, 'uploading', ?2, ?3
-           FROM revisions WHERE site = ?1
+         SELECT ?1, next, 'uploading', ?2, ?3
+           FROM (SELECT COALESCE(MAX(number), 0) + 1 AS next
+                   FROM revisions WHERE site = ?1)
+          WHERE EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND deleting_at IS NULL)
          RETURNING number`
         )
         .bind(site, tokenId, at)
         .first<{ number: number }>()
-  ).pipe(
-    Effect.flatMap((row) =>
-      row === null
-        ? Effect.fail(
-            new StorageError({
-              cause: "no row returned",
-              operation: "revisions.allocate",
-            })
-          )
-        : Effect.succeed(row.number)
-    )
-  );
+  ).pipe(Effect.map((row) => row?.number ?? null));
 
 export const finishRevisionStatement = (
   db: D1Database,
@@ -340,10 +336,28 @@ export const finishRevisionStatement = (
 ): D1PreparedStatement =>
   db
     .prepare(
-      `UPDATE revisions SET status = ?, file_count = ?, total_bytes = ?
-        WHERE site = ? AND number = ?`
+      // 削除中のサイトのリビジョンは仕上げない（削除が R2 を掃除したあとに ready にしない）。
+      `UPDATE revisions SET status = ?1, file_count = ?2, total_bytes = ?3
+        WHERE site = ?4 AND number = ?5
+          AND EXISTS (SELECT 1 FROM sites WHERE name = ?4 AND deleting_at IS NULL)`
     )
     .bind(result.status, result.fileCount, result.totalBytes, site, revision);
+
+/**
+ * 仕上げられなかったリビジョンを failed にする（削除中でも効く。uploading のまま残すと、
+ * サイトの削除が「進行中のデプロイ」とみなして止まるため）。
+ */
+export const abandonRevisionStatement = (
+  db: D1Database,
+  site: string,
+  revision: number
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `UPDATE revisions SET status = 'failed', file_count = 0, total_bytes = 0
+        WHERE site = ? AND number = ? AND status = 'uploading'`
+    )
+    .bind(site, revision);
 
 export const findRevision = (db: D1Database, site: string, revision: number) =>
   d1(
@@ -480,3 +494,63 @@ export const deletePathRuleStatement = (
   db
     .prepare("DELETE FROM site_path_rules WHERE site = ? AND path_prefix = ?")
     .bind(site, pathPrefix);
+
+// --- site deletion -------------------------------------------------------
+
+/** 削除を始める（削除中の印を立てる）。すでに削除中なら何もしない（meta.changes が 0）。 */
+export const markDeletingStatement = (
+  db: D1Database,
+  site: string,
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `UPDATE sites SET deleting_at = ?, updated_at = ?
+        WHERE name = ? AND deleting_at IS NULL`
+    )
+    .bind(at, at, site);
+
+/** since より後に確保された uploading のリビジョンの数（進行中のデプロイ）。 */
+export const countLiveUploads = (db: D1Database, site: string, since: string) =>
+  d1(
+    "revisions.countUploading",
+    async () =>
+      await db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM revisions
+            WHERE site = ? AND status = 'uploading' AND created_at > ?`
+        )
+        .bind(site, since)
+        .first<{ count: number }>()
+  ).pipe(Effect.map((row) => row?.count ?? 0));
+
+/** サイトにぶら下がる表（子から順に消す）。監査ログは残す。 */
+const SITE_CHILD_TABLES = [
+  "db_documents",
+  "site_files",
+  "profiles",
+  "site_invitations",
+  "site_path_rules",
+  "revisions",
+] as const;
+
+const IS_DELETING =
+  "EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND deleting_at IS NOT NULL)";
+
+/**
+ * 削除中のサイトの D1 の行をすべて消す文（1 つの batch で流す）。削除中でなければ何も消さない。
+ * 外部キーの ON DELETE CASCADE に頼らず、子の表も明示的に消す。
+ */
+export const purgeSiteStatements = (
+  db: D1Database,
+  site: string
+): D1PreparedStatement[] => [
+  ...SITE_CHILD_TABLES.map((table) =>
+    db
+      .prepare(`DELETE FROM ${table} WHERE site = ?1 AND ${IS_DELETING}`)
+      .bind(site)
+  ),
+  db
+    .prepare("DELETE FROM sites WHERE name = ? AND deleting_at IS NOT NULL")
+    .bind(site),
+];

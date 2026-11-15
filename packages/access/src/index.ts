@@ -1,9 +1,12 @@
 /**
  * Cloudflare Access の JWT から閲覧者のメールアドレスを得る。
  *
- * Access のアプリケーションはログイン導線（/_yoyou/login）だけに掛け、そこを通ったリクエストに
- * Access が付ける Cf-Access-Jwt-Assertion ヘッダの JWT を、配信 Worker がこのホスト専用の
- * `__Host-` Cookie に載せ替える（./session.ts）。以後のリクエストはその Cookie で同定する。
+ * 取り出す経路は 2 つで、Access が付けた Cf-Access-Jwt-Assertion ヘッダを優先する。
+ * - ヘッダ: Access のアプリを通ったリクエストに Access が付ける。ブラウザの別オリジンのページは
+ *   このヘッダを付けたリクエストを送れない（独自のヘッダはプリフライトが要り、yoyou は許可しない）
+ * - `__Host-` Cookie: Access のアプリはログイン導線（/_yoyou/auth）だけに掛けるので、ふつうの
+ *   ページと API のリクエストにはヘッダが無い。そこで導線を通ったときのヘッダの JWT を、配信 Worker が
+ *   このホスト専用の Cookie に載せ替え（./session.ts）、以後はその Cookie で同定する
  *
  * Access 自身の CF_Authorization Cookie は使わない: 全サイトが同じ親ドメインの下にあるので、
  * 別サイトの JS が `Domain=<親ドメイン>` 付きで自分の JWT を押し込め、閲覧者を押し込んだ側の
@@ -112,18 +115,11 @@ export const readAccessAssertion = (request: Request): string | null => {
 };
 
 /**
- * リクエストから Access の JWT の候補を取り出す。ヘッダがあればそれだけを使う。
- * 無ければ `__Host-` の Cookie をすべて候補にする。`__Host-` の Cookie は Path=/ のホスト限定で
+ * リクエストの `__Host-` の Cookie の JWT の候補。`__Host-` の Cookie は Path=/ のホスト限定で
  * 本来 1 つしか届かないが、2 つ以上届いたら（ブラウザの検査の穴などで押し込まれたもの）
  * 先頭の 1 つだけを信じず、全部を検証して食い違えば同定しない。
  */
-export const readAccessTokens = (request: Request): readonly string[] => {
-  const header = readAccessAssertion(request);
-
-  if (header !== null) {
-    return [header];
-  }
-
+export const readSessionTokens = (request: Request): readonly string[] => {
   const tokens = [
     ...new Set(readCookieValues(request.headers.get("Cookie"), SESSION_COOKIE)),
   ];
@@ -496,9 +492,54 @@ export const identifyLogin = (
   );
 };
 
+const verifiedEmail = (
+  token: string,
+  config: AccessConfig,
+  keyStore: KeyStore,
+  nowSeconds: number
+) =>
+  verifyOrNull(token, config, keyStore, nowSeconds).pipe(
+    Effect.map((verified) =>
+      verified === null ? null : normalizeEmail(verified.email)
+    )
+  );
+
+const conflicting = (): null => {
+  console.warn("conflicting access identities; treating as anonymous");
+
+  return null;
+};
+
 /**
- * リクエストの閲覧者のメールアドレス（小文字）。候補の JWT を全部検証し、通ったものが
- * 1 人に定まるときだけ返す。別人の JWT が混ざっていたら（押し込まれた Cookie）同定しない。
+ * 検証を通った身元から閲覧者を決める。header はヘッダの JWT の身元（無い・通らなければ null）、
+ * cookies は Cookie の JWT のうち通ったものの身元。
+ *
+ * - ヘッダを優先する。Cookie は「ヘッダと別人を指していないか」の照合にだけ使う
+ * - ヘッダが無ければ Cookie。Cookie どうしが別人なら同定しない（押し込まれた Cookie）
+ * - ヘッダと Cookie が別人なら同定しない。Access のヘッダは Access 自身の CF_Authorization Cookie
+ *   から作られ、その Cookie は別サイトから押し込めるので、押し込みでヘッダの身元が変わっても、
+ *   押し込めない `__Host-` Cookie を持つ閲覧者を押し込んだ側の身元にはしない
+ */
+export const resolveViewer = (
+  header: string | null,
+  cookies: ReadonlySet<string>
+): string | null => {
+  if (cookies.size > 1) {
+    return conflicting();
+  }
+
+  const [cookie] = cookies;
+
+  if (header === null) {
+    return cookie ?? null;
+  }
+
+  return cookie === undefined || cookie === header ? header : conflicting();
+};
+
+/**
+ * リクエストの閲覧者のメールアドレス（小文字）。Access のヘッダと `__Host-` の Cookie の JWT を
+ * すべて検証し、resolveViewer の規則で 1 人に定まるときだけ返す。
  */
 export const identifyViewer = (
   request: Request,
@@ -506,20 +547,20 @@ export const identifyViewer = (
   keyStore: KeyStore,
   nowSeconds: number
 ): Effect.Effect<string | null> =>
-  Effect.forEach(readAccessTokens(request), (token) =>
-    verifyOrNull(token, config, keyStore, nowSeconds).pipe(
-      Effect.map((verified) =>
-        verified === null ? null : normalizeEmail(verified.email)
-      )
-    )
-  ).pipe(
-    Effect.map((emails) => {
-      const verified = new Set(emails.filter((email) => email !== null));
+  Effect.gen(function* identify() {
+    const assertion = readAccessAssertion(request);
 
-      if (verified.size > 1) {
-        console.warn("conflicting access identities; treating as anonymous");
-      }
+    const header =
+      assertion === null
+        ? null
+        : yield* verifiedEmail(assertion, config, keyStore, nowSeconds);
 
-      return verified.size === 1 ? ([...verified][0] ?? null) : null;
-    })
-  );
+    const cookies = yield* Effect.forEach(readSessionTokens(request), (token) =>
+      verifiedEmail(token, config, keyStore, nowSeconds)
+    );
+
+    return resolveViewer(
+      header,
+      new Set(cookies.filter((email) => email !== null))
+    );
+  });

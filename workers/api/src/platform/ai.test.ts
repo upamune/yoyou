@@ -13,6 +13,7 @@ import { createApp } from "../app";
 import type { Visibility } from "../domain";
 import type {
   AiBinding,
+  AiImageInputs,
   AiInputs,
   AiOutput,
   AiRunOptions,
@@ -29,7 +30,7 @@ const MODEL = "@cf/test/model";
 
 interface AiCall {
   readonly model: string;
-  readonly inputs: AiInputs;
+  readonly inputs: AiImageInputs | AiInputs;
   readonly options: AiRunOptions;
 }
 
@@ -76,6 +77,49 @@ const sseStream = (events: readonly string[]) =>
     },
   });
 
+/** チャット用の入力だけを取り出す（画像生成の入力なら undefined）。 */
+const chatInputs = (call: AiCall | undefined) =>
+  call !== undefined && "max_tokens" in call.inputs ? call.inputs : undefined;
+
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const PNG = Uint8Array.from([...PNG_HEAD, 1, 2, 3]);
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
+
+const base64Of = (bytes: Uint8Array) => btoa(String.fromCodePoint(...bytes));
+
+const bytesStream = (bytes: Uint8Array) =>
+  new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      // 2 つに割って届ける。
+      controller.enqueue(bytes.slice(0, 4));
+      controller.enqueue(bytes.slice(4));
+      controller.close();
+    },
+  });
+
+/** delta を 1 つ送ってから失敗する上流。 */
+const failingStream = () => {
+  let sent = false;
+
+  return new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      if (sent) {
+        controller.error(new Error("secret upstream detail"));
+
+        return;
+      }
+
+      sent = true;
+      controller.enqueue(
+        new TextEncoder().encode('data: {"response":"や"}\n\n')
+      );
+    },
+  });
+};
+
+const ERROR_EVENT =
+  'event: error\ndata: {"error":"UpstreamError","message":"upstream service failed"}\n\n';
+
 const configured = (ai: AiBinding, extra: Partial<Bindings> = {}) => ({
   AI: ai,
   AI_MODEL: MODEL,
@@ -91,12 +135,15 @@ interface ChatCall {
   readonly rawBody?: string;
   readonly env?: Partial<Bindings>;
   readonly origin?: string;
+  /** 呼ぶエンドポイント（既定は chat）。 */
+  readonly path?: "chat" | "image";
 }
 
 interface ChatResult {
   readonly status: number;
   readonly headers: Headers;
   readonly text: string;
+  readonly bytes: Uint8Array;
 }
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
@@ -159,7 +206,7 @@ describe("AI プロキシ", () => {
     }
 
     const res = await app.request(
-      `https://${site}.example.test/_yoyou/api/ai/chat`,
+      `https://${site}.example.test/_yoyou/api/ai/${options.path ?? "chat"}`,
       {
         body:
           options.rawBody ?? JSON.stringify(options.body ?? ask("こんにちは")),
@@ -169,7 +216,14 @@ describe("AI プロキシ", () => {
       { ...t.env, ...options.env }
     );
 
-    return { headers: res.headers, status: res.status, text: await res.text() };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+
+    return {
+      bytes,
+      headers: res.headers,
+      status: res.status,
+      text: new TextDecoder().decode(bytes),
+    };
   };
 
   const statusOf = async (site: string, options: ChatCall = {}) => {
@@ -177,6 +231,13 @@ describe("AI プロキシ", () => {
 
     return result.status;
   };
+
+  const draw = async (site: string, options: ChatCall = {}) =>
+    await chat(site, {
+      body: { prompt: "海辺の猫" },
+      ...options,
+      path: "image",
+    });
 
   it("会話を設定のモデルに渡し、本文を揃えて返す", async () => {
     await seedSite("lunch", "invited", { [VIEWER]: "viewer" });
@@ -248,7 +309,7 @@ describe("AI プロキシ", () => {
 
     expect(status).toBe(200);
     expect({
-      maxTokens: calls[0]?.inputs.max_tokens,
+      maxTokens: chatInputs(calls[0])?.max_tokens,
       options: calls[0]?.options,
     }).toStrictEqual({
       maxTokens: 256,
@@ -279,6 +340,43 @@ describe("AI プロキシ", () => {
     expect(res.text).toBe(
       'data: {"delta":"や"}\n\ndata: {"delta":"あ"}\n\ndata: [DONE]\n\n'
     );
+  });
+
+  it("上流が途中で失敗したら event: error を送って閉じる（[DONE] は送らない）", async () => {
+    await seedSite("lunch", "private");
+
+    const { ai } = fakeAi(failingStream);
+
+    const res = await chat("lunch", {
+      as: OWNER,
+      body: { ...ask("hi"), stream: true },
+      env: configured(ai),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.text).toBe(`data: {"delta":"や"}\n\n${ERROR_EVENT}`);
+    expect(res.text).not.toContain("secret");
+  });
+
+  it("上流の data にエラーがあれば event: error を送って止める（[DONE] は送らない）", async () => {
+    await seedSite("lunch", "private");
+
+    const { ai } = fakeAi(() =>
+      sseStream([
+        '{"response":"や"}',
+        '{"error":"model overloaded"}',
+        '{"response":"あ"}',
+        "[DONE]",
+      ])
+    );
+
+    const res = await chat("lunch", {
+      as: OWNER,
+      body: { ...ask("hi"), stream: true },
+      env: configured(ai),
+    });
+
+    expect(res.text).toBe(`data: {"delta":"や"}\n\n${ERROR_EVENT}`);
   });
 
   it("匿名は 401、読めない人は 404、別オリジンは 403（AI は呼ばない）", async () => {
@@ -409,6 +507,215 @@ describe("AI プロキシ", () => {
       status: 502,
     });
     expect(oddStatus).toBe(502);
+  });
+
+  describe("画像生成", () => {
+    const IMAGE_MODEL = "@cf/test/image-model";
+
+    const imageEnv = (ai: AiBinding, extra: Partial<Bindings> = {}) => ({
+      AI: ai,
+      AI_IMAGE_MODEL: IMAGE_MODEL,
+      ...extra,
+    });
+
+    it("JSON（base64）の応答を画像として返し、prompt と seed だけをモデルへ渡す", async () => {
+      await seedSite("lunch", "public");
+
+      const { ai, calls } = fakeAi(() => ({ image: base64Of(PNG) }));
+
+      const res = await draw("lunch", {
+        as: VIEWER,
+        body: { prompt: "海辺の猫", seed: 7 },
+        env: imageEnv(ai, { AI_GATEWAY_ID: "my-gateway" }),
+      });
+
+      expect({
+        cache: res.headers.get("cache-control"),
+        length: res.headers.get("content-length"),
+        status: res.status,
+        type: res.headers.get("content-type"),
+      }).toStrictEqual({
+        cache: "private, no-store",
+        length: String(PNG.byteLength),
+        status: 200,
+        type: "image/png",
+      });
+      expect([...res.bytes]).toStrictEqual([...PNG]);
+      expect(calls).toStrictEqual([
+        {
+          inputs: { prompt: "海辺の猫", seed: 7 },
+          model: IMAGE_MODEL,
+          options: { gateway: { id: "my-gateway" } },
+        },
+      ]);
+    });
+
+    it("ストリーム（PNG のバイト列）の応答も返し、seed が無ければ渡さない", async () => {
+      await seedSite("lunch", "public");
+
+      const { ai, calls } = fakeAi(() => bytesStream(PNG));
+
+      const res = await draw("lunch", { as: VIEWER, env: imageEnv(ai) });
+
+      expect({
+        status: res.status,
+        type: res.headers.get("content-type"),
+      }).toStrictEqual({ status: 200, type: "image/png" });
+      expect([...res.bytes]).toStrictEqual([...PNG]);
+      expect(calls[0]?.inputs).toStrictEqual({ prompt: "海辺の猫" });
+    });
+
+    it("形式は先頭のバイト列で判定する（JPEG・WebP）", async () => {
+      await seedSite("lunch", "public");
+
+      const webp = Uint8Array.from([
+        0x52, 0x49, 0x46, 0x46, 1, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 5,
+      ]);
+
+      const types = await Promise.all(
+        [JPEG, webp].map(async (bytes) => {
+          const { ai } = fakeAi(() => ({ image: base64Of(bytes) }));
+          const res = await draw("lunch", { as: VIEWER, env: imageEnv(ai) });
+
+          return res.headers.get("content-type");
+        })
+      );
+
+      expect(types).toStrictEqual(["image/jpeg", "image/webp"]);
+    });
+
+    it("匿名は 401、読めない人は 404、別オリジンは 403（AI は呼ばない）", async () => {
+      await seedSite("lunch", "public");
+      await seedSite("secret", "invited", { [VIEWER]: "viewer" });
+
+      const { ai, calls } = fakeAi(() => ({ image: base64Of(PNG) }));
+      const env = imageEnv(ai);
+
+      const statuses = await Promise.all([
+        draw("lunch", { env }).then(({ status }) => status),
+        draw("secret", { as: STRANGER, env }).then(({ status }) => status),
+        draw("secret", {
+          as: VIEWER,
+          env,
+          origin: "https://lunch.example.test",
+        }).then(({ status }) => status),
+      ]);
+
+      expect(statuses).toStrictEqual([401, 404, 403]);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("本文の大きさと形を確かめる（AI は呼ばない）", async () => {
+      await seedSite("lunch", "public");
+
+      const { ai, calls } = fakeAi(() => ({ image: base64Of(PNG) }));
+      const env = imageEnv(ai);
+
+      const bad: readonly ChatCall[] = [
+        { body: { prompt: "x".repeat(9 * 1024) } },
+        { rawBody: "not json" },
+        { body: { prompt: "" } },
+        { body: { prompt: "x".repeat(2049) } },
+        { body: { prompt: "x", seed: -1 } },
+        { body: { prompt: "x", seed: 1.5 } },
+        { body: { seed: 1 } },
+      ];
+
+      const statuses = await Promise.all(
+        bad.map(async (options) => {
+          const res = await draw("lunch", { ...options, as: VIEWER, env });
+
+          return res.status;
+        })
+      );
+
+      expect(statuses).toStrictEqual([413, 400, 400, 400, 400, 400, 400]);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("AI_IMAGE_MODEL が空・AI が無ければ 503", async () => {
+      await seedSite("lunch", "public");
+
+      const { ai } = fakeAi(() => ({ image: base64Of(PNG) }));
+
+      const statuses = await Promise.all([
+        draw("lunch", { as: VIEWER, env: { AI: ai } }).then((r) => r.status),
+        draw("lunch", {
+          as: VIEWER,
+          env: { AI: ai, AI_IMAGE_MODEL: " " },
+        }).then((r) => r.status),
+        draw("lunch", {
+          as: VIEWER,
+          env: { AI_IMAGE_MODEL: IMAGE_MODEL },
+        }).then((r) => r.status),
+      ]);
+
+      expect(statuses).toStrictEqual([503, 503, 503]);
+    });
+
+    it("回数の上限を超えると 429 と Retry-After（チャットの枠とは別）", async () => {
+      await seedSite("lunch", "public");
+      await seedSite("dinner", "public");
+
+      // 画像にもチャットにも使える応答にする。
+      const { ai } = fakeAi(() => ({ image: base64Of(PNG), response: "x" }));
+      const image = fakeLimiter(1);
+      const text = fakeLimiter(100);
+
+      const env = imageEnv(ai, {
+        AI_IMAGE_RATE_LIMIT: image.limiter,
+        AI_MODEL: MODEL,
+        AI_RATE_LIMIT: text.limiter,
+      });
+
+      const first = await draw("lunch", { as: VIEWER, env });
+      const second = await draw("dinner", { as: VIEWER, env });
+      // 画像の枠が尽きても、チャットは別の枠なので通る。
+      const chatStatus = await statusOf("lunch", { as: VIEWER, env });
+
+      expect([first.status, second.status, chatStatus]).toStrictEqual([
+        200, 429, 200,
+      ]);
+      expect({
+        body: decodeJson(second.text),
+        retryAfter: second.headers.get("retry-after"),
+      }).toMatchObject({
+        body: { error: "TooManyRequests" },
+        retryAfter: "60",
+      });
+      expect([...image.counts.keys()]).toStrictEqual([`ai-image:${VIEWER}`]);
+      expect([...text.counts.keys()]).toStrictEqual([`ai:${VIEWER}`]);
+    });
+
+    it("想定外の出力は 502（詳細は返さない）", async () => {
+      await seedSite("lunch", "public");
+
+      const outputs: readonly (() => AiOutput)[] = [
+        () => ({ image: base64Of(Uint8Array.from([1, 2, 3, 4])) }),
+        () => ({ image: "!!!not base64!!!" }),
+        () => ({ unexpected: true }),
+        () => bytesStream(Uint8Array.from([1, 2, 3, 4, 5])),
+        () => {
+          throw new Error("secret upstream detail");
+        },
+      ];
+
+      const results = await Promise.all(
+        outputs.map(async (output) => {
+          const { ai } = fakeAi(output);
+
+          return await draw("lunch", { as: VIEWER, env: imageEnv(ai) });
+        })
+      );
+
+      expect(results.map(({ status }) => status)).toStrictEqual([
+        502, 502, 502, 502, 502,
+      ]);
+      expect(decodeJson(results[0]?.text ?? "")).toStrictEqual({
+        error: "UpstreamError",
+        message: "upstream service failed",
+      });
+    });
   });
 });
 

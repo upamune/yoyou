@@ -15,6 +15,8 @@ import { Schema } from "effect";
 import { createApp } from "../app";
 import type { Bindings } from "../sites";
 
+export { Limiter } from "../objects/limiter";
+
 export { Room } from "../objects/room";
 
 export { Warehouse } from "../objects/warehouse";

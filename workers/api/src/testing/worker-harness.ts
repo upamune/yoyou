@@ -35,7 +35,10 @@ export interface TestWorker {
   readonly dispose: () => Promise<void>;
 }
 
-export const startTestWorker = async (): Promise<TestWorker> => {
+/** vars に足す・上書きする値（回数の上限を小さくするなど）。 */
+export const startTestWorker = async (
+  vars: Readonly<Record<string, string>> = {}
+): Promise<TestWorker> => {
   const signer = await createSigner("worker-test-key");
 
   const worker = await unstable_startWorker({
@@ -47,6 +50,12 @@ export const startTestWorker = async (): Promise<TestWorker> => {
         type: "plain_text",
         value: JSON.stringify({ keys: [signer.jwk] }),
       },
+      ...Object.fromEntries(
+        Object.entries(vars).map(([name, value]) => [
+          name,
+          { type: "plain_text" as const, value },
+        ])
+      ),
     },
     config: path.join(API_DIR, "wrangler.jsonc"),
     dev: {

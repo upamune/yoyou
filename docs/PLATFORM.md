@@ -25,7 +25,7 @@ https://<site>.<BASE_DOMAIN>/_yoyou/api/...
 | 何を | どう決めるか |
 | --- | --- |
 | 呼び出し元サイト | リクエストの Host（`<site>.<BASE_DOMAIN>` の `<site>`）。ベースドメイン直下の 1 ラベルで、予約名（`api` / `www`）以外 |
-| 閲覧者 | 配信 Worker と同じ Cloudflare Access の JWT。`Cf-Access-Jwt-Assertion` ヘッダか、配信 Worker がログイン導線で発行する `__Host-yoyou-access` Cookie を検証してメールアドレスを得る。Access の `CF_Authorization` は別サイトから押し込めるので使わない（[DELIVERY.md](DELIVERY.md) の「閲覧者の同定」と同じ規則。共通実装は `packages/access`） |
+| 閲覧者 | 配信 Worker と同じ Cloudflare Access の JWT。`Cf-Access-Jwt-Assertion` ヘッダを優先し、無い・検証に通らなければ配信 Worker がログイン導線で発行する `__Host-yoyou-access` Cookie を検証してメールアドレスを得る。ヘッダと Cookie が別人を指すときは同定しない。Access の `CF_Authorization` は別サイトから押し込めるので使わない（[DELIVERY.md](DELIVERY.md) の「閲覧者の同定」と同じ規則。共通実装は `packages/access`） |
 
 サイトの名前空間は Host で決まり、ページの JS からは変えられない。別サイトの JS は
 オリジンが違うので、このサイトの API の応答を読めない（SPEC 3.6 のオリジン分離）。
@@ -46,7 +46,8 @@ Access の設定（`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`）は配信 Worker と同
 - 「書ける」は「読めて、かつ Access で同定できた人」。public のサイトでも匿名は読むだけで、
   インターネットからの匿名の書き込みは受けない（書き込みは 401。ページは `/_yoyou/login` に誘導する）。
   AI は費用がかかるので「書ける」と同じ扱いにする
-- 読めない・サイトが無いは同じ 404（配信 Worker と同じく、サイトの存在を漏らさない）
+- 読めない・サイトが無いは同じ 404（配信 Worker と同じく、サイトの存在を漏らさない）。
+  削除中のサイト（[API.md](API.md) の「サイトの削除」）も無いサイトと同じ 404
 - **パス単位の規則（`site_path_rules`）は API には効かない。** API の呼び出しはページのパスに
   結びつかない（閲覧者は開発者ツールから直接呼べる）ため。DB とファイルは、サイト全体の公開範囲で
   読める人全員に見える前提でデータを置くこと。招待した人にだけ DB を使わせたいなら、サイトを
@@ -194,15 +195,23 @@ JSON の応答は `Cache-Control: private, no-store` にする。
   さらに PDF 以外には `Content-Security-Policy: default-src 'none'; sandbox` を付け、
   サイトのオリジンでアップロードされたスクリプトが動かないようにする
 - `ETag` を返し、`If-None-Match` が一致すれば 304（`Cache-Control: private, no-cache`）
+- `Range` リクエストに対応する（`Accept-Ranges: bytes`）。Safari の動画・音声のシーク再生に要る
+  - 単一のバイト範囲（`bytes=0-1023`・`bytes=1024-`・`bytes=-500`）は 206 と `Content-Range: bytes <start>-<end>/<size>`。
+    終わりがファイルの外なら最後までに丸める
+  - 範囲がファイルの外（`bytes=<size 以上>-`・`bytes=-0`、空のファイルへの範囲）は 416 と `Content-Range: bytes */<size>`
+  - 読めない形・`bytes` 以外の単位・複数の範囲（`bytes=0-1,5-6`）・始まり > 終わりは `Range` を無視して 200 で全体
+  - `If-Range` が今の `ETag` と一致しなければ `Range` を無視して 200 で全体。`If-None-Match` が一致すれば
+    `Range` があっても 304
 
 ## AI
 
 ブラウザから LLM を呼ぶためのプロキシ（Workers AI）。モデル・キー・上限はプラットフォームの設定で決まり、
 ページは会話を渡すだけ。
 
-| メソッド | パス                  | 内容         |
-| -------- | --------------------- | ------------ |
-| POST     | `/_yoyou/api/ai/chat` | チャット補完 |
+| メソッド | パス                   | 内容         |
+| -------- | ---------------------- | ------------ |
+| POST     | `/_yoyou/api/ai/chat`  | チャット補完 |
+| POST     | `/_yoyou/api/ai/image` | 画像生成     |
 
 ```json
 {
@@ -230,8 +239,37 @@ JSON の応答は `Cache-Control: private, no-store` にする。
 - `stream: true` なら `text/event-stream` で、差分を `data: {"delta":"..."}`、トークン数を
   `data: {"usage":{...}}`（モデルが返すときだけ）、最後に `data: [DONE]` で送る。
   モデルごとの応答の形の違いはサーバーが吸収する
+- ストリームの途中で Workers AI が失敗したら（読み出しの失敗、または上流が `{"error": ...}` を返した）、
+  次の event を送って閉じる。`[DONE]` は送らないので、ページは「`[DONE]` の前に閉じた」か
+  「`event: error` が来た」で失敗を知る（詳細はログにだけ出す）
+
+  ```
+  event: error
+  data: {"error":"UpstreamError","message":"upstream service failed"}
+  ```
+
 - `usage` はモデルが返さなければ `null`
 - 使えるのはサイトを読めてログインしている人（匿名は 401）
+
+### 画像生成
+
+`POST /_yoyou/api/ai/image` に `{ "prompt": "...", "seed"?: 42 }` を送ると、生成した画像をそのまま
+バイナリで返す（`Content-Type` は `image/png` / `image/jpeg` / `image/webp` のどれか。`Cache-Control: private, no-store`）。
+
+```js
+const res = await fetch("/_yoyou/api/ai/image", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ prompt: "お弁当のイラスト" }),
+});
+img.src = URL.createObjectURL(await res.blob());
+```
+
+- `prompt` は 1〜2,048 文字、`seed` は 0 以上の整数（任意）。本文は 8KiB まで
+- モデルに渡すのは `prompt` と `seed` だけ（FLUX と Stable Diffusion のどちらの系統でも通る項目）
+- 認可はチャットと同じ（サイトを読めてログインしている人。匿名は 401）。回数はチャットとは別の枠で数える
+- モデルの応答（JSON の base64 か、画像のバイト列）は先頭のバイト列で形式を確かめ、画像でなければ 502。
+  10MiB を超える応答も 502
 
 ### 設定（運用者）
 
@@ -239,9 +277,11 @@ JSON の応答は `Cache-Control: private, no-store` にする。
 | --- | --- | --- |
 | `ai` バインディング（`AI`） | wrangler.jsonc にあり | Workers AI。無ければ AI の API は 503 |
 | `AI_MODEL` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 使うモデル。空なら 503（AI を切る） |
+| `AI_IMAGE_MODEL` | `@cf/black-forest-labs/flux-1-schnell` | 画像生成のモデル。空なら画像生成だけ 503 |
 | `AI_MAX_TOKENS` | `1024` | 1 回の応答の長さの上限。ページの `maxTokens` はこれで頭打ちにする |
 | `AI_GATEWAY_ID` | 空 | 経由させる AI Gateway（キャッシュ・ログ・アカウント全体の上限を Gateway 側で持てる） |
-| `ratelimits` の `AI_RATE_LIMIT` | 60 秒に 20 回 | 閲覧者ごと（全サイト合わせて）の回数。超えると 429 と `Retry-After: 60` |
+| `ratelimits` の `AI_RATE_LIMIT` | 60 秒に 20 回 | チャットの閲覧者ごと（全サイト合わせて）の回数。超えると 429 と `Retry-After: 60` |
+| `ratelimits` の `AI_IMAGE_RATE_LIMIT` | 60 秒に 5 回 | 画像生成の閲覧者ごと（全サイト合わせて）の回数。チャットとは別の枠 |
 
 ### 濫用の防ぎ方
 
@@ -274,6 +314,10 @@ JSON の応答は `Cache-Control: private, no-store` にする。
 - 値は JSON にして 128KiB まで、1 サイトの合計（キーと値）は 64MiB まで（超えると 413）
 - 加算は数値の値だけ（文字列などに足すと 409）
 - 読み書きの可否は Database と同じ（公開範囲で読め、ログインしていれば書ける）
+- サイトを消すと中身も消える。Durable Object はサイト名で選ぶので、消して同じ名前で作り直したサイトは
+  同じインスタンスに当たる。インスタンスはサイトの代（作成日時）を覚えていて、新しい代が来たら前の代の中身を
+  消してから使う。新しい代が使い始めたあとに届いた削除済みのサイトからの遅れた呼び出しは断る（それより前に
+  届いて書かれたものは、新しい代が使い始めるときに一緒に消える）。どちらでも中身は作り直したサイトに残らない
 
 ### Database との使い分け
 
@@ -353,10 +397,62 @@ const room = new WebSocket(url("/rooms/lobby"));
 ```
 
 - `ready` が届いてから一覧を取り直すと、取りこぼしなく最新に追いつける
+- `?where=` に条件（JSON の配列を URL エンコードしたもの）を付けると、条件に当たる文書の変更だけが届く
+
+  ```js
+  const where = encodeURIComponent(
+    JSON.stringify([{ field: "status", op: "eq", value: "published" }])
+  );
+  const live = new WebSocket(
+    `wss://${location.host}/_yoyou/api/db/posts?where=${where}`
+  );
+  ```
+
+  - 演算子は `eq`（値は文字列・数値・真偽値・`null`）と `in`（文字列か数値の配列、1〜30 個）だけ。意味は検索の
+    `eq` / `in` と同じ（型も含めて等しい、`null` はフィールドが無い文書にも当たる）。`field` も検索と同じ形
+  - 条件は 1〜10 個、すべて AND。`where` の JSON は 4,096 文字まで。形が違えば 400（接続は失敗する）
+  - 作成・更新は変更後の文書、削除は消える前の文書で判定する
+  - **条件から外れた変更は届かない。** 当たっていた文書が更新で外れても、その `update` は届かない
+    （外れたことも知らせない）。外れたことを知りたいなら、条件なしで購読してページで絞る
+
 - PUT は「作ったのか置き換えたのか」を `createdAt` と `updatedAt` が同じかで決める（同じなら `create`）
 - 通知は書き込みの応答のあとに送る（届く順は書き込みの順と入れ替わることがある。`updatedAt` と
   `deletedAt` で比べる）。通知の失敗は書き込みを失敗させない
 - 1 コレクションの購読は 1,000 接続まで（1 人 10 本まで）。寿命と close コード 4001 はルームと同じ
+
+ルームも購読も、消して同じ名前で作り直したサイトでは、前のサイトの接続を close コード 4001 で閉じる
+（前のサイトの閲覧者が、作り直したサイトのやりとりを受け取り続けないように。繋ぎ直すと閲覧者を確かめ直す）。
+前のサイトへの書き込みの遅れて届いた変更通知も、作り直したサイトの購読者には届けない。
+作り直さずに消しただけのサイトでは、すでに繋がっている接続は寿命（1 時間）まで残る。
+
+## 回数の上限
+
+Database・File uploads・Data warehouse の API（`/_yoyou/api/db`・`/files`・`/warehouse` 以下。
+Database の購読の接続も数える）は、60 秒あたりの回数を 2 つの単位で数える。どちらかを超えると 429 と
+`Retry-After`（その窓が終わるまでの秒数）を返す。断ったリクエストは数えない。
+
+- **サイト単位**: そのサイトへのリクエストの合計（1 サイトが共有の D1 / R2 を使い切らないように）
+- **閲覧者単位**: そのサイトでの 1 人の回数。ログインしている人はメールアドレス、匿名は接続元の IP で数える
+
+| 変数 | 既定（60 秒あたり） |
+| --- | --- |
+| `RATE_LIMIT_DB_SITE` | 3,000 |
+| `RATE_LIMIT_DB_VIEWER` | 300 |
+| `RATE_LIMIT_FILES_SITE` | 3,000 |
+| `RATE_LIMIT_FILES_VIEWER` | 600（画像の多いページは 1 回の表示で何十回も読むため多め） |
+| `RATE_LIMIT_WAREHOUSE_SITE` | 3,000 |
+| `RATE_LIMIT_WAREHOUSE_VIEWER` | 300 |
+
+- 値は API Worker の vars（`.env` に書いて `bun run configure`）で変える。`0` でその単位を数えない。
+  空・不正な値は既定値
+- AI は従来どおり Workers の Rate Limiting（閲覧者ごと、全サイト合わせて）で数える。
+  WebSocket の送信は接続ごとの上限（1 秒 25 通）がある
+- 数えるのはサイトごとの Durable Object（`Limiter`、バインディング `RATE_LIMITER`）。カウンタはメモリにだけ置き、
+  呼び出しが途絶えて Durable Object が降りると数え直しになる。Workers の Rate Limiting と違って上限を
+  環境変数で変えられ、1 サイトの中では正確に数えるが、リクエストごとに Durable Object を 1 回呼ぶ
+  （その分の遅延と Durable Object のリクエスト数がかかる）
+- `RATE_LIMITER` のバインディングが無ければ数えない。Durable Object の呼び出しに失敗したときも数えずに通す
+  （回数の上限のために API 全体を止めない。失敗はログに出る）
 
 ## エラー
 
@@ -367,12 +463,13 @@ const room = new WebSocket(url("/rooms/lobby"));
 | 400 | 入力の検証エラー（JSON でない、名前・条件が不正など） |
 | 401 | 匿名で書き込もうとした（`/_yoyou/login` でログインする） |
 | 403 | 別オリジンからの書き込み |
-| 404 | サイトが無い・読めない・文書やファイルが無い |
+| 404 | サイトが無い・読めない・削除中・文書やファイルが無い |
 | 409 | Warehouse で数値でない値に加算しようとした |
 | 413 | 文書・ファイル・Warehouse の値・AI の本文の大きさ、またはサイトの文書数・ファイルや Warehouse の合計が上限を超えた |
-| 429 | AI の回数の上限（`Retry-After` の秒数だけ待つ） |
+| 416 | ファイルの `Range` がファイルの外（`Content-Range: bytes */<size>`） |
+| 429 | AI・Database・File・Warehouse の回数の上限（`Retry-After` の秒数だけ待つ） |
 | 500 | D1 / R2 / Durable Object の失敗（詳細はログのみ） |
-| 502 | Workers AI の失敗（詳細はログのみ） |
+| 502 | Workers AI の失敗・想定外の応答（詳細はログのみ） |
 | 503 | その機能がこの環境で設定されていない（AI のモデル、Durable Object のバインディング） |
 
 ## ページからの使用例
@@ -443,12 +540,21 @@ live.onmessage = (event) => render(JSON.parse(event.data));
 
 ## まだ無いもの
 
-- AI 以外のレート制限（SPEC 1.6 の悪用対策）。DB / File / Warehouse はサイトごとの件数・容量の上限、
-  WebSocket は接続ごとの送信の上限だけを持つ
-- AI の画像生成など、チャット以外のモデル
-- Data warehouse の外部接続（BigQuery などからの取り込み）。今はサイトごとのキー・バリューの置き場だけ
-- 購読の絞り込み（条件に合う文書だけの通知）
-- ファイルの Range リクエスト（206）。Safari での動画・音声のシーク再生に要る
-- サイトを消したときの R2 の `uploads/<site>/` と Data warehouse の Durable Object の掃除
-  （R2 の削除に失敗した本体の回収を含む。同じ名前でサイトを作り直すと Warehouse の中身が残っている）
+- 購読の絞り込みの「外れた」通知: 条件に当たっていた文書が更新で外れても知らせない（Database の変更通知を参照）。
+  知らせるには更新の前の文書が要り、書き込みのたびに読み直すことになるため見送っている
+- AI の画像生成の細かい指定（大きさ・ステップ数・ネガティブプロンプト）: モデルの系統ごとに入力の形が違うので、
+  今は `prompt` と `seed` だけを渡す
+- 消して作り直さないサイトの WebSocket の接続は、寿命（1 時間）まで残る（ルームの名前を D1 に持たないので、
+  削除のときに閉じに行けない）
+- 削除と同時に進んでいたファイルのアップロードの本体が R2 の `uploads/<site>/` に残ることがある
+  （D1 の記録は消えるのでどこからも参照されない。同じ名前のサイトをもう一度消すと消える）
+- 削除が始まる直前にサイトを確かめ、削除が終わって同じ名前で作り直されたあとに書き込むリクエスト
+  （確かめてから書くまでの間に削除と作り直しが両方済む場合）は、作り直したサイトに書かれうる。
+  D1 の書き込みはサイトの代を条件に含めていない
 - 同梱のクライアントライブラリ（`quick.db` 風のラッパー）: `init` のスキル同梱と合わせて検討する
+
+## 提供しないと決めたもの
+
+- Data warehouse の外部接続（BigQuery などからの取り込み）。サイトごとのキー・バリューの置き場だけを
+  提供する（SPEC 2 の対応表、2026-11-15 決定）。外部のデータを見せたいなら、取り込んだ結果をデプロイするか、
+  ページから Database / Warehouse に書く

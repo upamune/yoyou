@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import { authenticate, issueToken, listTokenViews, revokeToken } from "./auth";
+import { deleteSite } from "./deletion";
 import {
   AuditQuery,
   CreateSiteBody,
@@ -19,7 +20,14 @@ import {
   VisibilityBody,
 } from "./domain";
 import { Forbidden, toErrorResponse } from "./errors";
-import { decode, readBody, readForm, readOptionalBody, respond } from "./http";
+import {
+  decode,
+  readBody,
+  readForm,
+  readOptionalBody,
+  respond,
+  respondRaw,
+} from "./http";
 import { createPlatformApp, PLATFORM_BASE } from "./platform/routes";
 import { listAudit } from "./repo";
 import {
@@ -81,6 +89,21 @@ const registerSiteRoutes = (app: Hono<Env>) => {
         c,
         siteParam(c).pipe(
           Effect.flatMap((site) => getSiteDetail(requestContext(c), site))
+        )
+      )
+  );
+
+  // サイトの削除（admin）。R2 に残りがあれば 202（もう一度呼ぶと続きを消す）、消し終えたら 200。
+  app.delete(
+    "/v1/sites/:site",
+    async (c) =>
+      await respondRaw(
+        c,
+        siteParam(c).pipe(
+          Effect.flatMap((site) => deleteSite(requestContext(c), site)),
+          Effect.map((result) =>
+            Response.json(result, { status: result.deleted ? 200 : 202 })
+          )
         )
       )
   );

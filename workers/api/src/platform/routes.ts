@@ -22,7 +22,14 @@ import {
   respondRaw,
 } from "../http";
 import type { Bindings } from "../sites";
-import { chat, checkChatLength, parseChat } from "./ai";
+import {
+  chat,
+  checkChatLength,
+  checkImageLength,
+  generateImage,
+  parseChat,
+  parseImage,
+} from "./ai";
 import {
   CollectionName,
   createDocument,
@@ -46,13 +53,15 @@ import {
 } from "./files";
 import { getIdentity, ProfileBody, putProfile } from "./identity";
 import { ListParams, QueryBody } from "./query";
+import { checkPlatformRate, limitedApiOf } from "./rate-limit";
 import {
   connectRoom,
   isWebSocketUpgrade,
   publishDbEvent,
   RoomName,
 } from "./realtime";
-import type { DbEvent } from "./realtime";
+import type { DbNotice } from "./realtime";
+import { SubscriptionFilter } from "./room-protocol";
 import { requireWrite, resolveAccess } from "./viewer";
 import type { PlatformContext } from "./viewer";
 import {
@@ -160,7 +169,7 @@ const notifying =
   <A>(
     c: PlatformAppContext,
     collection: string,
-    toEvent: (result: A) => DbEvent
+    toNotice: (result: A) => DbNotice
   ) =>
   <E>(effect: Effect.Effect<A, E>) =>
     effect.pipe(
@@ -168,27 +177,50 @@ const notifying =
         Effect.sync(() => {
           defer(
             c,
-            publishDbEvent(
-              c.env,
-              ctxOf(c).access.site,
-              collection,
-              toEvent(result)
-            )
+            publishDbEvent(c.env, ctxOf(c).access, collection, toNotice(result))
           );
         })
       )
     );
 
 interface WrittenDocument {
+  readonly data: unknown;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
 
+const writtenNotice =
+  (type: "create" | "update") =>
+  (document: WrittenDocument): DbNotice => ({
+    data: document.data,
+    event: { document, type },
+  });
+
 /** PUT は作ったのか置き換えたのかを返さないので、作成日時と更新日時が同じなら作成とみなす。 */
-const putEvent = (document: WrittenDocument): DbEvent => ({
-  document,
-  type: document.createdAt === document.updatedAt ? "create" : "update",
-});
+const putNotice = (document: WrittenDocument): DbNotice =>
+  writtenNotice(
+    document.createdAt === document.updatedAt ? "create" : "update"
+  )(document);
+
+/** 購読の絞り込み（?where=）の JSON の長さの上限。 */
+const MAX_WHERE_LENGTH = 4096;
+
+/**
+ * 購読の絞り込み（?where= に JSON の配列）。無ければ undefined（すべての変更を届ける）。
+ * 例: ?where=[{"field":"status","op":"eq","value":"published"}]
+ */
+const subscriptionFilter = (raw: string | undefined) => {
+  if (raw === undefined) {
+    return Effect.succeed(undefined);
+  }
+
+  // 接続に付けて保存する情報には大きさの上限（16KiB）があるので、条件は小さく抑える。
+  return raw.length > MAX_WHERE_LENGTH
+    ? Effect.fail(
+        new BadRequest({ message: `where は ${MAX_WHERE_LENGTH} 文字まで` })
+      )
+    : decode(Schema.fromJsonString(SubscriptionFilter))(raw);
+};
 
 const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
   app.get("/db", async (c) => await respond(c, listCollections(ctxOf(c))));
@@ -199,11 +231,18 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
     isWebSocketUpgrade(c.req.raw)
       ? await respondRaw(
           c,
-          collectionParam(c).pipe(
-            Effect.flatMap((collection) =>
-              connectRoom(ctxOf(c), c.req.raw, "db", collection)
-            )
-          )
+          Effect.gen(function* subscribe() {
+            const collection = yield* collectionParam(c);
+            const filter = yield* subscriptionFilter(c.req.query("where"));
+
+            return yield* connectRoom(
+              ctxOf(c),
+              c.req.raw,
+              "db",
+              collection,
+              filter
+            );
+          })
         )
       : await respond(
           c,
@@ -232,10 +271,7 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
           const data = yield* readBody(c, DocumentData);
 
           return yield* createDocument(ctxOf(c), collection, data).pipe(
-            notifying(c, collection, (document) => ({
-              document,
-              type: "create",
-            }))
+            notifying(c, collection, writtenNotice("create"))
           );
         }),
         201
@@ -280,7 +316,7 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
           const data = yield* readBody(c, DocumentData);
 
           return yield* setDocument(ctxOf(c), collection, id, data).pipe(
-            notifying(c, collection, putEvent)
+            notifying(c, collection, putNotice)
           );
         })
       )
@@ -296,10 +332,7 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
           const patch = yield* readBody(c, DocumentData);
 
           return yield* patchDocument(ctxOf(c), collection, id, patch).pipe(
-            notifying(c, collection, (document) => ({
-              document,
-              type: "update",
-            }))
+            notifying(c, collection, writtenNotice("update"))
           );
         })
       )
@@ -313,11 +346,11 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
         documentParams(c).pipe(
           Effect.flatMap(({ collection, id }) =>
             deleteDocument(ctxOf(c), collection, id).pipe(
-              notifying(c, collection, () => ({
-                deletedAt: ctxOf(c).now,
-                id,
-                type: "delete",
-              }))
+              notifying(c, collection, (removed) => ({
+                data: removed.data,
+                event: { deletedAt: ctxOf(c).now, id, type: "delete" },
+              })),
+              Effect.as({ deleted: true, id })
             )
           )
         )
@@ -359,7 +392,11 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
         c,
         decode(FileId)(c.req.param("id")).pipe(
           Effect.flatMap((id) =>
-            serveFile(ctxOf(c), id, c.req.header("If-None-Match"))
+            serveFile(ctxOf(c), id, {
+              ifNoneMatch: c.req.header("If-None-Match"),
+              ifRange: c.req.header("If-Range"),
+              range: c.req.header("Range"),
+            })
           )
         )
       )
@@ -377,6 +414,13 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
   );
 };
 
+/** 本文をテキストで読む（大きさと形は呼び出し側で確かめる）。 */
+const readText = (c: PlatformAppContext) =>
+  Effect.tryPromise({
+    catch: () => new BadRequest({ message: "本文を読めません" }),
+    try: async () => await c.req.text(),
+  });
+
 const registerAiRoutes = (app: Hono<PlatformEnv>) => {
   // 本文は { messages, maxTokens?, temperature?, stream? }。
   // 匿名なら本文を読む前に 401 にする（読むだけでも Worker のメモリを使わせない）。
@@ -387,14 +431,24 @@ const registerAiRoutes = (app: Hono<PlatformEnv>) => {
         c,
         requireWrite(ctxOf(c).access).pipe(
           Effect.andThen(checkChatLength(c.req.header("Content-Length"))),
-          Effect.andThen(
-            Effect.tryPromise({
-              catch: () => new BadRequest({ message: "本文を読めません" }),
-              try: async () => await c.req.text(),
-            })
-          ),
+          Effect.andThen(readText(c)),
           Effect.flatMap(parseChat),
           Effect.flatMap((body) => chat(ctxOf(c), body))
+        )
+      )
+  );
+
+  // 画像生成。本文は { prompt, seed? }。応答は画像のバイナリ。
+  app.post(
+    "/ai/image",
+    async (c) =>
+      await respondRaw(
+        c,
+        requireWrite(ctxOf(c).access).pipe(
+          Effect.andThen(checkImageLength(c.req.header("Content-Length"))),
+          Effect.andThen(readText(c)),
+          Effect.flatMap(parseImage),
+          Effect.flatMap((body) => generateImage(ctxOf(c), body))
         )
       )
   );
@@ -493,8 +547,8 @@ const registerRoomRoutes = (app: Hono<PlatformEnv>) => {
 };
 
 /**
- * 別オリジンからの書き込みを断り、呼び出し元サイトと閲覧者を解決する。
- * 失敗（403 / 404 など）はそのまま応答にする。
+ * 別オリジンからの書き込みを断り、呼び出し元サイトと閲覧者を解決し、回数の上限を確かめる。
+ * 失敗（403 / 404 / 429 など）はそのまま応答にする。
  */
 const preparePlatform = (c: PlatformAppContext, options: PlatformOptions) =>
   Effect.gen(function* prepare() {
@@ -513,11 +567,22 @@ const preparePlatform = (c: PlatformAppContext, options: PlatformOptions) =>
       request: c.req.raw,
     });
 
-    return {
+    const ctx: PlatformContext = {
       access,
       env: c.env,
       now: new Date(now).toISOString(),
-    } satisfies PlatformContext;
+    };
+
+    // Database / File / Warehouse は回数を数える（サイトと閲覧者が決まってから）。
+    const api = limitedApiOf(
+      c.req.path.slice(PLATFORM_BASE.length).split("/")[1]
+    );
+
+    if (api !== null) {
+      yield* checkPlatformRate(ctx, api, c.req.raw);
+    }
+
+    return ctx;
   });
 
 export const createPlatformApp = (options: PlatformOptions) => {

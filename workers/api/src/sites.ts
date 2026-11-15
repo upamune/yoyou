@@ -4,9 +4,11 @@ import type { Schema } from "effect";
 import { requireScope } from "./auth";
 import type { Role, Visibility } from "./domain";
 import { Conflict, Forbidden, NotFound } from "./errors";
+import type { Limiter } from "./objects/limiter";
 import type { Room } from "./objects/room";
 import type { Warehouse } from "./objects/warehouse";
 import {
+  abandonRevisionStatement,
   allocateRevision,
   auditStatement,
   batch,
@@ -29,7 +31,12 @@ import {
   upsertPathRuleStatement,
 } from "./repo";
 import type { AuditDetail, SiteRow } from "./repo";
-import { deleteSnapshot, writePointer, writeSnapshot } from "./snapshot";
+import {
+  deletePointer,
+  deleteSnapshot,
+  writePointer,
+  writeSnapshot,
+} from "./snapshot";
 import type { UploadFile } from "./snapshot";
 import { hasScope, invitationEmail, matchesNamespace } from "./token";
 import type { Principal } from "./token";
@@ -46,16 +53,31 @@ export interface Bindings {
   readonly AI?: AiBinding;
   /** AI: 使うモデル（例: @cf/meta/llama-3.3-70b-instruct-fp8-fast）。空なら AI は 503。 */
   readonly AI_MODEL?: string;
+  /** AI: 画像生成に使うモデル（例: @cf/black-forest-labs/flux-1-schnell）。空なら画像生成は 503。 */
+  readonly AI_IMAGE_MODEL?: string;
   /** AI: 1 回の応答の最大トークン数の上限（既定 1024）。 */
   readonly AI_MAX_TOKENS?: string;
   /** AI: 経由させる AI Gateway の ID（任意。キャッシュ・ログ・アカウント単位の上限に使う）。 */
   readonly AI_GATEWAY_ID?: string;
   /** AI: 閲覧者ごとの呼び出し回数の上限（Rate Limiting バインディング）。無ければ回数は数えない。 */
   readonly AI_RATE_LIMIT?: RateLimiter;
+  /** AI: 画像生成の呼び出し回数の上限（Rate Limiting バインディング。チャットとは別に数える）。 */
+  readonly AI_IMAGE_RATE_LIMIT?: RateLimiter;
   /** WebSocket: ルームの Durable Object。無ければ WebSocket は 503。 */
   readonly ROOMS?: DurableObjectNamespace<Room>;
   /** Data warehouse: サイトごとのキー・バリューの Durable Object。無ければ 503。 */
   readonly WAREHOUSE?: DurableObjectNamespace<Warehouse>;
+  /**
+   * Database / File / Warehouse の回数の上限を数える Durable Object（サイトごと）。
+   * 無ければ数えない。上限は下の RATE_LIMIT_*（60 秒あたり。0 で数えない。空なら既定値）。
+   */
+  readonly RATE_LIMITER?: DurableObjectNamespace<Limiter>;
+  readonly RATE_LIMIT_DB_SITE?: string;
+  readonly RATE_LIMIT_DB_VIEWER?: string;
+  readonly RATE_LIMIT_FILES_SITE?: string;
+  readonly RATE_LIMIT_FILES_VIEWER?: string;
+  readonly RATE_LIMIT_WAREHOUSE_SITE?: string;
+  readonly RATE_LIMIT_WAREHOUSE_VIEWER?: string;
 }
 
 /** Workers AI に渡す会話の 1 発言。 */
@@ -72,6 +94,12 @@ export interface AiInputs {
   readonly temperature?: number;
 }
 
+/** Workers AI の画像生成に渡す入力（FLUX・Stable Diffusion のどちらも受け付けるキーだけ）。 */
+export interface AiImageInputs {
+  readonly prompt: string;
+  readonly seed?: number;
+}
+
 export interface AiRunOptions {
   /** AI Gateway を通すときの Gateway の ID。 */
   readonly gateway?: { readonly id: string };
@@ -86,7 +114,7 @@ export type AiOutput =
 export interface AiBinding {
   run: (
     model: string,
-    inputs: AiInputs,
+    inputs: AiImageInputs | AiInputs,
     options: AiRunOptions
   ) => Promise<AiOutput>;
 }
@@ -137,14 +165,27 @@ const audit = (
  * ロールバックを再実行すれば揃え直せる。
  */
 const syncPointer = (ctx: RequestContext, name: string) =>
-  findSite(ctx.env.DB, name).pipe(
-    Effect.flatMap((site) => {
-      const revision = site?.currentRevision ?? null;
+  Effect.gen(function* sync() {
+    const site = yield* findSite(ctx.env.DB, name);
 
-      return revision === null
+    // 削除中のサイトには書き出さない（削除が消した R2 にポインタを戻さない）。
+    if (site?.deletingAt === null && site.currentRevision !== null) {
+      yield* writePointer(ctx.env.SITES, name, site.currentRevision);
+      yield* dropPointerIfReplaced(ctx, site);
+    }
+  });
+
+/**
+ * 書いている間にサイトが削除に入った・消された・作り直されたなら、書いたポインタを消す
+ * （削除が R2 を掃除したあとに書いたポインタを、作り直したサイトに残さない）。
+ */
+const dropPointerIfReplaced = (ctx: RequestContext, written: SiteRow) =>
+  findSite(ctx.env.DB, written.name).pipe(
+    Effect.flatMap((after) =>
+      after?.deletingAt === null && after.createdAt === written.createdAt
         ? Effect.void
-        : writePointer(ctx.env.SITES, name, revision);
-    })
+        : deletePointer(ctx.env.SITES, written.name)
+    )
   );
 
 const loadSite = (ctx: RequestContext, name: string) =>
@@ -154,6 +195,22 @@ const loadSite = (ctx: RequestContext, name: string) =>
       () => new NotFound({ message: `site ${name} not found` })
     )
   );
+
+/** 削除中のサイトへの変更（デプロイ・ロールバック・共有設定）は 409。 */
+const siteBeingDeleted = (site: string) =>
+  new Conflict({
+    message: `site ${site} は削除中です（DELETE /v1/sites/${site} をやり直すと削除を完了します）`,
+  });
+
+/** 削除中のサイトなら 409。 */
+const requireActive = (site: SiteRow) =>
+  site.deletingAt === null
+    ? Effect.void
+    : Effect.fail(siteBeingDeleted(site.name));
+
+/** 変更の対象にできるサイト（存在して、削除中でない）。 */
+const loadActiveSite = (ctx: RequestContext, name: string) =>
+  loadSite(ctx, name).pipe(Effect.tap(requireActive));
 
 const outsideNamespace = (site: string) =>
   new Forbidden({ message: `このトークンは ${site} に書き込めません` });
@@ -226,6 +283,7 @@ const createSiteRecord = (
 const toSiteView = (env: Bindings, site: SiteRow) => ({
   createdAt: site.createdAt,
   currentRevision: site.currentRevision,
+  deletingAt: site.deletingAt,
   name: site.name,
   ownerEmail: site.ownerEmail,
   updatedAt: site.updatedAt,
@@ -249,7 +307,7 @@ export const createSite = (
 
     if (!created) {
       return yield* new Conflict({
-        message: `site ${input.name} already exists`,
+        message: `site ${input.name} already exists（削除中を含む）`,
       });
     }
 
@@ -302,11 +360,14 @@ const ensureDeployableSite = (ctx: RequestContext, name: string) =>
   Effect.gen(function* ensure() {
     yield* requireScope(ctx.principal, "deploy");
 
-    if ((yield* findSite(ctx.env.DB, name)) === null) {
+    const existing = yield* findSite(ctx.env.DB, name);
+
+    if (existing === null) {
       yield* requireNamespace(ctx, name);
       yield* createSiteRecord(ctx, name, DEFAULT_VISIBILITY);
     } else {
       yield* requireDeploy(ctx, name);
+      yield* requireActive(existing);
     }
   });
 
@@ -317,19 +378,30 @@ const uploadRevision = (
   files: readonly UploadFile[]
 ) =>
   writeSnapshot(ctx.env.SITES, site, revision, files).pipe(
-    Effect.onError(() =>
-      Effect.all([
-        batch(ctx.env.DB, "revisions.fail", [
-          finishRevisionStatement(ctx.env.DB, site, revision, {
-            fileCount: 0,
-            status: "failed",
-            totalBytes: 0,
-          }),
-        ]),
-        deleteSnapshot(ctx.env.SITES, site, revision),
-      ]).pipe(Effect.ignore)
-    )
+    Effect.onError(() => abandonRevision(ctx, site, revision))
   );
+
+/** 仕上げられなかったリビジョンを failed にして、書きかけのファイルを消す（ベストエフォート）。 */
+const abandonRevision = (ctx: RequestContext, site: string, revision: number) =>
+  Effect.all([
+    batch(ctx.env.DB, "revisions.fail", [
+      abandonRevisionStatement(ctx.env.DB, site, revision),
+    ]),
+    deleteSnapshot(ctx.env.SITES, site, revision),
+  ]).pipe(Effect.ignore);
+
+/** 仕上げの文が効かなかった（アップロードの間にサイトの削除が始まった）なら、書いたものを捨てて 409。 */
+const ensureFinished = (
+  ctx: RequestContext,
+  site: string,
+  revision: number,
+  changes: number
+) =>
+  changes > 0
+    ? Effect.void
+    : abandonRevision(ctx, site, revision).pipe(
+        Effect.andThen(Effect.fail(siteBeingDeleted(site)))
+      );
 
 /**
  * デプロイ: ファイル群を新しいリビジョンとして R2 に不変保存し、
@@ -349,6 +421,11 @@ export const deploy = (
       site,
       ctx.principal.tokenId,
       ctx.now
+    ).pipe(
+      Effect.filterOrFail(
+        (allocated): allocated is number => allocated !== null,
+        () => siteBeingDeleted(site)
+      )
     );
 
     yield* uploadRevision(ctx, site, revision, files);
@@ -362,12 +439,17 @@ export const deploy = (
       totalBytes,
     });
 
-    const record = audit(ctx, "revision.deploy", site, {
-      activate: options.activate,
-      fileCount,
-      revision,
-      totalBytes,
-    });
+    // 直前の文（仕上げか切り替え）が効いたときだけ記録する（削除中なら どちらも効かない）。
+    const record = auditStatement(
+      ctx.env.DB,
+      auditEntry(ctx, "revision.deploy", site, {
+        activate: options.activate,
+        fileCount,
+        revision,
+        totalBytes,
+      }),
+      { onlyIfChanged: true }
+    );
 
     const statements = options.activate
       ? [
@@ -376,7 +458,12 @@ export const deploy = (
         ]
       : [finish];
 
-    yield* batch(ctx.env.DB, "revisions.finish", [...statements, record]);
+    const [finished] = yield* batch(ctx.env.DB, "revisions.finish", [
+      ...statements,
+      record,
+    ]);
+
+    yield* ensureFinished(ctx, site, revision, finished?.meta.changes ?? 0);
 
     if (options.activate) {
       yield* syncPointer(ctx, site);
@@ -426,7 +513,7 @@ export const rollback = (
   Effect.gen(function* run() {
     yield* requireDeploy(ctx, name);
 
-    const site = yield* loadSite(ctx, name);
+    const site = yield* loadActiveSite(ctx, name);
     const target = yield* resolveRollbackTarget(ctx, site, requested);
 
     if (target === null || target.status !== "ready") {
@@ -469,7 +556,7 @@ const changeSharing = (
   Effect.gen(function* run() {
     yield* requireShare(ctx, name);
 
-    const site = yield* loadSite(ctx, name);
+    const site = yield* loadActiveSite(ctx, name);
     const change = build(site);
 
     yield* batch(ctx.env.DB, action, [

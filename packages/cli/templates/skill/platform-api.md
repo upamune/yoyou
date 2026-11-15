@@ -12,6 +12,7 @@
 | `private`           | 持ち主と editor      | 同左           |
 
 - 匿名で書き込むと 401。`/_yoyou/login?next=<戻り先のパス>` に遷移させるとログインできる
+- Database / File / Warehouse / AI は回数の上限があり、超えると 429（`Retry-After` 秒待って再試行する）
 - データはサイト全体の公開範囲で読める人全員に見える。文書単位の権限は無い
 - 書いた人のメールアドレスは応答に出ない。必要なら Identity で得た値を自分で文書に入れる
 
@@ -98,6 +99,7 @@ img.src = file.url; // そのまま <img src> に使える
 
 - 1 ファイル 25MiB、1 サイト合計 1GiB まで
 - 画像・音声・動画・PDF・テキスト以外は、ダウンロードとして返る（ページ内では動かない）
+- `Range` に対応しているので、`<video src={file.url}>` でシーク再生できる（Safari を含む）
 
 ## AI（LLM）
 
@@ -105,7 +107,8 @@ img.src = file.url; // そのまま <img src> に使える
 
 - `role` は `system` / `user` / `assistant`。モデルは選べない（プラットフォームが決める）
 - ログインしている人だけ（匿名は 401）。回数の上限を超えると 429（`Retry-After` 秒待つ）
-- `stream: true` なら SSE: `data: {"delta":"..."}` が続き、最後に `data: [DONE]`
+- `stream: true` なら SSE: `data: {"delta":"..."}` が続き、最後に `data: [DONE]`。
+  途中で失敗すると `event: error` と `data: {"error":"UpstreamError",...}` が来て、`[DONE]` は来ない
 
 ```js
 const res = await fetch("/_yoyou/api/ai/chat", {
@@ -125,10 +128,24 @@ for (;;) {
   const events = buffer.split("\n\n");
   buffer = events.pop();
   for (const event of events) {
+    if (event.startsWith("event: error"))
+      throw new Error("AI の応答が途中で失敗しました");
     const data = event.replace(/^data: /, "");
     if (data !== "[DONE]") output.textContent += JSON.parse(data).delta ?? "";
   }
 }
+```
+
+画像生成: `POST /ai/image` `{ prompt, seed? }` → 画像のバイナリ（`image/png` などの `Content-Type`）。
+回数の上限はチャットより小さい。
+
+```js
+const res = await fetch("/_yoyou/api/ai/image", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ prompt: "お弁当のイラスト" }),
+});
+img.src = URL.createObjectURL(await res.blob());
 ```
 
 ## Data warehouse（キー・バリュー）
@@ -168,3 +185,5 @@ ws.send(JSON.stringify({ type: "message", to: peerId, data: "hi" })); // 1 人�
 Database の購読: `new WebSocket(`wss://${location.host}/_yoyou/api/db/posts`)` で
 `{ type: "ready" }` のあと `create` / `update`（`document`）、`delete`（`id`, `deletedAt`）が届く。
 `ready` を受けてから一覧を取ると取りこぼさない。
+`?where=` に `[{ "field": "status", "op": "eq", "value": "published" }]` のような条件（`eq` / `in`、すべて AND）を
+URL エンコードして付けると、条件に当たる文書の変更だけが届く（条件から外れた更新は届かない）。

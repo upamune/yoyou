@@ -303,40 +303,216 @@ const fileHeaders = (row: FileRow, etag: string): Headers => {
   return headers;
 };
 
-/** ファイル本体を返す。If-None-Match が一致すれば本体を読まずに 304。 */
-export const serveFile = (
+/** 範囲指定の評価結果。none は Range を無視して全体を返す。 */
+export type RangeResult =
+  | { readonly kind: "none" }
+  | { readonly kind: "unsatisfiable" }
+  | { readonly kind: "range"; readonly start: number; readonly end: number };
+
+const NO_RANGE: RangeResult = { kind: "none" };
+const UNSATISFIABLE: RangeResult = { kind: "unsatisfiable" };
+
+// 範囲は 1 つだけ（カンマ区切りの複数指定はマッチしない）。単位は大文字小文字を区別しない。
+const RANGE_PATTERN = /^bytes\s*=\s*(?<first>\d*)\s*-\s*(?<last>\d*)$/iu;
+
+const suffixRange = (length: number, size: number): RangeResult =>
+  length === 0 || size === 0
+    ? UNSATISFIABLE
+    : { end: size - 1, kind: "range", start: Math.max(0, size - length) };
+
+const boundedRange = (
+  first: string,
+  last: string,
+  size: number
+): RangeResult => {
+  const start = Number(first);
+  const end = last === "" ? Number.POSITIVE_INFINITY : Number(last);
+
+  if (start > end) {
+    return NO_RANGE;
+  }
+
+  return start >= size
+    ? UNSATISFIABLE
+    : { end: Math.min(end, size - 1), kind: "range", start };
+};
+
+/**
+ * Range ヘッダ（単一のバイト範囲だけ）を size に対して評価する。
+ * 読めない・単位が bytes でない・複数範囲・start > end は無視して none（RFC 9110 は無視を許す）。
+ * 範囲が全体の外なら unsatisfiable（416）。end は size - 1 に丸める。
+ */
+export const parseRange = (
+  header: string | undefined,
+  size: number
+): RangeResult => {
+  const groups = RANGE_PATTERN.exec(header?.trim() ?? "")?.groups;
+
+  if (groups === undefined) {
+    return NO_RANGE;
+  }
+
+  const { first = "", last = "" } = groups;
+
+  if (first === "") {
+    return last === "" ? NO_RANGE : suffixRange(Number(last), size);
+  }
+
+  return boundedRange(first, last, size);
+};
+
+/** ファイル配信に関わるリクエストヘッダ。 */
+export interface FileRequestHeaders {
+  readonly ifNoneMatch: string | undefined;
+  readonly ifRange: string | undefined;
+  readonly range: string | undefined;
+}
+
+/**
+ * If-Range が今の強い ETag と完全一致しなければ Range を無視する。
+ * ETag は R2 から取るため、If-Range があるときだけ head を引く。
+ */
+const applyIfRange = (
   ctx: PlatformContext,
-  id: string,
-  ifNoneMatch: string | undefined
+  key: string,
+  ifRange: string | undefined,
+  parsed: RangeResult
 ) =>
-  Effect.gen(function* serve() {
-    const row = yield* findFile(ctx, id);
+  ifRange === undefined || parsed.kind === "none"
+    ? Effect.succeed(parsed)
+    : storage("files.head", async () => await ctx.env.SITES.head(key)).pipe(
+        Effect.map((head) => (head?.httpEtag === ifRange ? parsed : NO_RANGE))
+      );
 
-    const object = yield* storage(
-      "files.get",
-      async () =>
-        await ctx.env.SITES.get(
-          objectKey(ctx.access.site, id),
-          ifNoneMatch === undefined
-            ? {}
-            : { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) }
-        )
-    );
+/** 範囲が満たせないとき。本体は読まず、ETag のために head だけ引く。 */
+const rangeNotSatisfiable = (
+  ctx: PlatformContext,
+  row: FileRow,
+  key: string,
+  id: string
+) =>
+  storage("files.head", async () => await ctx.env.SITES.head(key)).pipe(
+    Effect.filterOrFail(
+      (head): head is R2Object => head !== null,
+      () => fileNotFound(id)
+    ),
+    Effect.map((head) => {
+      const headers = fileHeaders(row, head.httpEtag);
 
-    if (object === null) {
-      return yield* fileNotFound(id);
-    }
+      headers.set("accept-ranges", "bytes");
+      headers.set("content-range", `bytes */${row.size}`);
 
-    const headers = fileHeaders(row, object.httpEtag);
+      return new Response(null, { headers, status: 416 });
+    })
+  );
 
-    // 条件に当たらなかった（ETag が一致した）ときは本体の無い R2Object が返る。
-    if (!("body" in object)) {
-      return new Response(null, { headers, status: 304 });
-    }
+const r2GetOptions = (
+  ifNoneMatch: string | undefined,
+  range: RangeResult
+): R2GetOptions => {
+  const options: R2GetOptions = {};
 
+  if (ifNoneMatch !== undefined) {
+    options.onlyIf = new Headers({ "if-none-match": ifNoneMatch });
+  }
+
+  if (range.kind === "range") {
+    options.range = {
+      length: range.end - range.start + 1,
+      offset: range.start,
+    };
+  }
+
+  return options;
+};
+
+const bodyResponse = (
+  row: FileRow,
+  object: R2ObjectBody,
+  range: RangeResult
+): Response => {
+  const headers = fileHeaders(row, object.httpEtag);
+
+  headers.set("accept-ranges", "bytes");
+
+  if (range.kind !== "range") {
     headers.set("content-length", String(object.size));
 
     return new Response(object.body, { headers });
+  }
+
+  headers.set("content-range", `bytes ${range.start}-${range.end}/${row.size}`);
+  headers.set("content-length", String(range.end - range.start + 1));
+
+  return new Response(object.body, { headers, status: 206 });
+};
+
+const readObject = (
+  ctx: PlatformContext,
+  key: string,
+  id: string,
+  options: R2GetOptions
+) =>
+  storage("files.get", async () => await ctx.env.SITES.get(key, options)).pipe(
+    Effect.flatMap((object) =>
+      object === null
+        ? Effect.fail(fileNotFound(id))
+        : Effect.succeed<R2Object | R2ObjectBody>(object)
+    )
+  );
+
+/**
+ * 条件付きの要求で、範囲が満たせなければ Range を無視する（RFC 9110 は無視を許す）。
+ * If-None-Match の判定（304）を Range より先にするため。
+ */
+const deferToCondition = (
+  range: RangeResult,
+  ifNoneMatch: string | undefined
+): RangeResult =>
+  range.kind === "unsatisfiable" && ifNoneMatch !== undefined
+    ? NO_RANGE
+    : range;
+
+/**
+ * ファイル本体を返す。If-None-Match が一致すれば本体を読まずに 304、
+ * 単一のバイト範囲の Range なら 206（満たせなければ 416）。範囲は D1 の size で評価し、
+ * If-Range が今の ETag と違えば Range を無視して 200 にする。
+ */
+export const serveFile = (
+  ctx: PlatformContext,
+  id: string,
+  request: FileRequestHeaders
+) =>
+  Effect.gen(function* serve() {
+    const row = yield* findFile(ctx, id);
+    const key = objectKey(ctx.access.site, id);
+    const parsed = parseRange(request.range, row.size);
+
+    const range = deferToCondition(
+      yield* applyIfRange(ctx, key, request.ifRange, parsed),
+      request.ifNoneMatch
+    );
+
+    if (range.kind === "unsatisfiable") {
+      return yield* rangeNotSatisfiable(ctx, row, key, id);
+    }
+
+    const object = yield* readObject(
+      ctx,
+      key,
+      id,
+      r2GetOptions(request.ifNoneMatch, range)
+    );
+
+    // 条件に当たらなかった（ETag が一致した）ときは本体の無い R2Object が返る。
+    if (!("body" in object)) {
+      return new Response(null, {
+        headers: fileHeaders(row, object.httpEtag),
+        status: 304,
+      });
+    }
+
+    return bodyResponse(row, object, range);
   });
 
 /** D1 の記録を消してから R2 の本体を消す（本体が残っても参照できなくなる）。 */
