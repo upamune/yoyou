@@ -8,7 +8,7 @@ import { Role, Scope, Visibility } from "./api.ts";
 import { runSpec } from "./args.ts";
 import type { Parsed, Spec, Values } from "./args.ts";
 import { UsageError } from "./errors.ts";
-import { checkSiteName } from "./site-name.ts";
+import { checkExistingSiteName } from "./site-name.ts";
 
 export interface ActionMap {
   readonly audit: {
@@ -81,7 +81,7 @@ export interface AdminCommand {
 const usageError = (message: string) => new UsageError({ message });
 
 const siteArg = (raw: string | undefined) =>
-  checkSiteName(raw ?? "").pipe(
+  checkExistingSiteName(raw ?? "").pipe(
     Effect.mapError((invalid) => usageError(invalid.message))
   );
 

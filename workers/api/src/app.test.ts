@@ -416,8 +416,37 @@ describe("yoyou-api", () => {
         deployTo("api", token, { "index.html": "x" })
       ).resolves.toMatchObject({ status: 400 });
       await expect(
+        deployTo("admin", token, { "index.html": "x" })
+      ).resolves.toMatchObject({ status: 400 });
+      await expect(
         deployTo("Bad_Name", token, { "index.html": "x" })
       ).resolves.toMatchObject({ status: 400 });
+    });
+
+    it("予約名を足す前からあるサイト（admin）は、閲覧・削除はできるがデプロイと作成はできない", async () => {
+      const token = await tokenFor();
+
+      await t.env.DB.prepare(
+        "INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at) VALUES ('admin', 'private', NULL, NULL, ?1, ?1)"
+      )
+        .bind("2026-11-01T00:00:00.000Z")
+        .run();
+
+      await expect(call("/v1/sites/admin", { token })).resolves.toMatchObject({
+        status: 200,
+      });
+      await expect(
+        deployTo("admin", token, { "index.html": "x" })
+      ).resolves.toMatchObject({ status: 400 });
+      await expect(
+        call("/v1/sites", { json: { name: "admin" }, method: "POST", token })
+      ).resolves.toMatchObject({ status: 400 });
+      await expect(
+        call("/v1/sites/admin", {
+          method: "DELETE",
+          token: await tokenFor({ scopes: ["admin"] }),
+        })
+      ).resolves.toMatchObject({ status: 200 });
     });
   });
 

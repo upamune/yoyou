@@ -12,7 +12,7 @@ import type { KeyStore } from "@yoyou/access";
 import { Effect, Option, Schema } from "effect";
 import { flow } from "effect/Function";
 
-import { SiteName, VisibilitySchema } from "../domain.ts";
+import { isReservedSiteName, SiteName, VisibilitySchema } from "../domain.ts";
 import type { Visibility } from "../domain.ts";
 import { NotFound, StorageError, Unauthorized } from "../errors.ts";
 import { batch } from "../repo.ts";
@@ -60,7 +60,10 @@ export const siteFromHost = (
     return null;
   }
 
-  return Option.getOrNull(decodeSiteName(host.slice(0, -suffix.length)));
+  const name = Option.getOrNull(decodeSiteName(host.slice(0, -suffix.length)));
+
+  // 予約名（admin / api / www）はサイトとして配信しないので、プラットフォーム API もサイトとして扱わない。
+  return name === null || isReservedSiteName(name) ? null : name;
 };
 
 const READ_ROLES: Readonly<Record<Visibility, readonly ViewerRole[] | null>> = {

@@ -2,8 +2,9 @@ import { Effect } from "effect";
 import type { Schema } from "effect";
 
 import { requireScope } from "./auth.ts";
+import { isReservedSiteName, reservedSiteNameMessage } from "./domain.ts";
 import type { Role, Visibility } from "./domain.ts";
-import { Conflict, Forbidden, NotFound } from "./errors.ts";
+import { BadRequest, Conflict, Forbidden, NotFound } from "./errors.ts";
 import type { AppError } from "./errors.ts";
 import type { Limiter } from "./objects/limiter.ts";
 import type { Room } from "./objects/room.ts";
@@ -387,10 +388,21 @@ export const getSiteDetail = (ctx: RequestContext, name: string) =>
     return { ...toSiteView(ctx.env, site), invitations, pathRules, revisions };
   });
 
-/** デプロイ先のサイトを用意する。無ければ名前空間の範囲で自動作成する。 */
+/** 予約名（admin / api / www）なら 400。 */
+const requireUnreserved = (name: string) =>
+  isReservedSiteName(name)
+    ? Effect.fail(new BadRequest({ message: reservedSiteNameMessage(name) }))
+    : Effect.void;
+
+/**
+ * デプロイ先のサイトを用意する。無ければ名前空間の範囲で自動作成する。
+ * 予約名には作らず、予約名を足す前からあるサイトにもデプロイしない（配信 Worker が返さないため）。
+ */
 const ensureDeployableSite = (ctx: RequestContext, name: string) =>
   Effect.gen(function* ensure() {
     yield* requireScope(ctx.principal, "deploy");
+
+    yield* requireUnreserved(name);
 
     const existing = yield* findSite(ctx.env.DB, name);
 

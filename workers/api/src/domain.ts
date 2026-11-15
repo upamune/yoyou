@@ -1,7 +1,11 @@
 import { Schema } from "effect";
 
-/** サブドメインとして使えない名前（管理 API・慣用ホスト）。配信 Worker と揃える。 */
-const RESERVED_SITE_NAMES: ReadonlySet<string> = new Set(["api", "www"]);
+/** サブドメインとして使えない名前（管理 API・管理 Web UI・慣用ホスト）。配信 Worker と揃える。 */
+const RESERVED_SITE_NAMES: ReadonlySet<string> = new Set([
+  "admin",
+  "api",
+  "www",
+]);
 
 const SITE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
@@ -16,14 +20,30 @@ const PATH_PREFIX_PATTERN = /^\/[^\s\\]{0,511}$/u;
 /** 配信 Worker で当たらなくなる形（途中の空セグメント・"."・".."・制御文字）。 */
 const AMBIGUOUS_PATH_PATTERN = /\/\/|\/\.{1,2}(?:\/|$)|\p{Cc}/u;
 
-/** サイト名 = DNS ラベル 1 個（小文字英数とハイフン、63 文字まで）。 */
+/** 予約名か（新しく作る・デプロイするときだけ拒む）。 */
+export const isReservedSiteName = (name: string): boolean =>
+  RESERVED_SITE_NAMES.has(name);
+
+export const reservedSiteNameMessage = (name: string): string =>
+  `${name} は予約済みのサイト名です`;
+
+/**
+ * サイト名 = DNS ラベル 1 個（小文字英数とハイフン、63 文字まで）。既存のサイトを指すときに使う。
+ * 予約名はここでは拒まない（予約名を足す前に作られたサイトも、閲覧・削除はできるようにする）。
+ */
 export const SiteName = Schema.String.pipe(
   Schema.check(
     Schema.isPattern(SITE_NAME_PATTERN, {
       message: "サイト名は小文字英数とハイフン（先頭末尾は英数）で 63 文字まで",
-    }),
+    })
+  )
+);
+
+/** 新しく作るサイトの名前（予約名を除く）。 */
+const NewSiteName = SiteName.pipe(
+  Schema.check(
     Schema.makeFilter((name: string) =>
-      RESERVED_SITE_NAMES.has(name) ? `${name} は予約済みのサイト名です` : true
+      isReservedSiteName(name) ? reservedSiteNameMessage(name) : true
     )
   )
 );
@@ -76,7 +96,7 @@ const PathPrefix = Schema.String.pipe(
 const RevisionNumber = Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0)));
 
 export const CreateSiteBody = Schema.Struct({
-  name: SiteName,
+  name: NewSiteName,
   visibility: Schema.optionalKey(VisibilitySchema),
 });
 

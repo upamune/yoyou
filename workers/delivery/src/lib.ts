@@ -1,4 +1,5 @@
-const RESERVED_SUBDOMAINS = new Set(["api", "www"]);
+/** api は管理 API、admin は管理 Web UI（apps/admin）、www は予約。 */
+const RESERVED_SUBDOMAINS = new Set(["admin", "api", "www"]);
 
 /**
  * Host ヘッダからサイトのサブドメインを取り出す。

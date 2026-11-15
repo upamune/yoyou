@@ -1,6 +1,13 @@
+import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { deriveSiteName, isValidSiteName, slugify } from "./site-name.ts";
+import {
+  checkExistingSiteName,
+  checkSiteName,
+  deriveSiteName,
+  isValidSiteName,
+  slugify,
+} from "./site-name.ts";
 
 describe(slugify, () => {
   it("小文字にして英数以外をハイフンにまとめる", () => {
@@ -31,5 +38,22 @@ describe(deriveSiteName, () => {
   it("サイト名にできなければ null", () => {
     expect(deriveSiteName("/home/me/ランチ")).toBeNull();
     expect(deriveSiteName("/srv/api")).toBeNull();
+    expect(deriveSiteName("/srv/admin")).toBeNull();
+  });
+});
+
+describe(checkExistingSiteName, () => {
+  it("既存のサイトを指すときは予約名も通し、作るとき（checkSiteName）は拒む", async () => {
+    await expect(
+      Effect.runPromise(checkExistingSiteName("admin"))
+    ).resolves.toBe("admin");
+    expect(
+      Exit.isFailure(await Effect.runPromiseExit(checkSiteName("admin")))
+    ).toBeTruthy();
+    expect(
+      Exit.isFailure(
+        await Effect.runPromiseExit(checkExistingSiteName("Bad_Name"))
+      )
+    ).toBeTruthy();
   });
 });

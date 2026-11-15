@@ -24,6 +24,7 @@ describe(parseSiteSubdomain, () => {
   it("予約済みサブドメインは null", () => {
     expect(parseSiteSubdomain("api.example.com", "example.com")).toBeNull();
     expect(parseSiteSubdomain("www.example.com", "example.com")).toBeNull();
+    expect(parseSiteSubdomain("admin.example.com", "example.com")).toBeNull();
   });
 
   it("別ドメインは null", () => {
