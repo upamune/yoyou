@@ -7,8 +7,9 @@ import {
   identifyViewer,
   makeKeyStore,
   readAccessConfig,
-  readAccessTokens,
   readCookieValues,
+  readSessionTokens,
+  resolveViewer,
   SESSION_COOKIE,
   sessionCookie,
   verifyAccessToken,
@@ -81,23 +82,12 @@ const cookies = (count: number) =>
     (_, index) => `${SESSION_COOKIE}=t${index}`
   ).join("; ");
 
-describe(readAccessTokens, () => {
-  it("ヘッダがあればそれだけを使う", () => {
+describe(readSessionTokens, () => {
+  it("ヘッダの有無にかかわらず __Host- の Cookie をすべて候補にする", () => {
     expect(
-      readAccessTokens(
+      readSessionTokens(
         requestWith({
           "Cf-Access-Jwt-Assertion": "from-header",
-          Cookie: `${SESSION_COOKIE}=from-cookie`,
-        })
-      )
-    ).toStrictEqual(["from-header"]);
-  });
-
-  it("ヘッダが無い・空なら __Host- の Cookie をすべて候補にする", () => {
-    expect(
-      readAccessTokens(
-        requestWith({
-          "Cf-Access-Jwt-Assertion": " ",
           Cookie: `${SESSION_COOKIE}=first; a=1; ${SESSION_COOKIE}=second; ${SESSION_COOKIE}=second`,
         })
       )
@@ -106,25 +96,42 @@ describe(readAccessTokens, () => {
 
   it("CF_Authorization Cookie（別サイトから押し込める）は候補にしない", () => {
     expect(
-      readAccessTokens(
+      readSessionTokens(
         requestWith({
           Cookie: `CF_Authorization=tossed; ${SESSION_COOKIE}=real`,
         })
       )
     ).toStrictEqual(["real"]);
     expect(
-      readAccessTokens(requestWith({ Cookie: "CF_Authorization=tossed" }))
+      readSessionTokens(requestWith({ Cookie: "CF_Authorization=tossed" }))
     ).toStrictEqual([]);
   });
 
   it("候補は 4 つまで。超えたら切り詰めずに 1 つも使わない、何も無ければ空", () => {
-    expect(readAccessTokens(requestWith({ Cookie: cookies(4) }))).toHaveLength(
+    expect(readSessionTokens(requestWith({ Cookie: cookies(4) }))).toHaveLength(
       4
     );
-    expect(readAccessTokens(requestWith({ Cookie: cookies(5) }))).toStrictEqual(
-      []
-    );
-    expect(readAccessTokens(requestWith({}))).toStrictEqual([]);
+    expect(
+      readSessionTokens(requestWith({ Cookie: cookies(5) }))
+    ).toStrictEqual([]);
+    expect(readSessionTokens(requestWith({}))).toStrictEqual([]);
+  });
+});
+
+describe(resolveViewer, () => {
+  const A = "a@example.test";
+  const B = "b@example.test";
+
+  it.each<[string, string | null, readonly string[], string | null]>([
+    ["ヘッダだけ", A, [], A],
+    ["Cookie だけ", null, [A], A],
+    ["ヘッダと Cookie が同じ人", A, [A], A],
+    ["ヘッダと Cookie が別人（押し込みの疑い）", A, [B], null],
+    ["Cookie どうしが別人", null, [A, B], null],
+    ["ヘッダがあっても Cookie どうしが別人", A, [A, B], null],
+    ["どちらも無い", null, [], null],
+  ])("%s", (_label, header, cookieEmails, expected) => {
+    expect(resolveViewer(header, new Set(cookieEmails))).toBe(expected);
   });
 });
 
@@ -161,10 +168,14 @@ describe(identifyViewer, () => {
     ({ keyStore } = fakeJwks([signer.jwk], () => NOW * 1000));
   });
 
-  const identify = async (cookie: string) =>
+  const identify = async (cookie: string, header?: string) =>
     await Effect.runPromise(
       identifyViewer(
-        requestWith({ Cookie: cookie }),
+        requestWith(
+          header === undefined
+            ? { Cookie: cookie }
+            : { "Cf-Access-Jwt-Assertion": header, Cookie: cookie }
+        ),
         testAccessConfig,
         keyStore,
         NOW
@@ -195,6 +206,31 @@ describe(identifyViewer, () => {
 
   it("候補が無ければ null", async () => {
     await expect(identify("a=1")).resolves.toBeNull();
+  });
+
+  it("Access のヘッダを Cookie より優先して使う（Cookie が無い・壊れていてもヘッダで同定する）", async () => {
+    await expect(identify("a=1", alice)).resolves.toBe("alice@example.test");
+    await expect(identify(`${SESSION_COOKIE}=garbage`, alice)).resolves.toBe(
+      "alice@example.test"
+    );
+  });
+
+  it("押し込まれた CF_Authorization はヘッダの経路にも混ざらない", async () => {
+    await expect(
+      identify(`CF_Authorization=${bob}; ${SESSION_COOKIE}=${alice}`, alice)
+    ).resolves.toBe("alice@example.test");
+  });
+
+  it("ヘッダと __Host- の Cookie が別人なら同定しない（ヘッダの身元が押し込みで変わった疑い）", async () => {
+    await expect(
+      identify(`${SESSION_COOKIE}=${alice}`, bob)
+    ).resolves.toBeNull();
+  });
+
+  it("検証に通らないヘッダは無いものとして Cookie で同定する", async () => {
+    await expect(
+      identify(`${SESSION_COOKIE}=${alice}`, "not-a-jwt")
+    ).resolves.toBe("alice@example.test");
   });
 });
 
