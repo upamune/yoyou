@@ -277,7 +277,7 @@ tasks:
   - id: task_011
     title: "管理 API: サイト削除（R2 revisions/uploads・D1・Warehouse DO の掃除、部分失敗の扱いと監査ログ）"
     source_links: []
-    status: ready
+    status: done
     priority: P1
     labels: []
     repo_targets: []
@@ -303,11 +303,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:09.090Z
-    updated_at: 2026-11-15T10:08:09.090Z
+    updated_at: 2026-11-15T11:11:13.935Z
   - id: task_012
     title: "File: ダウンロードの Range リクエスト（206 / Content-Range / 416）"
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -332,11 +332,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:09.904Z
-    updated_at: 2026-11-15T10:08:09.904Z
+    updated_at: 2026-11-15T11:11:14.869Z
   - id: task_013
     title: Database / File / Warehouse のレート制限（サイト単位＋閲覧者単位、環境変数で調整）
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -361,11 +361,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:10.876Z
-    updated_at: 2026-11-15T10:08:10.876Z
+    updated_at: 2026-11-15T11:11:15.688Z
   - id: task_014
     title: Database 変更購読の絞り込み（フィールド値の一致）
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -389,11 +389,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:11.732Z
-    updated_at: 2026-11-15T10:08:11.732Z
+    updated_at: 2026-11-15T11:11:16.581Z
   - id: task_015
     title: "AI: 画像生成の中継エンドポイント（モデル名は環境変数）"
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -417,11 +417,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:12.640Z
-    updated_at: 2026-11-15T10:08:12.640Z
+    updated_at: 2026-11-15T11:11:17.436Z
   - id: task_016
     title: "AI: ストリーミング途中のエラーを SSE の error イベントで通知"
     source_links: []
-    status: ready
+    status: done
     priority: P2
     labels: []
     repo_targets: []
@@ -445,11 +445,11 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:13.516Z
-    updated_at: 2026-11-15T10:08:13.516Z
+    updated_at: 2026-11-15T11:11:18.234Z
   - id: task_017
     title: "Access: Cf-Access-Jwt-Assertion ヘッダを Cookie より優先し、DELIVERY.md の残る弱点を更新"
     source_links: []
-    status: ready
+    status: done
     priority: P1
     labels: []
     repo_targets: []
@@ -474,4 +474,4 @@ tasks:
       push_status: false
       push_comments: false
     created_at: 2026-11-15T10:08:14.357Z
-    updated_at: 2026-11-15T10:08:14.357Z
+    updated_at: 2026-11-15T11:11:19.238Z
