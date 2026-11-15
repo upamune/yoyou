@@ -22,17 +22,20 @@ import {
   vi,
 } from "vitest";
 
-import { CLIENT_SCRIPT, CLIENT_SCRIPT_ETAG } from "./client-script.generated";
-import { createHandler } from "./handler";
-import type { DeliveryHandler, Env } from "./handler";
-import { LOGIN_STATE_COOKIE } from "./login";
+import {
+  CLIENT_SCRIPT,
+  CLIENT_SCRIPT_ETAG,
+} from "./client-script.generated.ts";
+import { createHandler } from "./handler.ts";
+import type { DeliveryHandler, Env } from "./handler.ts";
+import { LOGIN_STATE_COOKIE } from "./login.ts";
 import {
   collectingExecutionContext,
   countingD1,
   fakeCache,
-} from "./testing/counting";
-import { startLocalPlatform } from "./testing/platform";
-import type { LocalPlatform } from "./testing/platform";
+} from "./testing/counting.ts";
+import { startLocalPlatform } from "./testing/platform.ts";
+import type { LocalPlatform } from "./testing/platform.ts";
 
 const BASE_DOMAIN = "example.test";
 

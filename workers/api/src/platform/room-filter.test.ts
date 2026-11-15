@@ -11,8 +11,11 @@ import {
   newestIncarnation,
   SubscriptionFilter,
   wantsNotice,
-} from "./room-protocol";
-import type { AttachmentValue, SubscriptionFilterValue } from "./room-protocol";
+} from "./room-protocol.ts";
+import type {
+  AttachmentValue,
+  SubscriptionFilterValue,
+} from "./room-protocol.ts";
 
 const subscriber = (
   overrides: Partial<AttachmentValue> = {}

@@ -23,8 +23,8 @@
  */
 import { Effect } from "effect";
 
-import { TooManyRequests } from "../errors";
-import type { PlatformContext } from "./viewer";
+import { TooManyRequests } from "../errors.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 export type LimitedApi = "db" | "files" | "warehouse";
 

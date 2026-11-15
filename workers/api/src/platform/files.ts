@@ -8,10 +8,15 @@
  */
 import { Effect, Schema } from "effect";
 
-import { BadRequest, NotFound, PayloadTooLarge, StorageError } from "../errors";
-import { randomId } from "./random";
-import { requireWrite } from "./viewer";
-import type { PlatformContext } from "./viewer";
+import {
+  BadRequest,
+  NotFound,
+  PayloadTooLarge,
+  StorageError,
+} from "../errors.ts";
+import { randomId } from "./random.ts";
+import { requireWrite } from "./viewer.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 /** 1 ファイルの上限（デプロイと同じ。Workers のリクエスト本体の上限より十分小さく）。 */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;

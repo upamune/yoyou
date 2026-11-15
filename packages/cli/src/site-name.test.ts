@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { deriveSiteName, isValidSiteName, slugify } from "./site-name";
+import { deriveSiteName, isValidSiteName, slugify } from "./site-name.ts";
 
 describe(slugify, () => {
   it("小文字にして英数以外をハイフンにまとめる", () => {

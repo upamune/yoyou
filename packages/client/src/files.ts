@@ -1,7 +1,7 @@
 /** File uploads（サイトごとのファイル置き場）。 */
-import { withQuery } from "./transport";
-import type { Transport } from "./transport";
-import { segment } from "./util";
+import { withQuery } from "./transport.ts";
+import type { Transport } from "./transport.ts";
+import { segment } from "./util.ts";
 
 export interface FileInfo {
   readonly id: string;

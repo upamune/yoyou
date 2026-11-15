@@ -12,7 +12,12 @@ import path from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { configPath, loadConfig, normalizeApiUrl, saveConfig } from "./config";
+import {
+  configPath,
+  loadConfig,
+  normalizeApiUrl,
+  saveConfig,
+} from "./config.ts";
 
 // 実在しない、テスト専用の値。
 const FILE_TOKEN = "yoyou_test-file-token";

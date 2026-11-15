@@ -6,7 +6,7 @@
 import { Data, Effect, Schema } from "effect";
 import { flow } from "effect/Function";
 
-import type { PathInvitation, PathRule, Role, Visibility } from "./acl";
+import type { PathInvitation, PathRule, Role, Visibility } from "./acl.ts";
 
 /** D1 / R2 の呼び出し失敗。詳細はログにだけ出す。 */
 class StorageError extends Data.TaggedError("StorageError")<{

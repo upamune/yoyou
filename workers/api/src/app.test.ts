@@ -1,20 +1,20 @@
 import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createApp } from "./app";
+import { createApp } from "./app.ts";
 import {
   TOKEN_TOUCH_INTERVAL_MS,
   authenticate,
   shouldTouchToken,
-} from "./auth";
+} from "./auth.ts";
 import {
   isRetiredRevision,
   retireRevisions,
   setCurrentRevisionStatement,
-} from "./repo";
-import type { Bindings } from "./sites";
-import { seedToken, startTestEnv } from "./testing/env";
-import type { SeedToken, TestEnv } from "./testing/env";
+} from "./repo.ts";
+import type { Bindings } from "./sites.ts";
+import { seedToken, startTestEnv } from "./testing/env.ts";
+import type { SeedToken, TestEnv } from "./testing/env.ts";
 
 const app = createApp();
 

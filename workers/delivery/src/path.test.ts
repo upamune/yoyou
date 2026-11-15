@@ -7,7 +7,7 @@ import {
   parseRoute,
   resolveFilePath,
   safeNextUrl,
-} from "./path";
+} from "./path.ts";
 
 describe(decodePathname, () => {
   it("セグメントごとに percent-decode する", () => {

@@ -9,10 +9,10 @@ import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createApp } from "./app";
-import type { Bindings } from "./sites";
-import { seedToken, startTestEnv } from "./testing/env";
-import type { SeedToken, TestEnv } from "./testing/env";
+import { createApp } from "./app.ts";
+import type { Bindings } from "./sites.ts";
+import { seedToken, startTestEnv } from "./testing/env.ts";
+import type { SeedToken, TestEnv } from "./testing/env.ts";
 
 interface CallOptions {
   readonly method?: string;

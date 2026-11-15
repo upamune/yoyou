@@ -4,17 +4,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SubscriptionCondition } from "./db";
-import type { YoyouError } from "./errors";
-import { parseJson, trusted } from "./json";
-import type { Peer, Welcome } from "./rooms";
+import type { SubscriptionCondition } from "./db.ts";
+import type { YoyouError } from "./errors.ts";
+import { parseJson, trusted } from "./json.ts";
+import type { Peer, Welcome } from "./rooms.ts";
 import {
   bodyJson,
   createTestClient,
   errorResponse,
   FakeSocket,
   jsonResponse,
-} from "./testing/fakes";
+} from "./testing/fakes.ts";
 
 const DOC = {
   createdAt: "2026-11-15T05:00:00.000Z",

@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { Data, Effect, Schema } from "effect";
 
-import { readTextIfExists } from "./files";
+import { readTextIfExists } from "./files.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 

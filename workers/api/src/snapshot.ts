@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { BadRequest, PayloadTooLarge, StorageError } from "./errors";
+import { BadRequest, PayloadTooLarge, StorageError } from "./errors.ts";
 
 /**
  * 1 回のデプロイで受け付けるファイル数の上限。

@@ -1,18 +1,18 @@
 /** クライアントの組み立て。API ごとの部品を 1 つのオブジェクトにまとめる。 */
-import { createAi } from "./ai";
-import type { Ai } from "./ai";
-import { createDatabase } from "./db";
-import type { Database } from "./db";
-import { createFiles } from "./files";
-import type { Files } from "./files";
-import { createIdentity, login, logout } from "./identity";
-import type { IdentityApi } from "./identity";
-import { createRooms } from "./rooms";
-import type { Rooms } from "./rooms";
-import { createTransport } from "./transport";
-import type { ClientOptions } from "./transport";
-import { createWarehouse } from "./warehouse";
-import type { Warehouse } from "./warehouse";
+import { createAi } from "./ai.ts";
+import type { Ai } from "./ai.ts";
+import { createDatabase } from "./db.ts";
+import type { Database } from "./db.ts";
+import { createFiles } from "./files.ts";
+import type { Files } from "./files.ts";
+import { createIdentity, login, logout } from "./identity.ts";
+import type { IdentityApi } from "./identity.ts";
+import { createRooms } from "./rooms.ts";
+import type { Rooms } from "./rooms.ts";
+import { createTransport } from "./transport.ts";
+import type { ClientOptions } from "./transport.ts";
+import { createWarehouse } from "./warehouse.ts";
+import type { Warehouse } from "./warehouse.ts";
 
 export interface YoyouClient {
   readonly identity: IdentityApi;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseAdminEmails, sessionGrants } from "./session";
+import { parseAdminEmails, sessionGrants } from "./session.ts";
 
 describe("管理セッションの権限", () => {
   describe("ADMIN_EMAILS の解釈", () => {

@@ -14,18 +14,18 @@ import path from "node:path";
 import { Effect, Layer, Logger, Schema } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 
-import { makeClient, Role, Scope, Visibility } from "./api";
-import type { Client } from "./api";
-import { collectDirectory, collectInline } from "./bundle";
-import type { BundleError } from "./bundle";
-import { loadConfig } from "./config";
-import type { ConfigError, Env } from "./config";
-import { deployBundle } from "./deploy";
-import type { ClientError } from "./errors";
-import { checkSiteName } from "./site-name";
-import type { SiteNameError } from "./site-name";
-import { processStdio } from "./stdio";
-import { VERSION } from "./version";
+import { makeClient, Role, Scope, Visibility } from "./api.ts";
+import type { Client } from "./api.ts";
+import { collectDirectory, collectInline } from "./bundle.ts";
+import type { BundleError } from "./bundle.ts";
+import { loadConfig } from "./config.ts";
+import type { ConfigError, Env } from "./config.ts";
+import { deployBundle } from "./deploy.ts";
+import type { ClientError } from "./errors.ts";
+import { checkSiteName } from "./site-name.ts";
+import type { SiteNameError } from "./site-name.ts";
+import { processStdio } from "./stdio.ts";
+import { VERSION } from "./version.ts";
 
 /** ツールの失敗。message がそのままエージェントに見える（isError の結果になる）。 */
 // Schema.TaggedError<Self>() はクラスを返すファクトリで、Error の生成ではない（new を付けると壊れる）。

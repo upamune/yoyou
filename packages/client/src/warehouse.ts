@@ -1,8 +1,8 @@
 /** Data warehouse（サイトごとのキー・バリュー）。 */
-import type { JsonValue } from "./json";
-import { jsonRequest, withQuery } from "./transport";
-import type { Transport } from "./transport";
-import { badRequest, orNull, segment } from "./util";
+import type { JsonValue } from "./json.ts";
+import { jsonRequest, withQuery } from "./transport.ts";
+import type { Transport } from "./transport.ts";
+import { badRequest, orNull, segment } from "./util.ts";
 
 export interface Entry<V = JsonValue> {
   readonly key: string;

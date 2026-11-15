@@ -8,12 +8,12 @@
  */
 import { DurableObject } from "cloudflare:workers";
 
-import { consume, prune } from "../platform/rate-limit";
+import { consume, prune } from "../platform/rate-limit.ts";
 import type {
   RateCounter,
   RateDecision,
   RateRule,
-} from "../platform/rate-limit";
+} from "../platform/rate-limit.ts";
 
 /** カウンタがこの数を超えたら、窓の過ぎたものを捨てる。 */
 const PRUNE_THRESHOLD = 10_000;

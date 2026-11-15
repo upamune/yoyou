@@ -9,13 +9,13 @@ import type { TestSigner } from "@yoyou/access/testing";
 import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createApp } from "../app";
-import type { AiBinding, Bindings, RateLimiter } from "../sites";
-import { startTestEnv } from "../testing/env";
-import type { TestEnv } from "../testing/env";
-import { normalizeLines } from "./ai-stream";
-import { OLLAMA_CHAT_URL, OLLAMA_STREAM } from "./ollama";
-import type { Fetcher } from "./ollama";
+import { createApp } from "../app.ts";
+import type { AiBinding, Bindings, RateLimiter } from "../sites.ts";
+import { startTestEnv } from "../testing/env.ts";
+import type { TestEnv } from "../testing/env.ts";
+import { normalizeLines } from "./ai-stream.ts";
+import { OLLAMA_CHAT_URL, OLLAMA_STREAM } from "./ollama.ts";
+import type { Fetcher } from "./ollama.ts";
 
 const OWNER = "owner@example.test";
 const VIEWER = "viewer@example.test";

@@ -4,9 +4,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createClient } from "./client";
-import { YoyouError } from "./errors";
-import type { RecordedRequest } from "./testing/fakes";
+import { createClient } from "./client.ts";
+import { YoyouError } from "./errors.ts";
+import type { RecordedRequest } from "./testing/fakes.ts";
 import {
   bodyJson,
   createFakeFetch,
@@ -14,7 +14,7 @@ import {
   errorResponse,
   jsonResponse,
   uploadedFile,
-} from "./testing/fakes";
+} from "./testing/fakes.ts";
 
 const DOC = {
   createdAt: "2026-11-15T05:00:00.000Z",

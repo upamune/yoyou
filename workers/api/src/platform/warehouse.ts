@@ -16,15 +16,15 @@ import {
   NotFound,
   PayloadTooLarge,
   StorageError,
-} from "../errors";
-import { MAX_WAREHOUSE_BYTES } from "../objects/shared";
+} from "../errors.ts";
+import { MAX_WAREHOUSE_BYTES } from "../objects/shared.ts";
 import type {
   Warehouse,
   WarehouseEntry,
   WarehouseWrite,
-} from "../objects/warehouse";
-import { requireWrite } from "./viewer";
-import type { PlatformContext } from "./viewer";
+} from "../objects/warehouse.ts";
+import { requireWrite } from "./viewer.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 const KEY_PATTERN = /^[A-Za-z0-9_.:@-]{1,256}$/u;
 const PREFIX_PATTERN = /^[A-Za-z0-9_.:@-]{0,256}$/u;

@@ -9,10 +9,13 @@ import { SESSION_COOKIE } from "@yoyou/access";
 import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { Visibility } from "../domain";
-import { startTestWorker, TEST_BASE_DOMAIN } from "../testing/worker-harness";
-import type { TestWorker } from "../testing/worker-harness";
-import { generateToken, generateTokenId, hashToken } from "../token";
+import type { Visibility } from "../domain.ts";
+import {
+  startTestWorker,
+  TEST_BASE_DOMAIN,
+} from "../testing/worker-harness.ts";
+import type { TestWorker } from "../testing/worker-harness.ts";
+import { generateToken, generateTokenId, hashToken } from "../token.ts";
 
 // 起動（バンドルと workerd の立ち上げ）に数秒かかる。
 const STARTUP_TIMEOUT = 60_000;

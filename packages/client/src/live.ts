@@ -9,10 +9,10 @@
  * - 満員（RoomFull / TooManyConnections のあと close 1013）は繋ぎ直さずに onError
  * - close() のあとは繋ぎ直さない
  */
-import { errorFromBody, YoyouError } from "./errors";
-import { isJsonObject, isString, isText, parseJson } from "./json";
-import type { JsonObject } from "./json";
-import type { SocketLike } from "./transport";
+import { errorFromBody, YoyouError } from "./errors.ts";
+import { isJsonObject, isString, isText, parseJson } from "./json.ts";
+import type { JsonObject } from "./json.ts";
+import type { SocketLike } from "./transport.ts";
 
 const PING = '{"type":"ping"}';
 const PING_INTERVAL_MS = 30_000;

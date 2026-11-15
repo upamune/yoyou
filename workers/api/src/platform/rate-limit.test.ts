@@ -6,8 +6,11 @@ import { SESSION_COOKIE } from "@yoyou/access";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { startTestWorker, TEST_BASE_DOMAIN } from "../testing/worker-harness";
-import type { TestWorker } from "../testing/worker-harness";
+import {
+  startTestWorker,
+  TEST_BASE_DOMAIN,
+} from "../testing/worker-harness.ts";
+import type { TestWorker } from "../testing/worker-harness.ts";
 import {
   checkPlatformRate,
   consume,
@@ -18,9 +21,9 @@ import {
   prune,
   RATE_WINDOW_MS,
   rulesFor,
-} from "./rate-limit";
-import type { RateCounter, RateLeases, RateRule } from "./rate-limit";
-import type { PlatformContext } from "./viewer";
+} from "./rate-limit.ts";
+import type { RateCounter, RateLeases, RateRule } from "./rate-limit.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 const STARTUP_TIMEOUT = 60_000;
 

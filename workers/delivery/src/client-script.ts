@@ -4,7 +4,10 @@
  * 中身はどのサイトでも同じなので D1 は引かない（サイトの有無や公開範囲を漏らさない）。
  * 共有キャッシュに置いてよく、短い max-age と ETag で配信 Worker の更新に追いつかせる。
  */
-import { CLIENT_SCRIPT, CLIENT_SCRIPT_ETAG } from "./client-script.generated";
+import {
+  CLIENT_SCRIPT,
+  CLIENT_SCRIPT_ETAG,
+} from "./client-script.generated.ts";
 
 const HEADERS = {
   "cache-control": "public, max-age=300",

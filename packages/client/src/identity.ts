@@ -1,6 +1,6 @@
 /** Identity（閲覧者の身元）と、ログイン・ログアウトの導線。 */
-import { jsonRequest } from "./transport";
-import type { Transport } from "./transport";
+import { jsonRequest } from "./transport.ts";
+import type { Transport } from "./transport.ts";
 
 /** 配信 Worker のログイン・ログアウトの入口（API の置き場所とは別で、常にサイト直下）。 */
 const LOGIN_PATH = "/_yoyou/login";

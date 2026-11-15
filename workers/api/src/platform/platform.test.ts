@@ -7,11 +7,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   collectingExecutionContext,
   countingD1,
-} from "../../../delivery/src/testing/counting";
-import { createApp } from "../app";
-import type { Visibility } from "../domain";
-import { startTestEnv } from "../testing/env";
-import type { TestEnv } from "../testing/env";
+} from "../../../delivery/src/testing/counting.ts";
+import { createApp } from "../app.ts";
+import type { Visibility } from "../domain.ts";
+import { startTestEnv } from "../testing/env.ts";
+import type { TestEnv } from "../testing/env.ts";
 
 const OWNER = "owner@example.test";
 const VIEWER = "viewer@example.test";

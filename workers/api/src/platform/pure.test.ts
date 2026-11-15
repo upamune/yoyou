@@ -1,17 +1,17 @@
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 
-import type { Visibility } from "../domain";
+import type { Visibility } from "../domain.ts";
 import {
   checkUploadLength,
   parseRange,
   sanitizeContentType,
   sanitizeFileName,
-} from "./files";
-import { buildQuery, MAX_PARAMS } from "./query";
-import { isCrossOriginWrite } from "./routes";
-import { canRead, siteFromHost } from "./viewer";
-import type { ViewerRole } from "./viewer";
+} from "./files.ts";
+import { buildQuery, MAX_PARAMS } from "./query.ts";
+import { isCrossOriginWrite } from "./routes.ts";
+import { canRead, siteFromHost } from "./viewer.ts";
+import type { ViewerRole } from "./viewer.ts";
 
 describe(siteFromHost, () => {
   it.each([

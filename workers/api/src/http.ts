@@ -2,8 +2,8 @@ import { Effect, Schema } from "effect";
 import { flow } from "effect/Function";
 import type { Context, Env } from "hono";
 
-import { BadRequest, toErrorResponse } from "./errors";
-import type { AppError, ErrorResponse } from "./errors";
+import { BadRequest, toErrorResponse } from "./errors.ts";
+import type { AppError, ErrorResponse } from "./errors.ts";
 
 /** Schema の検証エラーを 400 に寄せる。 */
 export const decode = <S extends Schema.Decoder<unknown>>(schema: S) =>

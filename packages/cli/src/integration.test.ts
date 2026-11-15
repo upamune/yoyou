@@ -20,13 +20,13 @@ import { Effect, Schema } from "effect";
 import { McpTest } from "effect/ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { makeClient } from "./api";
-import { main } from "./cli";
-import type { Io } from "./cli";
-import { clientFromEnv, PROTOCOLS, registrations } from "./mcp";
-import type { ToolDeps } from "./mcp";
-import { LOCAL_BASE_DOMAIN, startLocalApi } from "./testing/local-api";
-import type { LocalApi } from "./testing/local-api";
+import { makeClient } from "./api.ts";
+import { main } from "./cli.ts";
+import type { Io } from "./cli.ts";
+import { clientFromEnv, PROTOCOLS, registrations } from "./mcp.ts";
+import type { ToolDeps } from "./mcp.ts";
+import { LOCAL_BASE_DOMAIN, startLocalApi } from "./testing/local-api.ts";
+import type { LocalApi } from "./testing/local-api.ts";
 
 // 起動（バンドルと workerd の立ち上げ）に数秒かかる。
 const STARTUP_TIMEOUT = 60_000;

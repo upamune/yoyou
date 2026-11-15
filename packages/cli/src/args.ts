@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 
 import { Effect } from "effect";
 
-import { UsageError } from "./errors";
+import { UsageError } from "./errors.ts";
 
 const OPTIONS = {
   activate: { default: true, type: "boolean" },

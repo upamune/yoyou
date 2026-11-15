@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { Scope, TokenKind } from "./domain";
+import type { Scope, TokenKind } from "./domain.ts";
 
 /** 認証済みのトークン主体。 */
 export interface Principal {

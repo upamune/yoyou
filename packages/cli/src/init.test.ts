@@ -5,7 +5,7 @@ import path from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { initProject, MCP_SERVER_ENTRY } from "./init";
+import { initProject, MCP_SERVER_ENTRY } from "./init.ts";
 
 const SKILL = path.join(".claude", "skills", "yoyou", "SKILL.md");
 const CLIENT = path.join(".claude", "skills", "yoyou", "client.md");

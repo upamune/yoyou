@@ -8,8 +8,8 @@ import {
   siteDetailText,
   sitesTable,
   tokensTable,
-} from "./views";
-import type { SiteDetail } from "./views";
+} from "./views.ts";
+import type { SiteDetail } from "./views.ts";
 
 const detail: SiteDetail = {
   createdAt: "2026-01-01T00:00:00Z",

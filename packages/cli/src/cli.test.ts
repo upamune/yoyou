@@ -1,8 +1,8 @@
 import { Effect } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AdminAction } from "./admin-commands";
-import { parseCommand } from "./cli";
+import type { AdminAction } from "./admin-commands.ts";
+import { parseCommand } from "./cli.ts";
 
 const parse = async (argv: readonly string[]) =>
   await Effect.runPromise(parseCommand(argv));

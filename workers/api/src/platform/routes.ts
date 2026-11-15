@@ -11,7 +11,7 @@ import { Effect, Schema } from "effect";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { BadRequest, Forbidden } from "../errors";
+import { BadRequest, Forbidden } from "../errors.ts";
 import {
   decode,
   errorResponse,
@@ -20,8 +20,8 @@ import {
   readOptionalBody,
   respond,
   respondRaw,
-} from "../http";
-import type { Bindings } from "../sites";
+} from "../http.ts";
+import type { Bindings } from "../sites.ts";
 import {
   chat,
   checkChatLength,
@@ -29,7 +29,7 @@ import {
   generateImage,
   parseChat,
   parseImage,
-} from "./ai";
+} from "./ai.ts";
 import {
   CollectionName,
   createDocument,
@@ -41,7 +41,7 @@ import {
   patchDocument,
   queryDocuments,
   setDocument,
-} from "./documents";
+} from "./documents.ts";
 import {
   checkUploadLength,
   deleteFile,
@@ -50,22 +50,26 @@ import {
   pickUpload,
   serveFile,
   uploadFile,
-} from "./files";
-import { getIdentity, ProfileBody, putProfile } from "./identity";
-import type { Fetcher } from "./ollama";
-import { ListParams, QueryBody } from "./query";
-import { checkPlatformRate, limitedApiOf, makeRateLeases } from "./rate-limit";
-import type { RateLeases } from "./rate-limit";
+} from "./files.ts";
+import { getIdentity, ProfileBody, putProfile } from "./identity.ts";
+import type { Fetcher } from "./ollama.ts";
+import { ListParams, QueryBody } from "./query.ts";
+import {
+  checkPlatformRate,
+  limitedApiOf,
+  makeRateLeases,
+} from "./rate-limit.ts";
+import type { RateLeases } from "./rate-limit.ts";
 import {
   connectRoom,
   isWebSocketUpgrade,
   publishDbEvent,
   RoomName,
-} from "./realtime";
-import type { DbNotice } from "./realtime";
-import { SubscriptionFilter } from "./room-protocol";
-import { requireWrite, resolveAccess } from "./viewer";
-import type { PlatformContext } from "./viewer";
+} from "./realtime.ts";
+import type { DbNotice } from "./realtime.ts";
+import { SubscriptionFilter } from "./room-protocol.ts";
+import { requireWrite, resolveAccess } from "./viewer.ts";
+import type { PlatformContext } from "./viewer.ts";
 import {
   deleteEntry,
   getEntry,
@@ -75,7 +79,7 @@ import {
   putEntry,
   WarehouseKey,
   WarehouseListParams,
-} from "./warehouse";
+} from "./warehouse.ts";
 
 export const PLATFORM_BASE = "/_yoyou/api";
 

@@ -12,7 +12,7 @@ import {
 } from "@yoyou/access/testing";
 import { unstable_startWorker } from "wrangler";
 
-import { migrationStatements } from "./env";
+import { migrationStatements } from "./env.ts";
 
 const API_DIR = path.resolve(import.meta.dirname, "../..");
 

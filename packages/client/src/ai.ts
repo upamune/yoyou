@@ -1,11 +1,11 @@
 /** AI（チャット補完・ストリーム・画像生成）。キーと使えるモデル（許可リスト）はプラットフォームが決める。 */
-import { badResponse, errorFromBody, YoyouError } from "./errors";
-import { isJsonObject, isString, parseJson, trusted } from "./json";
-import type { JsonObject } from "./json";
-import { readEvents } from "./sse";
-import type { SseEvent } from "./sse";
-import { jsonRequest } from "./transport";
-import type { Transport } from "./transport";
+import { badResponse, errorFromBody, YoyouError } from "./errors.ts";
+import { isJsonObject, isString, parseJson, trusted } from "./json.ts";
+import type { JsonObject } from "./json.ts";
+import { readEvents } from "./sse.ts";
+import type { SseEvent } from "./sse.ts";
+import { jsonRequest } from "./transport.ts";
+import type { Transport } from "./transport.ts";
 
 export interface ChatMessage {
   readonly role: "assistant" | "system" | "user";

@@ -12,11 +12,11 @@ import type { KeyStore } from "@yoyou/access";
 import { Effect, Option, Schema } from "effect";
 import { flow } from "effect/Function";
 
-import { SiteName, VisibilitySchema } from "../domain";
-import type { Visibility } from "../domain";
-import { NotFound, StorageError, Unauthorized } from "../errors";
-import { batch } from "../repo";
-import type { Bindings } from "../sites";
+import { SiteName, VisibilitySchema } from "../domain.ts";
+import type { Visibility } from "../domain.ts";
+import { NotFound, StorageError, Unauthorized } from "../errors.ts";
+import { batch } from "../repo.ts";
+import type { Bindings } from "../sites.ts";
 
 /** サイトに対する閲覧者の立場。null は所有者でも招待されてもいない（匿名を含む）。 */
 export type ViewerRole = "editor" | "owner" | "viewer";

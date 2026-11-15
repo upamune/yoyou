@@ -30,13 +30,13 @@ import {
   rejectPayload,
   takeToken,
   wantsNotice,
-} from "../platform/room-protocol";
+} from "../platform/room-protocol.ts";
 import type {
   AttachmentValue,
   Bucket,
   Delivery,
-} from "../platform/room-protocol";
-import { ATTACHMENT_HEADER } from "./shared";
+} from "../platform/room-protocol.ts";
+import { ATTACHMENT_HEADER } from "./shared.ts";
 
 /** 閉じる。すでに閉じていれば何もしない。 */
 const closeQuietly = (ws: WebSocket, code: number, reason: string): void => {
