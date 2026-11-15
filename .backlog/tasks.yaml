@@ -815,3 +815,109 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T13:44:41.724Z
     updated_at: 2026-11-15T14:03:34.331Z
+  - id: task_028
+    title: "共有: パス単位の招待（パス規則に紐づく viewer / editor）を管理 API・配信 Worker の ACL・CLI に追加"
+    description: 招待をサイト単位に加えてパス規則単位でも持てるようにする。ファイルに当たる招待（サイト招待＋当たるパス規則の招待）のうち強いロールで判定し、既存のサイト招待の意味は変えない。管理
+      WebUI の土台
+    source_links: []
+    status: done
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - PUT/GET/DELETE /v1/sites/:site/invitations で path を指定でき、パス規則が無ければ 404
+      - パス規則を外すとその招待も消える
+      - 配信 Worker はパス招待をそのパス配下だけに効かせ、D1 1 往復を保つ
+      - CLI invites に --path、MCP の invite / uninvite に path
+      - API.md / DELIVERY.md / CLI.md / スキル文書を更新
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T14:18:21.691Z
+    updated_at: 2026-11-15T15:07:05.487Z
+  - id: task_029
+    title: "共有: 招待リンク（推測できないトークン・role・期限・回数上限・失効）と配信 Worker の参加フロー
+      /_yoyou/join/<token>"
+    description: サイトまたはパスへの招待リンクを発行・一覧・失効できるようにし、Access
+      ログイン済みの訪問者を招待リストへ自動で加えて対象へ戻す。トークンはハッシュで照合し、発行・参加・失効を監査に残す
+    source_links: []
+    status: done
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - POST/GET/DELETE /v1/sites/:site/invite-links（share ＋ 名前空間）
+      - トークンは SHA-256 で保存し平文は発行応答だけ
+      - 参加は未ログインなら Access のログインへ誘導して同じフローに戻る
+      - 期限切れ・回数超過・失効済み・対象消失・不明でそれぞれ分かるエラー
+      - 使用回数の消費・招待の追加・監査は 1 トランザクション
+      - CLI links create/list/revoke と MCP ツール
+      - docs と スキル文書を更新
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T14:18:22.670Z
+    updated_at: 2026-11-15T15:07:06.425Z
+  - id: task_030
+    title: "管理 API: Access JWT から短命の管理トークンを得る交換エンドポイント（POST /v1/session）"
+    description: 管理 WebUI の土台。Cf-Access-Jwt-Assertion を検証して 15 分の Bearer
+      トークンを返す。admin 相当かは ADMIN_EMAILS で判定。既存の Bearer 認証と併用し、交換と利用を監査に残す
+    source_links: []
+    status: done
+    priority: P1
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - ADMIN_ACCESS_AUD が無ければ 503、JWT が無い・不正なら 401
+      - ADMIN_EMAILS のメールは admin、それ以外は deploy ＋ @invited
+      - 得たトークンは既存の /v1/* でそのまま使え、15 分（JWT の期限が先ならそれ）で切れる
+      - 交換（session.issue）と失効（session.revoke）を監査に残し、利用は token_id = ses_… で監査に残る
+      - GET /v1/tokens は既定で API トークンだけ
+      - SETUP.md / API.md を更新
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T14:18:23.618Z
+    updated_at: 2026-11-15T15:07:07.318Z

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   effectiveVisibility,
+  invitedRole,
   isOwner,
   previewVisibility,
   roleCanView,
+  strongerRole,
 } from "./acl";
-import type { PathRule } from "./acl";
+import type { PathInvitation, PathRule } from "./acl";
 
 describe(effectiveVisibility, () => {
   const rules: PathRule[] = [
@@ -83,5 +85,47 @@ describe(isOwner, () => {
     expect(isOwner("Owner@Example.test", "owner@example.test")).toBeTruthy();
     expect(isOwner(null, "owner@example.test")).toBeFalsy();
     expect(isOwner("owner@example.test", "other@example.test")).toBeFalsy();
+  });
+});
+
+describe(strongerRole, () => {
+  it("editor ＞ viewer ＞ なし", () => {
+    expect(strongerRole(null, null)).toBeNull();
+    expect(strongerRole(null, "viewer")).toBe("viewer");
+    expect(strongerRole("viewer", null)).toBe("viewer");
+    expect(strongerRole("viewer", "editor")).toBe("editor");
+    expect(strongerRole("editor", "viewer")).toBe("editor");
+  });
+});
+
+describe(invitedRole, () => {
+  const paths: PathInvitation[] = [
+    { pathPrefix: "/docs/", role: "viewer" },
+    { pathPrefix: "/docs/secret/", role: "editor" },
+    { pathPrefix: "/admin", role: "editor" },
+  ];
+
+  it("当たるパス招待が無ければサイト単位の招待のまま", () => {
+    expect(invitedRole(null, paths, "/index.html")).toBeNull();
+    expect(invitedRole("viewer", paths, "/index.html")).toBe("viewer");
+  });
+
+  it("パス招待はそのパス配下だけに効く（/admin は /administrator.html に当たらない）", () => {
+    expect(invitedRole(null, paths, "/docs/a.html")).toBe("viewer");
+    expect(invitedRole(null, paths, "/admin/x.html")).toBe("editor");
+    expect(invitedRole(null, paths, "/admin")).toBe("editor");
+    expect(invitedRole(null, paths, "/administrator.html")).toBeNull();
+  });
+
+  it("当たる招待（親のパスを含む）とサイト単位の招待のうち強いもの", () => {
+    expect(invitedRole(null, paths, "/docs/secret/a.html")).toBe("editor");
+    expect(invitedRole("editor", paths, "/docs/a.html")).toBe("editor");
+    expect(
+      invitedRole(
+        null,
+        [{ pathPrefix: "/docs/", role: "editor" }],
+        "/docs/secret/a.html"
+      )
+    ).toBe("editor");
   });
 });

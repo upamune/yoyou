@@ -19,9 +19,23 @@ export interface ActionMap {
     readonly site: string;
     readonly email: string;
     readonly role: typeof Role.Type;
+    readonly path: string | undefined;
   };
   readonly "invites.list": { readonly site: string };
-  readonly "invites.remove": { readonly site: string; readonly email: string };
+  readonly "invites.remove": {
+    readonly site: string;
+    readonly email: string;
+    readonly path: string | undefined;
+  };
+  readonly "links.create": {
+    readonly site: string;
+    readonly role: typeof Role.Type;
+    readonly path: string | undefined;
+    readonly expiresAt: string | undefined;
+    readonly maxUses: number | undefined;
+  };
+  readonly "links.list": { readonly site: string };
+  readonly "links.revoke": { readonly site: string; readonly id: string };
   readonly rollback: {
     readonly site: string;
     readonly revision: number | undefined;
@@ -91,6 +105,10 @@ const visibilityArg = (raw: string | undefined) =>
 
 const roleArg = (raw: string | undefined) =>
   enumArg(Role, "ロール", "viewer / editor", raw);
+
+/** --role（省略で viewer）。 */
+const roleOrViewer = (raw: string | undefined) =>
+  raw === undefined ? Effect.succeed("viewer" as const) : roleArg(raw);
 
 const scopeArgs = (raw: readonly string[] | undefined) =>
   raw === undefined || raw.length === 0
@@ -180,6 +198,43 @@ const nonEmptyArg = (
     ? Effect.fail(usageError(`${label} が空です`))
     : Effect.succeed(raw);
 
+const RELATIVE_EXPIRES = /^(?<amount>[1-9][0-9]*)(?<unit>[dh])$/u;
+const MS_PER_DAY = 86_400_000;
+const MS_PER_HOUR = 3_600_000;
+
+/** `--expires`: ISO 8601 の日時か、相対（7d / 24h）。相対はここで ISO に直す。 */
+const expiresArg = (raw: string) => {
+  const relative = RELATIVE_EXPIRES.exec(raw)?.groups;
+
+  if (relative !== undefined) {
+    const factor = relative.unit === "h" ? MS_PER_HOUR : MS_PER_DAY;
+
+    return Effect.sync(() =>
+      new Date(Date.now() + Number(relative.amount) * factor).toISOString()
+    );
+  }
+
+  return Number.isNaN(Date.parse(raw))
+    ? Effect.fail(
+        usageError(
+          `--expires は ISO 8601 の日時か 7d / 24h の形です（例: 2027-01-01T00:00:00Z）: ${raw}`
+        )
+      )
+    : Effect.succeed(raw);
+};
+
+const LINK_ID_PATTERN = /^lnk_[0-9a-f]{16}$/u;
+const MAX_USES_MAX = 1000;
+
+const linkIdArg = (raw: string | undefined) =>
+  raw !== undefined && LINK_ID_PATTERN.test(raw)
+    ? Effect.succeed(raw)
+    : Effect.fail(
+        usageError(
+          `招待リンクの ID は lnk_ と 16 桁の英数字（hex）です: ${raw ?? "(未指定)"}`
+        )
+      );
+
 const COMMON = ["api", "json"] as const;
 
 /** `yoyou <group> <sub>` の仕様。キーは "sites show" のように空白でつなぐ。 */
@@ -196,14 +251,12 @@ const SPECS = {
     max: 0,
   },
   "invites add": {
-    allowed: [...COMMON, "role"],
+    allowed: [...COMMON, "role", "path"],
     build: ([site, email], values) =>
       Effect.all({
         email: emailArg("メールアドレス", email),
-        role:
-          values.role === undefined
-            ? Effect.succeed("viewer" as const)
-            : roleArg(values.role),
+        path: optional(values.path, pathArg),
+        role: roleOrViewer(values.role),
         site: siteArg(site),
       }).pipe(
         Effect.map((rest) => ({ ...rest, kind: "invites.add" }) as const)
@@ -221,13 +274,49 @@ const SPECS = {
     min: 1,
   },
   "invites remove": {
-    allowed: COMMON,
-    build: ([site, email]) =>
+    allowed: [...COMMON, "path"],
+    build: ([site, email], values) =>
       Effect.all({
         email: emailArg("メールアドレス", email),
+        path: optional(values.path, pathArg),
         site: siteArg(site),
       }).pipe(
         Effect.map((rest) => ({ ...rest, kind: "invites.remove" }) as const)
+      ),
+    max: 2,
+    min: 2,
+  },
+  "links create": {
+    allowed: [...COMMON, "role", "path", "expires", "max-uses"],
+    build: ([site], values) =>
+      Effect.all({
+        expiresAt: optional(values.expires, expiresArg),
+        maxUses: optional(values["max-uses"], (raw) =>
+          integerArg("--max-uses", raw, MAX_USES_MAX)
+        ),
+        path: optional(values.path, pathArg),
+        role: roleOrViewer(values.role),
+        site: siteArg(site),
+      }).pipe(
+        Effect.map((rest) => ({ ...rest, kind: "links.create" }) as const)
+      ),
+    max: 1,
+    min: 1,
+  },
+  "links list": {
+    allowed: COMMON,
+    build: ([site]) =>
+      siteArg(site).pipe(
+        Effect.map((name) => ({ kind: "links.list", site: name }) as const)
+      ),
+    max: 1,
+    min: 1,
+  },
+  "links revoke": {
+    allowed: COMMON,
+    build: ([site, id]) =>
+      Effect.all({ id: linkIdArg(id), site: siteArg(site) }).pipe(
+        Effect.map((rest) => ({ ...rest, kind: "links.revoke" }) as const)
       ),
     max: 2,
     min: 2,
@@ -348,6 +437,7 @@ const SPEC_TABLE = new Map<string, Spec<AdminAction>>(Object.entries(SPECS));
 /** サブコマンドを持つコマンドと、その選択肢。 */
 const SUBCOMMANDS = {
   invites: ["list", "add", "remove"],
+  links: ["create", "list", "revoke"],
   sites: ["list", "show", "create", "delete"],
   tokens: ["list", "issue", "revoke"],
   visibility: ["set", "clear"],

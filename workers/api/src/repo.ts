@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { Role, Visibility } from "./domain";
+import type { Role, TokenKind, Visibility } from "./domain";
 import { StorageError } from "./errors";
 
 /** D1 の呼び出しを Effect に包む。失敗は StorageError に寄せる。 */
@@ -44,11 +44,14 @@ export interface TokenRow {
   readonly expiresAt: string | null;
   readonly lastUsedAt: string | null;
   readonly revokedAt: string | null;
+  readonly kind: TokenKind;
 }
 
 export interface InvitationRow {
   readonly email: string;
   readonly role: Role;
+  /** パス単位の招待ならパス規則のパス、サイト単位なら null。 */
+  readonly path: string | null;
   readonly createdAt: string;
 }
 
@@ -86,7 +89,7 @@ const REVISION_COLUMNS = `number, status, file_count AS fileCount,
 
 const TOKEN_COLUMNS = `id, name, owner_email AS ownerEmail, namespaces, scopes,
   created_at AS createdAt, expires_at AS expiresAt,
-  last_used_at AS lastUsedAt, revoked_at AS revokedAt`;
+  last_used_at AS lastUsedAt, revoked_at AS revokedAt, kind`;
 
 /** サイト単位の一覧クエリ（? にサイト名を 1 つだけ束縛する）。 */
 const allBySite = <Row>(
@@ -187,6 +190,8 @@ export interface NewToken {
   readonly scopes: readonly string[];
   readonly createdAt: string;
   readonly expiresAt: string | null;
+  /** 省略時は api（管理者が発行する従来のトークン）。 */
+  readonly kind?: TokenKind;
 }
 
 export const insertTokenStatement = (
@@ -196,8 +201,8 @@ export const insertTokenStatement = (
   db
     .prepare(
       `INSERT INTO tokens
-         (id, name, token_hash, owner_email, namespaces, scopes, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, name, token_hash, owner_email, namespaces, scopes, created_at, expires_at, kind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       token.id,
@@ -207,17 +212,30 @@ export const insertTokenStatement = (
       JSON.stringify(token.namespaces),
       JSON.stringify(token.scopes),
       token.createdAt,
-      token.expiresAt
+      token.expiresAt,
+      token.kind ?? "api"
     );
 
-export const listTokens = (db: D1Database) =>
+export const listTokens = (db: D1Database, kind: TokenKind) =>
   d1(
     "tokens.list",
     async () =>
       await db
-        .prepare(`SELECT ${TOKEN_COLUMNS} FROM tokens ORDER BY created_at`)
+        .prepare(
+          `SELECT ${TOKEN_COLUMNS} FROM tokens WHERE kind = ? ORDER BY created_at`
+        )
+        .bind(kind)
         .all<TokenRow>()
   ).pipe(Effect.map((result) => result.results));
+
+/** 期限を before より前に過ぎた管理セッションの行を消す（交換のたびに片付ける。監査ログは残る）。 */
+export const deleteStaleSessionsStatement = (
+  db: D1Database,
+  before: string
+): D1PreparedStatement =>
+  db
+    .prepare("DELETE FROM tokens WHERE kind = 'session' AND expires_at < ?")
+    .bind(before);
 
 export const findTokenById = (db: D1Database, id: string) =>
   d1(
@@ -501,12 +519,18 @@ export const listEditableSiteNames = (db: D1Database, email: string) =>
         .all<{ site: string }>()
   ).pipe(Effect.map((result) => result.results.map((row) => row.site)));
 
+/** サイト単位とパス単位の招待をまとめて（サイト単位が先、パス・メールアドレス順）。 */
 export const listInvitations = (db: D1Database, site: string) =>
   allBySite<InvitationRow>(
     db,
     "invitations.list",
-    `SELECT email, role, created_at AS createdAt
-           FROM site_invitations WHERE site = ? ORDER BY email`,
+    `SELECT * FROM (
+       SELECT email, role, NULL AS path, created_at AS createdAt
+         FROM site_invitations WHERE site = ?1
+       UNION ALL
+       SELECT email, role, path_prefix AS path, created_at AS createdAt
+         FROM site_path_invitations WHERE site = ?1
+     ) ORDER BY path IS NOT NULL, path, email`,
     site
   );
 
@@ -533,7 +557,68 @@ export const deleteInvitationStatement = (
     .prepare("DELETE FROM site_invitations WHERE site = ? AND email = ?")
     .bind(site, email);
 
+/**
+ * パス単位の招待を入れる（既にあればロールを変える）。パス規則が無ければ何もしない
+ * （meta.changes が 0。確かめてから入れるまでの間に規則が外されても外部キーの違反にしない）。
+ */
+export const upsertPathInvitationStatement = (
+  db: D1Database,
+  site: string,
+  invitation: {
+    readonly path: string;
+    readonly email: string;
+    readonly role: Role;
+  },
+  at: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO site_path_invitations (site, path_prefix, email, role, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5
+        WHERE EXISTS (SELECT 1 FROM site_path_rules WHERE site = ?1 AND path_prefix = ?2)
+       ON CONFLICT (site, path_prefix, email) DO UPDATE SET role = excluded.role`
+    )
+    .bind(site, invitation.path, invitation.email, invitation.role, at);
+
+export const deletePathInvitationStatement = (
+  db: D1Database,
+  site: string,
+  path: string,
+  email: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      "DELETE FROM site_path_invitations WHERE site = ? AND path_prefix = ? AND email = ?"
+    )
+    .bind(site, path, email);
+
+/** パス規則を外すときに、その規則の招待も消す（規則を消す文より先に流す）。 */
+export const deletePathInvitationsOfRuleStatement = (
+  db: D1Database,
+  site: string,
+  path: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      "DELETE FROM site_path_invitations WHERE site = ? AND path_prefix = ?"
+    )
+    .bind(site, path);
+
 // --- path rules ----------------------------------------------------------
+
+/** パス規則（完全一致）。無ければ null。created_at は規則の代（招待リンクが対象の消失を見分けるのに使う）。 */
+export const findPathRule = (db: D1Database, site: string, path: string) =>
+  d1(
+    "pathRules.find",
+    async () =>
+      await db
+        .prepare(
+          `SELECT path_prefix AS pathPrefix, visibility, created_at AS createdAt
+             FROM site_path_rules WHERE site = ? AND path_prefix = ?`
+        )
+        .bind(site, path)
+        .first<PathRuleRow>()
+  );
 
 export const listPathRules = (db: D1Database, site: string) =>
   allBySite<PathRuleRow>(
@@ -603,6 +688,7 @@ const SITE_CHILD_TABLES = [
   "site_files",
   "profiles",
   "site_invitations",
+  "site_path_invitations",
   "site_path_rules",
   "revisions",
 ] as const;

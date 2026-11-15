@@ -59,12 +59,22 @@ Usage:
       --path <prefix>         指定すると、そのパス以下だけの規則（例: /private/）
   yoyou visibility clear <site> --path <prefix>
                               パス規則を外す
-  yoyou invites list <site>   招待の一覧
+  yoyou invites list <site>   招待の一覧（パスごとの招待も含む）
   yoyou invites add <site> <email>
                               招待する（既にあればロールを変える）
       --role <r>              viewer / editor（既定 viewer）
+      --path <prefix>         指定すると、そのパス規則の配下だけの招待（規則が先に要る。例: /private/）
   yoyou invites remove <site> <email>
                               招待を外す
+      --path <prefix>         パス単位の招待を外す
+  yoyou links create <site>   招待リンクを作る（URL は標準出力に 1 行だけ。再表示できない）
+      --role <r>              viewer / editor（既定 viewer）
+      --path <prefix>         指定すると、そのパス規則の配下だけに入れるリンク
+      --expires <期限>        ISO 8601 か 7d / 24h（既定 7 日、最長 90 日）
+      --max-uses <n>          使える回数（1〜1000、既定 1）
+  yoyou links list <site>     招待リンクの一覧
+  yoyou links revoke <site> <id>
+                              招待リンクを失効させる
 
   トークンと監査ログ（admin）
   yoyou tokens list           トークンの一覧

@@ -1020,12 +1020,12 @@ describe("yoyou-delivery", () => {
       expect(d1.counts.sql.join("\n")).not.toContain("FROM revisions");
     });
 
-    it("invited の表示は招待の照会も同じ batch に入れて D1 1 往復", async () => {
+    it("invited の表示は招待の照会（サイト単位・パス単位）も同じ batch に入れて D1 1 往復", async () => {
       await seedLunch("invited");
       const { d1, env } = counted();
 
       await expect(textOf("/", { as: VIEWER, env })).resolves.toBe("v2");
-      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 3 });
+      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 4 });
     });
 
     it("プレビューも D1 1 往復（リビジョンの状態と招待を同じ batch で）", async () => {
@@ -1033,7 +1033,7 @@ describe("yoyou-delivery", () => {
       const { d1, env } = counted();
 
       await expect(textOf("/rev/1/", { as: VIEWER, env })).resolves.toBe("v1");
-      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 4 });
+      expect(d1.counts).toMatchObject({ roundTrips: 1, statements: 5 });
     });
 
     it("先に引いた招待は、検証したメールアドレスと一致したときだけ使う", async () => {

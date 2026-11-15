@@ -128,6 +128,39 @@ describe(parseSetupEnv, () => {
     expect(settings.warnings.join("\n")).toContain("Universal SSL");
   });
 
+  it("ADMIN_ACCESS_AUD が ACCESS_AUD と重なっていたら設定エラー", async () => {
+    const exit = await parse({
+      ...ENV,
+      ADMIN_ACCESS_AUD: "other, aud-tag",
+      ADMIN_EMAILS: "a@example.test",
+    });
+
+    expect(exit).toStrictEqual(
+      Exit.fail(
+        new SetupError({
+          message:
+            "ADMIN_ACCESS_AUD が ACCESS_AUD と重なっている（管理セッションには、サイトのログイン用とは別の Access アプリを使う。docs/SETUP.md の手順 8）",
+        })
+      )
+    );
+  });
+
+  it("管理セッションを有効にして ADMIN_EMAILS が空なら、admin がいない旨を警告する", async () => {
+    const withoutAdmins = await settingsOf({
+      ...ENV,
+      ADMIN_ACCESS_AUD: "admin-aud",
+    });
+
+    const withAdmins = await settingsOf({
+      ...ENV,
+      ADMIN_ACCESS_AUD: "admin-aud",
+      ADMIN_EMAILS: "a@example.test",
+    });
+
+    expect(withoutAdmins.warnings.join("\n")).toContain("ADMIN_EMAILS が空");
+    expect(withAdmins.warnings).toStrictEqual([]);
+  });
+
   it("Ollama のモデルを設定したら、キーを Secret で入れる旨を警告する（キーは読まない）", async () => {
     const withOllama = await settingsOf({
       ...ENV,
@@ -217,6 +250,21 @@ describe(buildLocalConfigs, () => {
       OLLAMA_MODELS: "gpt-oss:20b",
     });
     expect(delivery.vars).not.toHaveProperty("OLLAMA_MODEL");
+  });
+
+  it("管理セッションの設定（ADMIN_ACCESS_AUD / ADMIN_EMAILS）は API Worker にだけ渡す", async () => {
+    const { api, delivery } = await build(BASE, {
+      ...ENV,
+      ADMIN_ACCESS_AUD: "admin-aud",
+      ADMIN_EMAILS: "a@example.test,b@example.test",
+    });
+
+    expect(api.vars).toMatchObject({
+      ADMIN_ACCESS_AUD: "admin-aud",
+      ADMIN_EMAILS: "a@example.test,b@example.test",
+    });
+    expect(delivery.vars).not.toHaveProperty("ADMIN_ACCESS_AUD");
+    expect(delivery.vars).not.toHaveProperty("ADMIN_EMAILS");
   });
 
   it("回数の上限は指定したものだけ API Worker に上書きし、空は既定値のまま、0 は数えない", async () => {

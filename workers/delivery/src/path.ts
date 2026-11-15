@@ -91,7 +91,9 @@ export type Route =
   /** /_yoyou/logout（このホストの Cookie を消して Access からもログアウトする）。 */
   | { readonly kind: "logout" }
   /** /_yoyou/client.js（同梱クライアント。どのサイトでも同じ中身）。 */
-  | { readonly kind: "client" };
+  | { readonly kind: "client" }
+  /** /_yoyou/join/<token>（招待リンクの参加。token は形を確かめる前の生の値）。 */
+  | { readonly kind: "join"; readonly token: string };
 
 const parsePreview = (rest: readonly string[]): Route | null => {
   const [revision, ...inner] = rest;
@@ -114,8 +116,18 @@ const SYSTEM_ROUTES: ReadonlyMap<string, Route> = new Map([
   ["logout", { kind: "logout" }],
 ]);
 
-const parseSystem = (rest: readonly string[]): Route | null =>
-  rest.length === 1 ? (SYSTEM_ROUTES.get(rest[0] ?? "") ?? null) : null;
+/** /_yoyou/join/<token> の join。 */
+const JOIN_SEGMENT = "join";
+
+const parseSystem = (rest: readonly string[]): Route | null => {
+  const [name, token, ...extra] = rest;
+
+  if (name === JOIN_SEGMENT && token !== undefined && extra.length === 0) {
+    return token === "" ? null : { kind: "join", token };
+  }
+
+  return rest.length === 1 ? (SYSTEM_ROUTES.get(name ?? "") ?? null) : null;
+};
 
 /**
  * pathname を経路に振り分ける。デコードできないもの、予約済みディレクトリの
@@ -154,6 +166,10 @@ export const objectKey = (
 ): string => `sites/${site}/revisions/${revision}${filePath}`;
 
 export const LOGIN_PATH = `/${SYSTEM_DIRECTORY}/login`;
+
+/** 招待リンクの参加の経路（管理 API が発行する URL は <サイト>/_yoyou/join/<token>）。 */
+export const joinPath = (token: string): string =>
+  `/${SYSTEM_DIRECTORY}/${JOIN_SEGMENT}/${token}`;
 
 /** Access のアプリケーションを掛けるパス（ログインの入口から state を付けて送る）。 */
 export const AUTH_PATH = `/${SYSTEM_DIRECTORY}/auth`;

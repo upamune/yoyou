@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { Scope } from "./domain";
+import type { Scope, TokenKind } from "./domain";
 
 /** 認証済みのトークン主体。 */
 export interface Principal {
@@ -10,6 +10,8 @@ export interface Principal {
   readonly ownerEmail: string | null;
   readonly namespaces: readonly string[];
   readonly scopes: readonly Scope[];
+  /** api: 管理者が発行したトークン。session: POST /v1/session で得た短命の管理トークン。 */
+  readonly kind: TokenKind;
 }
 
 const TOKEN_PREFIX = "yoyou_";
@@ -27,12 +29,19 @@ const toBase64Url = (bytes: Uint8Array): string =>
 const randomBytes = (length: number): Uint8Array =>
   crypto.getRandomValues(new Uint8Array(length));
 
+/** 推測できない乱数の文字列（32 バイトを base64url で 43 文字）。招待リンクのトークンにも使う。 */
+export const generateSecret = (): string =>
+  toBase64Url(randomBytes(TOKEN_BYTES));
+
 /** 平文トークン。発行時に一度だけ返し、保存しない。 */
-export const generateToken = (): string =>
-  `${TOKEN_PREFIX}${toBase64Url(randomBytes(TOKEN_BYTES))}`;
+export const generateToken = (): string => `${TOKEN_PREFIX}${generateSecret()}`;
+
+/** 公開 ID（<prefix>_ と 16 桁の hex）。トークンは tok、管理セッションは ses、招待リンクは lnk。 */
+export const generatePublicId = (prefix: "lnk" | "ses" | "tok"): string =>
+  `${prefix}_${toHex(randomBytes(8))}`;
 
 /** トークンの公開 ID（一覧・監査ログ・失効に使う）。 */
-export const generateTokenId = (): string => `tok_${toHex(randomBytes(8))}`;
+export const generateTokenId = (): string => generatePublicId("tok");
 
 /** D1 に保存するトークンのハッシュ（SHA-256 hex）。 */
 export const hashToken = (token: string): Effect.Effect<string> =>

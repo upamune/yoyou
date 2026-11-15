@@ -72,6 +72,8 @@ const RATE_LIMIT_KEYS = [
 const SetupEnv = Schema.Struct({
   ACCESS_AUD: Schema.optionalKey(Schema.String),
   ACCESS_TEAM_DOMAIN: Schema.optionalKey(Schema.String),
+  ADMIN_ACCESS_AUD: Schema.optionalKey(Schema.String),
+  ADMIN_EMAILS: Schema.optionalKey(Schema.String),
   AI_GATEWAY_CACHE_TTL: Schema.optionalKey(Schema.String),
   AI_GATEWAY_ID: Schema.optionalKey(Schema.String),
   AI_IMAGE_MODEL: Schema.optionalKey(Schema.String),
@@ -97,6 +99,8 @@ type SetupValues = typeof SetupEnv.Type;
 const KEYS = [
   "ACCESS_AUD",
   "ACCESS_TEAM_DOMAIN",
+  "ADMIN_ACCESS_AUD",
+  "ADMIN_EMAILS",
   "AI_GATEWAY_CACHE_TTL",
   "AI_GATEWAY_ID",
   "AI_IMAGE_MODEL",
@@ -161,6 +165,22 @@ const zoneOf = (env: SetupValues): string => env.ZONE_NAME ?? env.BASE_DOMAIN;
 const hasAccess = (env: SetupValues): boolean =>
   (env.ACCESS_TEAM_DOMAIN ?? "") !== "" && (env.ACCESS_AUD ?? "") !== "";
 
+const audienceList = (raw: string | undefined): readonly string[] =>
+  (raw ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+
+/** 管理用とサイトのログイン用の AUD に共通のものがあるか（API Worker の session.ts でも同じ判定で 503 にする）。 */
+const sharesAudience = (
+  admin: string | undefined,
+  site: string | undefined
+): boolean => {
+  const siteAudiences = new Set(audienceList(site));
+
+  return audienceList(admin).some((aud) => siteAudiences.has(aud));
+};
+
 /** 設定として成り立たないもの（null なら問題なし）。 */
 const problemOf = (env: SetupValues): string | null => {
   const zone = zoneOf(env);
@@ -176,6 +196,10 @@ const problemOf = (env: SetupValues): string | null => {
     return `ACCESS_TEAM_DOMAIN（${env.ACCESS_TEAM_DOMAIN ?? ""}）はチームドメイン（例: myteam.cloudflareaccess.com）で書く`;
   }
 
+  if (sharesAudience(env.ADMIN_ACCESS_AUD, env.ACCESS_AUD)) {
+    return "ADMIN_ACCESS_AUD が ACCESS_AUD と重なっている（管理セッションには、サイトのログイン用とは別の Access アプリを使う。docs/SETUP.md の手順 8）";
+  }
+
   return null;
 };
 
@@ -183,7 +207,16 @@ const problemOf = (env: SetupValues): string | null => {
 const usesOllama = (env: SetupValues): boolean =>
   `${env.OLLAMA_MODEL ?? ""}${env.OLLAMA_MODELS ?? ""}`.trim() !== "";
 
+/** 管理セッションを有効にしたのに admin になる人がいないか。 */
+const adminSessionWithoutAdmins = (env: SetupValues): boolean =>
+  (env.ADMIN_ACCESS_AUD ?? "") !== "" && (env.ADMIN_EMAILS ?? "") === "";
+
 const warningsOf = (env: SetupValues): readonly string[] => [
+  ...(adminSessionWithoutAdmins(env)
+    ? [
+        "ADMIN_ACCESS_AUD を設定しましたが ADMIN_EMAILS が空です。管理セッション（POST /v1/session）では誰も admin になりません（docs/SETUP.md の手順 8）",
+      ]
+    : []),
   ...(usesOllama(env)
     ? [
         'OLLAMA_MODEL / OLLAMA_MODELS を設定しました。キーは .env ではなく `bunx wrangler secret put OLLAMA_API_KEY --config wrangler.local.jsonc`（workers/api で実行）で入れてください。入れるまで provider: "ollama" は 503 です',
@@ -275,6 +308,8 @@ const apiVars = (env: SetupValues): Record<string, string> =>
   Object.fromEntries(
     (
       [
+        "ADMIN_ACCESS_AUD",
+        "ADMIN_EMAILS",
         "AI_GATEWAY_CACHE_TTL",
         "AI_GATEWAY_ID",
         "AI_IMAGE_MODEL",

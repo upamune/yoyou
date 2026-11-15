@@ -35,7 +35,14 @@ yoyou は「フォルダを投げると URL が返る」ホスティング基盤
 
 - サイト全体: `set_visibility { site, visibility }`
 - パス単位の上書き: `set_path_rule { site, path: "/admin/", visibility: "private" }`
-- 招待: `invite { site, email, role: "viewer" | "editor" }`（editor はデプロイもできる）
+- 招待: `invite { site, email, role: "viewer" | "editor" }`（editor はデプロイもできる）。外すのは `uninvite`
+- パス単位の招待: `invite { site, email, role, path: "/docs/" }`。そのパス規則が当たるファイルの配信にだけ効く
+  （サイト招待は全体に効き、当たる招待のうち強いロールが勝つ）。先に `set_path_rule` で同じ `path` の規則を作っておく
+  （規則を外すとそのパスの招待も消える）。デプロイ権限やプラットフォーム API には効かない
+- 招待リンク: `create_invite_link { site, role, path?, expiresAt?, maxUses? }` が `url` を返す（**この結果にしか出ない**）。
+  開いた人はログイン（Cloudflare Access）のあとで自動的に招待される。既定は 7 日・1 回。
+  URL を知っていれば誰でも入れるので、頼まれたときだけ作り、渡す相手を選ぶ。editor のリンクは特に強力（頼まれない限り viewer）。
+  `list_invite_links` で使用状況を見て、`revoke_invite_link` でいつでも失効できる
 - **頼まれていないのに `public` にしない。** 共有したい相手がいるなら `invited` ＋招待を使う
 
 ## 守ること
@@ -64,7 +71,8 @@ yoyou は「フォルダを投げると URL が返る」ホスティング基盤
 | `deploy` | フォルダ（`directory`）か、パスと中身の組（`files`）をデプロイ |
 | `rollback` | 現行のリビジョンを付け替える |
 | `set_visibility` / `set_path_rule` / `delete_path_rule` | 公開範囲 |
-| `invite` / `uninvite` | 招待 |
+| `invite` / `uninvite` | 招待（`path` でパス単位） |
+| `create_invite_link` / `list_invite_links` / `revoke_invite_link` | 招待リンク（URL は作成時のみ。期限・回数つき、失効できる） |
 | `list_tokens` / `issue_token`（`scopes` は必須） / `revoke_token` | トークン管理（admin のトークンだけ） |
 | `audit_log` | 監査ログ（admin のトークンだけ） |
 

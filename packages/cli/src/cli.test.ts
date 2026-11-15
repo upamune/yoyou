@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AdminAction } from "./admin-commands";
 import { parseCommand } from "./cli";
@@ -170,6 +170,7 @@ describe("管理コマンドの解釈", () => {
       admin({
         email: "a@example.com",
         kind: "invites.add",
+        path: undefined,
         role: "viewer",
         site: "lunch",
       })
@@ -193,6 +194,121 @@ describe("管理コマンドの解釈", () => {
     await expect(parse(["invites", "list", "lunch"])).resolves.toMatchObject({
       action: { kind: "invites.list" },
     });
+  });
+
+  it("invites の --path は add / remove で受け、/ で始まらなければ UsageError", async () => {
+    await expect(
+      parse(["invites", "add", "lunch", "a@example.com", "--path", "/docs/"])
+    ).resolves.toMatchObject({
+      action: { kind: "invites.add", path: "/docs/", role: "viewer" },
+    });
+    await expect(
+      parse(["invites", "remove", "lunch", "a@example.com", "--path", "/docs/"])
+    ).resolves.toMatchObject({
+      action: { kind: "invites.remove", path: "/docs/" },
+    });
+    await expect(
+      parse(["invites", "remove", "lunch", "a@example.com"])
+    ).resolves.toMatchObject({ action: { path: undefined } });
+    await expect(
+      parseError(["invites", "add", "lunch", "a@example.com", "--path", "docs"])
+    ).resolves.toMatchObject({ _tag: "UsageError" });
+  });
+
+  it("links create の既定は viewer・サイト全体・期限と回数は未指定", async () => {
+    await expect(parse(["links", "create", "lunch"])).resolves.toStrictEqual(
+      admin({
+        expiresAt: undefined,
+        kind: "links.create",
+        maxUses: undefined,
+        path: undefined,
+        role: "viewer",
+        site: "lunch",
+      })
+    );
+    await expect(
+      parse([
+        "links",
+        "create",
+        "lunch",
+        "--role",
+        "editor",
+        "--path",
+        "/docs/",
+        "--expires",
+        "2027-01-01T00:00:00Z",
+        "--max-uses",
+        "5",
+      ])
+    ).resolves.toMatchObject({
+      action: {
+        expiresAt: "2027-01-01T00:00:00Z",
+        maxUses: 5,
+        path: "/docs/",
+        role: "editor",
+      },
+    });
+  });
+
+  it("links create の --expires は 7d / 24h を ISO に直す", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-01T00:00:00Z"));
+
+    try {
+      await expect(
+        parse(["links", "create", "lunch", "--expires", "7d"])
+      ).resolves.toMatchObject({
+        action: { expiresAt: "2026-06-08T00:00:00.000Z" },
+      });
+      await expect(
+        parse(["links", "create", "lunch", "--expires", "24h"])
+      ).resolves.toMatchObject({
+        action: { expiresAt: "2026-06-02T00:00:00.000Z" },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("links create の不正な入力は UsageError", async () => {
+    const cases = [
+      ["links", "create", "lunch", "--role", "owner"],
+      ["links", "create", "lunch", "--path", "docs"],
+      ["links", "create", "lunch", "--max-uses", "0"],
+      ["links", "create", "lunch", "--max-uses", "1001"],
+      ["links", "create", "lunch", "--max-uses", "1.5"],
+      ["links", "create", "lunch", "--expires", "soon"],
+      ["links", "create", "lunch", "--expires", "0d"],
+      ["links", "create"],
+      ["links", "bogus", "lunch"],
+    ];
+
+    const errors = await Promise.all(cases.map(parseError));
+
+    for (const error of errors) {
+      expect(error).toMatchObject({ _tag: "UsageError" });
+    }
+  });
+
+  it("links list / revoke。ID の形が違えば UsageError", async () => {
+    await expect(parse(["links", "list", "lunch"])).resolves.toStrictEqual(
+      admin({ kind: "links.list", site: "lunch" })
+    );
+    await expect(
+      parse(["links", "revoke", "lunch", "lnk_0123456789abcdef"])
+    ).resolves.toStrictEqual(
+      admin({
+        id: "lnk_0123456789abcdef",
+        kind: "links.revoke",
+        site: "lunch",
+      })
+    );
+    await expect(
+      parseError(["links", "revoke", "lunch", "lnk_xyz"])
+    ).resolves.toMatchObject({ _tag: "UsageError" });
+    await expect(
+      parseError(["links", "revoke", "lunch"])
+    ).resolves.toMatchObject({ _tag: "UsageError" });
   });
 
   it("tokens issue は --scope と --namespace が必須（複数指定可）", async () => {
@@ -309,6 +425,9 @@ describe("コマンドごとに使えるオプションだけを受ける", () =
       ["sites", "list", "--visibility", "public"],
       ["sites", "show", "lunch", "--path", "/"],
       ["invites", "list", "lunch", "--role", "editor"],
+      ["invites", "list", "lunch", "--path", "/a/"],
+      ["links", "list", "lunch", "--role", "editor"],
+      ["links", "revoke", "lunch", "lnk_0123456789abcdef", "--expires", "7d"],
       ["tokens", "list", "--scope", "admin"],
       ["audit", "--namespace", "x"],
     ];
