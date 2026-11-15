@@ -420,11 +420,15 @@ const DEFAULT_REVISION_RETENTION = 30;
 const revisionRetention = (env: Bindings): number | null => {
   const raw = env.REVISION_RETENTION?.trim();
 
-  if (raw === undefined || raw === "") return DEFAULT_REVISION_RETENTION;
+  if (raw === undefined || raw === "") {
+    return DEFAULT_REVISION_RETENTION;
+  }
 
   const parsed = Number(raw);
 
-  if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_REVISION_RETENTION;
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    return DEFAULT_REVISION_RETENTION;
+  }
 
   return parsed === 0 ? null : parsed;
 };

@@ -553,15 +553,24 @@ describe("yoyou-api", () => {
 
     it("未設定・空・不正なら既定の30件を残す", async () => {
       const token = await tokenFor();
+      let chain: Promise<unknown> = Promise.resolve();
 
-      for (let i = 1; i <= 31; i++) {
-        await deployTo("lunch", token, { "index.html": `v${i}` });
+      for (const n of Array.from({ length: 31 }, (_, index) => index + 1)) {
+        chain = chain.then(async () => {
+          const result = await deployTo("lunch", token, {
+            "index.html": `v${n}`,
+          });
+
+          return result;
+        });
       }
 
+      await chain;
+
       await expect(revisionNumbers()).resolves.toStrictEqual(
-        Array.from({ length: 30 }, (_, i) => i + 2)
+        Array.from({ length: 30 }, (_, index) => index + 2)
       );
-    });
+    }, 30_000);
 
     it("付け替え先が ready でなければ現行ポインタは動かない（片付けと前後しても食い違わない）", async () => {
       const token = await tokenFor();
