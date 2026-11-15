@@ -475,3 +475,126 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T10:08:14.357Z
     updated_at: 2026-11-15T11:11:19.238Z
+  - id: task_018
+    title: 同梱クライアントライブラリ（packages/client）と配信 Worker の /_yoyou/client.js、init
+      のスキルに使い方を同梱
+    source_links: []
+    status: in_progress
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - ブラウザ向けの型付きクライアント（DB / File / AI / Warehouse / WebSocket /
+        Identity）を依存なしで提供
+      - 配信 Worker が /_yoyou/client.js で同梱版を返す（サイトはビルド不要で import できる）
+      - yoyou init のスキルにクライアントの使い方を同梱
+      - テストと docs（PLATFORM.md / DELIVERY.md / CLI.md）
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T11:26:13.104Z
+    updated_at: 2026-11-15T11:26:25.043Z
+  - id: task_019
+    title: CLI の管理コマンド拡充（rollback / サイト一覧と詳細 / 公開範囲 / 招待 / トークン / 監査ログ）
+    source_links: []
+    status: in_progress
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - MCP ツールと同等の管理操作を CLI から行える
+      - 既存の作法（結果は stdout、経過は stderr、--json、終了コード）に合わせる
+      - テストと docs/CLI.md の更新
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T11:26:13.992Z
+    updated_at: 2026-11-15T11:26:25.915Z
+  - id: task_020
+    title: CLI パッケージ（@upamune/yoyou）の npm 公開準備
+    source_links: []
+    status: in_progress
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - package.json の公開用設定（files / bin / publishConfig / repository など）
+      - 公開前チェック（パックの中身・版の一致・インストールして起動）
+      - 版付けの方針と公開手順の docs、公開前のローカル利用手順
+      - init が生成する .mcp.json が公開後にそのまま動くことを確認
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T11:26:14.919Z
+    updated_at: 2026-11-15T11:26:26.726Z
+  - id: task_021
+    title: SPEC の決定反映（ライセンス MIT、DB API の命名は自前で決定）
+    source_links: []
+    status: in_progress
+    priority: P3
+    labels: []
+    repo_targets: []
+    acceptance_criteria:
+      - ライセンス未決の記述を MIT に直す
+      - 未決事項から DB API の互換度を外し、根拠を添える
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-15T11:26:15.870Z
+    updated_at: 2026-11-15T11:26:27.659Z
