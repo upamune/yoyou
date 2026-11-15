@@ -1,14 +1,17 @@
+import { readFile } from "node:fs/promises";
+
 import { Effect, Exit, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
   buildLocalConfigs,
   WranglerConfigSchema,
+  parseJsonc,
   parseSetupEnv,
   renderLocalConfig,
   SetupError,
-} from "./local-config";
-import type { LocalConfigs, SetupSettings } from "./local-config";
+} from "./local-config.ts";
+import type { LocalConfigs, SetupSettings } from "./local-config.ts";
 
 const DATABASE_ID = "0123abcd-4567-89ef-0123-456789abcdef";
 
@@ -353,8 +356,60 @@ describe(renderLocalConfig, () => {
   it("生成物でありコミットしない旨のコメントを付けた JSONC", () => {
     const text = renderLocalConfig({ d1_databases: [], name: "x", vars: {} });
 
-    expect(text.startsWith("// bun run configure")).toBeTruthy();
+    expect(text.startsWith("// npm run configure")).toBeTruthy();
     expect(text).toContain("コミットしない");
     expect(text.trimEnd().endsWith("}")).toBeTruthy();
   });
+});
+
+describe(parseJsonc, () => {
+  it("コメントと末尾のカンマを許す", async () => {
+    const text = [
+      "// 先頭のコメント",
+      "{",
+      '  "name": "x", /* 途中のコメント */',
+      '  "vars": { "A": "1", },',
+      "}",
+    ].join("\n");
+
+    await expect(
+      Effect.runPromise(parseJsonc(text, "x.jsonc"))
+    ).resolves.toStrictEqual({
+      name: "x",
+      vars: { A: "1" },
+    });
+  });
+
+  it("構文の誤りはファイル名と位置を添えて失敗にする", async () => {
+    const exit = await Effect.runPromiseExit(
+      parseJsonc('{\n  "name": \n}', "workers/api/wrangler.jsonc")
+    );
+
+    expect(exit).toStrictEqual(
+      Exit.fail(
+        new SetupError({
+          message:
+            "workers/api/wrangler.jsonc を JSONC として読めない: ValueExpected（3:1）",
+        })
+      )
+    );
+  });
+
+  it.each(["api", "delivery"])(
+    "リポジトリの workers/%s/wrangler.jsonc を読んで検証できる（configure と同じ手順）",
+    async (worker) => {
+      const text = await readFile(
+        new URL(`../../${worker}/wrangler.jsonc`, import.meta.url),
+        "utf-8"
+      );
+
+      const config = await Effect.runPromise(
+        parseJsonc(text, `workers/${worker}/wrangler.jsonc`).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(WranglerConfigSchema))
+        )
+      );
+
+      expect(config.name).toBe(`yoyou-${worker}`);
+    }
+  );
 });

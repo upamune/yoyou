@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
-import { bundleClient, GENERATED_FILE, renderGenerated } from "./bundle";
+import { bundleClient, GENERATED_FILE, renderGenerated } from "./bundle.ts";
 
 describe("client-script.generated.ts", () => {
-  it("packages/client/src を束ね直したものと一致する（ずれたら `bun run --cwd packages/client build`）", async () => {
+  it("packages/client/src を束ね直したものと一致する（ずれたら `npm run build -w @yoyou/client`）", async () => {
     const expected = renderGenerated(await bundleClient());
 
     await expect(readFile(GENERATED_FILE, "utf-8")).resolves.toBe(expected);

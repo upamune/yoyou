@@ -1,5 +1,10 @@
 {
-  "compilerOptions": { "lib": ["ES2023"], "types": ["bun"] },
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"]
+  },
   "extends": "../../../tsconfig.base.json",
   "include": ["."]
 }

@@ -8,11 +8,11 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "bun scripts/build.ts",
+    "build": "node scripts/build.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit --project scripts && effect-tsgo diagnostics --project tsconfig.json"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
+    "@types/node": "^24.19.2",
     "esbuild": "0.28.2"
   }
 }

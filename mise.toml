@@ -1,41 +1,41 @@
 [tools]
-bun = "1.4"
-# vitest と公開前チェック（npm pack）が使う。ランナーに元からある node / npm に頼らない。
-node = "24"
+# Node.js の LTS（24 系）。スクリプト・テスト・CLI の実行と npm（パッケージマネージャ）はこれを使う。
+# ランナーに元からある node / npm に頼らない。
+node = "24.22.3"
 "github:moznion/cccc" = "1.8.5"
 "npm:backlog" = { version = "1.4", allow_low_downloads = true }
 
 [tasks.dev]
 description = "API Worker の dev サーバ"
-run = "bun run dev"
+run = "npm run dev"
 
 [tasks.format]
 description = "Format"
-run = "bun run format"
+run = "npm run format"
 
 [tasks."format:check"]
 description = "Format check"
-run = "bun run format:check"
+run = "npm run format:check"
 
 [tasks.lint]
 description = "Lint + unused + fallow audit + cccc"
-run = ["bun run lint", "bun run knip", "bun run fallow", "cccc ."]
+run = ["npm run lint", "npm run knip", "npm run fallow", "cccc ."]
 
 [tasks.typecheck]
 description = "TypeScript + Effect diagnostics"
-run = "bun run typecheck"
+run = "npm run typecheck"
 
 [tasks.test]
 description = "Test"
-run = "bun run test"
+run = "npm run test"
 
 [tasks.build]
-description = "Workers の dry-run ビルド"
-run = "bun run build"
+description = "Workers の dry-run ビルドと CLI の束ね（packages/cli/dist/yoyou.js）"
+run = "npm run build"
 
 [tasks."release:check"]
-description = "CLI（@upamune/yoyou）の公開前の確認: npm pack → インストール → 起動・init・MCP・bunx（docs/RELEASE.md）"
-run = "bun run --filter @upamune/yoyou release:check"
+description = "CLI（@upamune/yoyou）の公開前の確認: npm pack → npm install → 起動・init・MCP・npx（docs/RELEASE.md）"
+run = "npm run release:check -w @upamune/yoyou"
 
 [tasks.ci]
 depends = ["format:check", "lint", "typecheck", "test", "build"]

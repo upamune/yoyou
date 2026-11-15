@@ -4,9 +4,9 @@
  * 平文トークンは手元で生成して標準出力に一度だけ表示し、D1 にはハッシュだけを入れる。
  * 出力された wrangler コマンドをそのまま実行すれば登録できる（平文は SQL に含まれない）。
  *
- *   bun run --filter @yoyou/api-worker token:bootstrap -- --email you@example.com
+ *   npm run token:bootstrap -w @yoyou/api-worker -- --email you@example.com
  *
- * 出力する wrangler コマンドは --config の設定ファイル（既定は bun run configure が作る
+ * 出力する wrangler コマンドは --config の設定ファイル（既定は npm run configure が作る
  * wrangler.local.jsonc）で D1 を探す。workers/api で実行する。
  *
  * 2 本目以降のトークンは、このトークンで POST /v1/tokens から発行する。
@@ -15,8 +15,8 @@ import { parseArgs } from "node:util";
 
 import { Effect, Schema } from "effect";
 
-import { CreateTokenBody } from "../src/domain";
-import { generateToken, generateTokenId, hashToken } from "../src/token";
+import { CreateTokenBody } from "../src/domain.ts";
+import { generateToken, generateTokenId, hashToken } from "../src/token.ts";
 
 const { values } = parseArgs({
   options: {
@@ -73,7 +73,7 @@ const sql = [
 const shellQuote = (value: string): string =>
   `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
-const command = `bunx wrangler d1 execute ${shellQuote(values.database)} --remote --config ${shellQuote(values.config)} --command ${shellQuote(sql)}`;
+const command = `npx wrangler d1 execute ${shellQuote(values.database)} --remote --config ${shellQuote(values.config)} --command ${shellQuote(sql)}`;
 
 process.stdout.write(
   [

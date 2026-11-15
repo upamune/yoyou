@@ -1,11 +1,11 @@
 /**
- * `bun run --cwd packages/client build`: 同梱クライアントを束ねて、配信 Worker の
+ * `npm run build -w @yoyou/client`: 同梱クライアントを束ねて、配信 Worker の
  * client-script.generated.ts を書き直す（コミットする生成物。理由は bundle.ts）。
  */
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { bundleClient, GENERATED_FILE, renderGenerated } from "./bundle";
+import { bundleClient, GENERATED_FILE, renderGenerated } from "./bundle.ts";
 
 await writeFile(GENERATED_FILE, renderGenerated(await bundleClient()));
 
