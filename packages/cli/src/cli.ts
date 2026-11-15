@@ -7,17 +7,22 @@
  * 結果（URL）は標準出力、進み具合と警告は標準エラーに出す（`url=$(yoyou deploy site)` で使える）。
  */
 import path from "node:path";
-import { parseArgs } from "node:util";
 
-import { Cause, Data, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 
+import { runAdmin } from "./admin";
+import { isAdminName, parseAdmin } from "./admin-commands";
+import type { AdminCommand } from "./admin-commands";
 import { makeClient } from "./api";
+import { parse, runSpec } from "./args";
+import type { Spec } from "./args";
 import { collectDirectory } from "./bundle";
 import type { BundleError } from "./bundle";
 import { loadConfig, normalizeApiUrl, saveConfig } from "./config";
 import type { ConfigError, Env } from "./config";
 import { deployBundle, resolveSiteName } from "./deploy";
-import type { ClientError } from "./errors";
+import { UsageError } from "./errors";
+import type { ClientError, CommandError } from "./errors";
 import { initProject } from "./init";
 import type { InitError } from "./init";
 import { clientFromEnv, runMcpServer } from "./mcp";
@@ -40,8 +45,43 @@ Usage:
   yoyou whoami                使っているトークンの情報を表示する
   yoyou mcp                   エージェント向けの MCP サーバーを起動する（stdio）
 
+  サイトの管理（--api <url> と --json が使える。--json は API の応答をそのまま出す）
+  yoyou rollback <site> [revision]
+                              現行リビジョンを切り替える（省略で 1 つ前。--no-activate の版の公開にも使う）
+  yoyou sites [list]          書けるサイトの一覧
+  yoyou sites show <site>     サイトの詳細（URL・公開範囲・リビジョン・パス規則・招待）
+  yoyou sites create <site>   サイトを作る
+      --visibility <v>        public / invited / private（既定 private）
+  yoyou sites delete <site> --yes
+                              サイトを削除する（admin。元に戻せない）
+  yoyou visibility set <site> <public|invited|private>
+                              公開範囲を変える
+      --path <prefix>         指定すると、そのパス以下だけの規則（例: /private/）
+  yoyou visibility clear <site> --path <prefix>
+                              パス規則を外す
+  yoyou invites list <site>   招待の一覧
+  yoyou invites add <site> <email>
+                              招待する（既にあればロールを変える）
+      --role <r>              viewer / editor（既定 viewer）
+  yoyou invites remove <site> <email>
+                              招待を外す
+
+  トークンと監査ログ（admin）
+  yoyou tokens list           トークンの一覧
+  yoyou tokens issue <name> --scope <s> --namespace <p>
+                              トークンを発行する（平文は標準出力に 1 行だけ。再表示できない）
+      --scope <s>             deploy / share / admin（必須、複数指定可）
+      --namespace <p>         書いてよいサイト名（必須、複数指定可。例: agent-*）
+      --owner-email <email>   持ち主のメールアドレス
+      --expires-at <時刻>     期限（ISO 8601）
+  yoyou tokens revoke <id>    トークンを失効させる
+  yoyou audit                 監査ログ（新しい順）
+      --site <site>           サイトで絞る
+      --limit <n>             件数（1〜500、既定 100）
+
 Options:
   --api <url>                 管理 API の URL（YOYOU_API_URL より優先）
+  --json                      結果を JSON で出力する（deploy と管理コマンド）
   -h, --help                  このヘルプを表示する
   -v, --version               バージョンを表示する
 
@@ -50,10 +90,6 @@ Environment:
   YOYOU_TOKEN                 管理 API のトークン
   YOYOU_CONFIG                設定ファイルの場所（既定: ~/.config/yoyou/config.json）
 `;
-
-export class UsageError extends Data.TaggedError("UsageError")<{
-  readonly message: string;
-}> {}
 
 export type Command =
   | {
@@ -74,64 +110,45 @@ export type Command =
   | { readonly kind: "login"; readonly api: string | undefined }
   | { readonly kind: "mcp" }
   | { readonly kind: "version" }
-  | { readonly kind: "whoami"; readonly api: string | undefined };
+  | { readonly kind: "whoami"; readonly api: string | undefined }
+  | AdminCommand;
 
-const OPTIONS = {
-  activate: { default: true, type: "boolean" },
-  api: { type: "string" },
-  force: { default: false, type: "boolean" },
-  help: { default: false, short: "h", type: "boolean" },
-  json: { default: false, type: "boolean" },
-  site: { type: "string" },
-  version: { default: false, short: "v", type: "boolean" },
-  yes: { default: false, short: "y", type: "boolean" },
-} as const;
-
-const parse = (argv: readonly string[]) =>
-  Effect.try({
-    catch: (error) =>
-      new UsageError({
-        message: error instanceof Error ? error.message : "引数が不正です",
-      }),
-    try: () =>
-      parseArgs({
-        allowNegative: true,
-        allowPositionals: true,
-        args: [...argv],
-        options: OPTIONS,
-        strict: true,
-      }),
-  });
-
-type Values = Effect.Success<ReturnType<typeof parse>>["values"];
-
-/** 位置引数の数を確かめてからコマンドを組み立てる。 */
-const withArgs =
-  (max: number, build: (rest: readonly string[], values: Values) => Command) =>
-  (name: string, rest: readonly string[], values: Values) =>
-    rest.length > max
-      ? Effect.fail(new UsageError({ message: `${name} の引数が多すぎます` }))
-      : Effect.succeed(build(rest, values));
-
+/** deploy / init / login / whoami / mcp の仕様（管理コマンドは admin-commands.ts）。 */
 const COMMANDS = {
-  deploy: withArgs(2, (rest, values) => ({
-    activate: values.activate,
-    api: values.api,
-    directory: rest[0] ?? ".",
-    json: values.json,
-    kind: "deploy",
-    site: values.site ?? rest[1],
-    yes: values.yes,
-  })),
-  init: withArgs(1, (rest, values) => ({
-    directory: rest[0] ?? ".",
-    force: values.force,
-    kind: "init",
-  })),
-  login: withArgs(0, (_, values) => ({ api: values.api, kind: "login" })),
-  mcp: withArgs(0, () => ({ kind: "mcp" })),
-  whoami: withArgs(0, (_, values) => ({ api: values.api, kind: "whoami" })),
-} as const;
+  deploy: {
+    allowed: ["activate", "api", "json", "site", "yes"],
+    build: (rest, values) => ({
+      activate: values.activate,
+      api: values.api,
+      directory: rest[0] ?? ".",
+      json: values.json,
+      kind: "deploy",
+      site: values.site ?? rest[1],
+      yes: values.yes,
+    }),
+    max: 2,
+  },
+  init: {
+    allowed: ["force"],
+    build: (rest, values) => ({
+      directory: rest[0] ?? ".",
+      force: values.force,
+      kind: "init",
+    }),
+    max: 1,
+  },
+  login: {
+    allowed: ["api"],
+    build: (_, values) => ({ api: values.api, kind: "login" }),
+    max: 0,
+  },
+  mcp: { allowed: [], build: () => ({ kind: "mcp" }), max: 0 },
+  whoami: {
+    allowed: ["api"],
+    build: (_, values) => ({ api: values.api, kind: "whoami" }),
+    max: 0,
+  },
+} as const satisfies Readonly<Record<string, Spec<Command>>>;
 
 const isCommandName = (name: string): name is keyof typeof COMMANDS =>
   Object.hasOwn(COMMANDS, name);
@@ -140,8 +157,9 @@ export const parseCommand = (
   argv: readonly string[]
 ): Effect.Effect<Command, UsageError> =>
   Effect.gen(function* run() {
-    const { positionals, values } = yield* parse(argv);
-    const [name, ...rest] = positionals;
+    const parsed = yield* parse(argv);
+    const { values } = parsed;
+    const [name, ...rest] = parsed.positionals;
 
     if (values.help || (name === undefined && !values.version)) {
       return { kind: "help" } as const;
@@ -151,11 +169,15 @@ export const parseCommand = (
       return { kind: "version" } as const;
     }
 
+    if (isAdminName(name)) {
+      return yield* parseAdmin(name, rest, parsed);
+    }
+
     if (!isCommandName(name)) {
       return yield* new UsageError({ message: `不明なコマンドです: ${name}` });
     }
 
-    return yield* COMMANDS[name](name, rest, values);
+    return yield* runSpec<Command>(name, COMMANDS[name], parsed, rest);
   });
 
 /** 出力先（テストで差し替える）。 */
@@ -326,6 +348,7 @@ const runWhoami = (io: Io, command: Extract<Command, { kind: "whoami" }>) =>
 type CliError =
   | BundleError
   | ClientError
+  | CommandError
   | ConfigError
   | InitError
   | PromptError
@@ -348,6 +371,10 @@ export const run = (
   io: Io,
   command: Command
 ): Effect.Effect<void, CliError> => {
+  if (command.kind === "admin") {
+    return runAdmin(io, command);
+  }
+
   switch (command.kind) {
     case "deploy": {
       return runDeploy(io, command);

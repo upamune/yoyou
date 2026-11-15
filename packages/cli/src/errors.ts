@@ -14,3 +14,13 @@ export class NetworkError extends Data.TaggedError("NetworkError")<{
 }> {}
 
 export type ClientError = ApiError | NetworkError;
+
+/** 使い方の誤り（コマンド・オプション・引数）。 */
+export class UsageError extends Data.TaggedError("UsageError")<{
+  readonly message: string;
+}> {}
+
+/** 引数は正しいが、結果として失敗とする（削除が終わらなかった、権限が足りず一覧が見えない、など）。 */
+export class CommandError extends Data.TaggedError("CommandError")<{
+  readonly message: string;
+}> {}

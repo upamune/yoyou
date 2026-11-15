@@ -371,7 +371,12 @@ describe("yoyou-api", () => {
       await expect(
         call("/v1/sites/lunch/rollback", { method: "POST", token })
       ).resolves.toMatchObject({
-        body: { previous: 3, revision: 2, site: "lunch" },
+        body: {
+          previous: 3,
+          revision: 2,
+          site: "lunch",
+          url: "https://lunch.example.test/",
+        },
       });
       await expect(pointerOf("lunch")).resolves.toBe('{"revision":2}');
 

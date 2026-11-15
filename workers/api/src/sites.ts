@@ -535,6 +535,7 @@ export const rollback = (
       previous: site.currentRevision,
       revision: target.number,
       site: name,
+      url: siteUrl(ctx.env, name),
     };
   });
 
