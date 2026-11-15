@@ -34,7 +34,8 @@ namespaces に `@invited` を持ち、`ownerEmail` 宛てにそのサイトの e
 | GET | `/v1/me` | 有効なトークン | トークン自身の情報 |
 | GET | `/v1/sites` | deploy | 書けるサイトの一覧 |
 | POST | `/v1/sites` | deploy ＋ 名前空間 | サイト作成 `{ name, visibility? }` |
-| GET | `/v1/sites/:site` | deploy | サイト詳細（リビジョン・パス規則・招待）。招待は share 権限がなければ `null` |
+| GET | `/v1/sites/:site` | deploy | サイト詳細（リビジョン・パス規則・招待）。招待は share 権限がなければ `null`。削除中なら `deletingAt` に時刻 |
+| DELETE | `/v1/sites/:site` | admin | サイトの削除（下記）。消し終えたら 200、R2 に残りがあれば 202 |
 | POST | `/v1/sites/:site/revisions` | deploy | デプロイ（下記） |
 | POST | `/v1/sites/:site/rollback` | deploy | ポインタを戻す `{ revision? }` |
 | PUT | `/v1/sites/:site/visibility` | share ＋ 名前空間 | `{ visibility }` |
@@ -94,20 +95,60 @@ R2 の `current.json` は D1 を読み直して書き出す控え。
 R2 への書き出しに失敗した（500 が返った）ときは、現行と同じリビジョンを指定して
 ロールバックすれば揃え直せる。
 
+## サイトの削除
+
+`DELETE /v1/sites/:site`（admin のみ）は、サイトのデータをすべて消して名前を空ける。
+
+| 置き場 | 消すもの |
+| --- | --- |
+| D1 | サイト・リビジョン・パス規則・招待・Database の文書・ファイルのメタデータ・表示名（監査ログは残す） |
+| R2 | `sites/<site>/`（全リビジョンと現行ポインタ）と `uploads/<site>/`（File uploads の本体） |
+| Durable Object | Data warehouse の中身（Durable Object に用意した内部の `clear` をバインディング経由で呼ぶ） |
+
+D1・R2・Durable Object は 1 つのトランザクションでは消せないので、次の順に進める。
+
+1. D1 の `sites.deleting_at` を立てる（監査ログ `site.delete.start`）。以後このサイトは削除中で、
+   配信とプラットフォーム API は 404、デプロイ・ロールバック・共有設定の変更・同じ名前での作成は 409
+2. 進行中のデプロイ（15 分以内に確保された `uploading` のリビジョン）があれば 409 で止める
+3. Data warehouse の中身を消す
+4. R2 を消す。1 回の呼び出しで消すのは接頭辞ごとに 20,000 件（一覧 20 ページ）まで。残れば 202
+5. D1 の行をすべて消す（監査ログ `site.delete`）。ここで名前が空く
+
+応答:
+
+```json
+{
+  "site": "lunch",
+  "deleted": true,
+  "removedObjects": 42,
+  "warehouseCleared": true
+}
+```
+
+- `deleted: false`（202）なら R2 に残りがある。同じ DELETE をもう一度呼ぶと続きを消す
+- `removedObjects` はその呼び出しで R2 から消した数。`warehouseCleared` は Warehouse のバインディングが無ければ `false`
+
+**失敗したとき。** 2〜5 のどこかで失敗したら、サイトは削除中のまま残り（名前は塞がったまま）、
+監査ログに `site.delete.failed`（`detail` に失敗した段階 `step`: `begin` / `deploys` / `warehouse` / `objects` / `records`
+とエラーの種類 `error`）を書いて、そのエラー（進行中のデプロイなら 409、D1 / R2 / Durable Object の失敗なら 500）を返す。
+どの段階も何度やっても同じ結果になるので、**同じ DELETE をやり直せば続きから進む**。
+名前が空くのは最後の段階のあとだけなので、同じ名前で作り直したサイトに前の Warehouse の中身やファイルが残ることはない
+（Warehouse はさらにサイトの代を覚えていて、作り直したサイトが前の中身を見ない。[PLATFORM.md](PLATFORM.md)）。
+
 ## エラー
 
 `{ "error": "<Tag>", "message": "..." }` の形で返す。
 
-| ステータス | error                                            |
-| ---------- | ------------------------------------------------ |
-| 400        | `BadRequest`（入力の検証エラー）                 |
-| 401        | `Unauthorized`                                   |
-| 403        | `Forbidden`（スコープ・名前空間の不足）          |
-| 404        | `NotFound`                                       |
-| 409        | `Conflict`                                       |
-| 413        | `PayloadTooLarge`                                |
-| 500        | `StorageError`（D1 / R2 の失敗。詳細はログのみ） |
+| ステータス | error |
+| --- | --- |
+| 400 | `BadRequest`（入力の検証エラー） |
+| 401 | `Unauthorized` |
+| 403 | `Forbidden`（スコープ・名前空間の不足） |
+| 404 | `NotFound` |
+| 409 | `Conflict`（重複・削除中のサイトへの変更・進行中のデプロイがあるときの削除） |
+| 413 | `PayloadTooLarge` |
+| 500 | `StorageError`（D1 / R2 / Durable Object の失敗。詳細はログのみ） |
 
 ## 監査ログの action
 
-`site.create` / `revision.deploy` / `revision.rollback` / `site.visibility` / `site.pathRule.put` / `site.pathRule.delete` / `site.invitation.put` / `site.invitation.delete` / `token.issue` / `token.revoke`
+`site.create` / `revision.deploy` / `revision.rollback` / `site.visibility` / `site.pathRule.put` / `site.pathRule.delete` / `site.invitation.put` / `site.invitation.delete` / `site.delete.start` / `site.delete.failed` / `site.delete` / `token.issue` / `token.revoke`

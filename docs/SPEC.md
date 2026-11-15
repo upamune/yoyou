@@ -84,6 +84,7 @@ const res = await quick.ai.chat([
 #### Data warehouse
 
 - BigQuery 等のデータウェアハウスからサイト側へデータを取り込める
+  （yoyou では提供しない。サイトごとのキー・バリューの置き場に置き換える。下の対応表を参照）
 
 #### Websockets
 

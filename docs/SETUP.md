@@ -13,7 +13,7 @@
 | R2 バケット | `yoyou-sites` | サイトのファイル（リビジョンごとの不変スナップショット）とアップロードされたファイル |
 | D1 データベース | `yoyou` | サイト・リビジョン・公開範囲・招待・トークン・監査ログ、プラットフォーム API の DB |
 | Worker | `yoyou-delivery` | 配信。ルート `*.example.com/*` |
-| Worker | `yoyou-api` | 管理 API（`api.example.com/*`）とプラットフォーム API（`*.example.com/_yoyou/api/*`）。Durable Objects（WebSocket・Warehouse）と Workers AI を使う |
+| Worker | `yoyou-api` | 管理 API（`api.example.com/*`）とプラットフォーム API（`*.example.com/_yoyou/api/*`）。Durable Objects（WebSocket・Warehouse・回数の上限）と Workers AI を使う |
 | Access アプリケーション | 任意（例: `yoyou login`） | ログインのパス `*.example.com/_yoyou/auth` だけに掛ける |
 
 個人値（ドメイン・D1 の ID・Access の値）はリポジトリの `wrangler.jsonc` に書かない。
@@ -128,8 +128,8 @@ bunx wrangler deploy --config wrangler.local.jsonc
 cd ../..
 ```
 
-API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse`）と AI の呼び出し回数の上限
-（`AI_RATE_LIMIT`）も作られる。どちらの Worker も、以後の更新は同じ `wrangler deploy` を繰り返す。
+API Worker の初回のデプロイで Durable Objects（`Room` / `Warehouse` / `Limiter`）と AI の呼び出し回数の上限
+（`AI_RATE_LIMIT` / `AI_IMAGE_RATE_LIMIT`）も作られる。どちらの Worker も、以後の更新は同じ `wrangler deploy` を繰り返す。
 
 ## 6. 最初の管理トークンを発行する
 
