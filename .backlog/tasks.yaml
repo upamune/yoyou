@@ -1066,3 +1066,30 @@ tasks:
       push_comments: false
     created_at: 2026-11-16T08:55:02.117Z
     updated_at: 2026-11-16T08:59:29.919Z
+  - id: task_035
+    title: "管理 Web UI: モバイル表示の修正（タブと表の横スクロール、モバイルバーのナビ補完）"
+    source_links: []
+    status: done
+    priority: P2
+    labels: []
+    repo_targets: []
+    acceptance_criteria: []
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-16T13:59:26.775Z
+    updated_at: 2026-11-16T14:06:25.832Z
