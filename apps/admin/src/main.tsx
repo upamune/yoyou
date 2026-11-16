@@ -23,9 +23,12 @@ const queryClient = new QueryClient({
   defaultOptions: {
     mutations: { retry: false },
     queries: {
-      refetchOnWindowFocus: true,
+      // 管理画面は自分が変更した直後の状態が正で、タブに戻るたびの再取得は操作の邪魔になる
+      // （モバイルではフォーカスのたびに全クエリが走り、ボタンが固まったように見えた）。
+      // 再取得は画面遷移とミューテーションの無効化に任せ、フォーカスでは走らせない。
+      refetchOnWindowFocus: false,
       retry: shouldRetry,
-      staleTime: 15 * 1000,
+      staleTime: 60 * 1000,
     },
   },
 });
