@@ -158,3 +158,4 @@ vite.config.ts.timestamp-*
 dist/
 .fallow/
 wrangler.local.jsonc
+storybook-static/
