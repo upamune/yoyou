@@ -41,6 +41,17 @@
     { "new_sqlite_classes": ["Limiter"], "tag": "v2" },
   ],
   "name": "yoyou-api",
+  // 観測（Cloudflare 推奨設定）: Workers Logs と Workers Traces を有効にする。
+  // リクエスト単位のログとトレースが Cloudflare 側に残り、ダッシュボード / API で後から追える。
+  // 料金はサンプリング率で調整できる（head_sampling_rate 1 = 全件）。
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+    },
+    "traces": { "enabled": true, "head_sampling_rate": 1 },
+  },
   "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
   // AI の呼び出し回数の上限（閲覧者ごと、全サイト合わせて 60 秒に 20 回）。
   // namespace_id はアカウント内で一意な正の整数（個人値ではない）。period は 10 か 60。

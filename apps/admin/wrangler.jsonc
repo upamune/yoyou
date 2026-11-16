@@ -14,6 +14,17 @@
   "compatibility_date": "2026-11-01",
   "main": "worker/index.ts",
   "name": "yoyou-admin",
+  // 観測（Cloudflare 推奨設定）: Workers Logs と Workers Traces を有効にする。
+  // リクエスト単位のログとトレースが Cloudflare 側に残り、ダッシュボード / API で後から追える。
+  // 料金はサンプリング率で調整できる（head_sampling_rate 1 = 全件）。
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+    },
+    "traces": { "enabled": true, "head_sampling_rate": 1 },
+  },
   // 管理 API Worker（workers/api の name）。中継はこのバインディングだけを通す。
   "services": [{ "binding": "API", "service": "yoyou-api" }],
   // workers.dev には出さない（Access の外に管理画面の中継を置かない）。手元の wrangler dev には影響しない。

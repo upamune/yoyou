@@ -17,6 +17,17 @@
   ],
   "main": "src/index.ts",
   "name": "yoyou-delivery",
+  // 観測（Cloudflare 推奨設定）: Workers Logs と Workers Traces を有効にする。
+  // リクエスト単位のログとトレースが Cloudflare 側に残り、ダッシュボード / API で後から追える。
+  // 料金はサンプリング率で調整できる（head_sampling_rate 1 = 全件）。
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+    },
+    "traces": { "enabled": true, "head_sampling_rate": 1 },
+  },
   "r2_buckets": [{ "binding": "SITES", "bucket_name": "yoyou-sites" }],
   // ACCESS_TEAM_DOMAIN（例: myteam.cloudflareaccess.com）と ACCESS_AUD（Access アプリの
   // AUD タグ）は自分の値に差し替える。空のままだと閲覧者を同定できず、public だけが見える。
