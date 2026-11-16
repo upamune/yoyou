@@ -998,3 +998,38 @@ tasks:
       push_comments: false
     created_at: 2026-11-15T16:09:03.305Z
     updated_at: 2026-11-15T17:40:26.523Z
+  - id: task_033
+    title: "管理 Web UI: Storybook 10 の導入（apps/admin のコンポーネントカタログ）"
+    description: apps/admin に Storybook 10（@storybook/react-vite）を dev 依存として導入し、ui
+      プリミティブと主要コンポーネントの stories
+      を用意する。デザイントークン（styles.css）をそのまま使い、ダーク基調の見た目で確認できるようにする。本番バンドルには含めない。
+    source_links: []
+    status: ready
+    priority: P2
+    labels:
+      - admin-ui
+    repo_targets: []
+    acceptance_criteria:
+      - apps/admin で storybook dev と build-storybook が動く
+      - ui プリミティブ全点と主要コンポーネントの stories がある
+      - mise run ci が通る（format / lint / typecheck / test / build）
+      - storybook-static をコミットしない（.gitignore）
+    dependencies: []
+    planning:
+      split_status: pending
+      risk: medium
+    execution_defaults:
+      manual_approval_required: false
+      auto_commit: true
+      push_when_done: true
+      create_pr: false
+      merge_pr: false
+      worktree_mode: direct
+      preferred_agents: []
+      max_subagents: 5
+    sync:
+      source_of_truth: backlog
+      push_status: false
+      push_comments: false
+    created_at: 2026-11-16T06:50:23.887Z
+    updated_at: 2026-11-16T06:50:23.887Z
