@@ -178,24 +178,31 @@ const Sidebar = () => {
   );
 };
 
-/** 狭い画面ではサイドバーの代わりに上の帯を出す。 */
-const MobileBar = () => (
-  <div className="border-line bg-surface flex h-11 items-center gap-1 border-b px-2 md:hidden">
-    <Link className={navClass} search={{}} to="/sites">
-      <LayersIcon />
-      サイト
-    </Link>
-    <Button
-      aria-label="検索・操作"
-      className="ml-auto"
-      onClick={() => ui.setPalette(true)}
-      size="icon"
-      variant="ghost"
-    >
-      <SearchIcon />
-    </Button>
-  </div>
-);
+/** 狭い画面ではサイドバーの代わりに上の帯を出す。サイドバーと同じ行き先を全部出す。 */
+const MobileBar = () => {
+  const can = usePermissions();
+
+  return (
+    <div className="border-line bg-surface flex h-11 items-center gap-1 border-b px-2 md:hidden">
+      <NavItem icon={<LayersIcon />} label="サイト" to="/sites" />
+      {can.admin ? (
+        <>
+          <NavItem icon={<KeyIcon />} label="トークン" to="/tokens" />
+          <NavItem icon={<ScrollIcon />} label="監査ログ" to="/audit" />
+        </>
+      ) : null}
+      <Button
+        aria-label="検索・操作"
+        className="ml-auto"
+        onClick={() => ui.setPalette(true)}
+        size="icon"
+        variant="ghost"
+      >
+        <SearchIcon />
+      </Button>
+    </div>
+  );
+};
 
 const useGlobalShortcuts = () => {
   const navigate = useNavigate();

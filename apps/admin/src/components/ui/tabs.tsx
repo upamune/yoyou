@@ -16,7 +16,7 @@ export const TabList = ({
 }) => (
   <BaseTabs.List
     className={cn(
-      "border-line relative flex items-center gap-1 border-b",
+      "border-line relative flex [scrollbar-width:none] items-center gap-1 overflow-x-auto border-b [&::-webkit-scrollbar]:hidden",
       className
     )}
   >
@@ -33,7 +33,7 @@ export const Tab = ({
   readonly children: ReactNode;
 }) => (
   <BaseTabs.Tab
-    className="text-fg-muted hover:text-fg data-active:text-fg focus-visible:ring-accent inline-flex h-9 cursor-default items-center gap-1.5 px-2 text-sm outline-none select-none focus-visible:rounded focus-visible:ring-2"
+    className="text-fg-muted hover:text-fg data-active:text-fg focus-visible:ring-accent inline-flex h-9 shrink-0 cursor-default items-center gap-1.5 px-2 text-sm whitespace-nowrap outline-none select-none focus-visible:rounded focus-visible:ring-2"
     value={value}
   >
     {children}
