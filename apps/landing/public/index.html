@@ -52,7 +52,7 @@
           Consolas, "Liberation Mono", monospace;
 
         /* Exempt display & brand sizes */
-        --text-hero: clamp(2.15rem, 5.4vw, 4.5rem);
+        --text-hero: clamp(2.15rem, 4.3vw, 3.875rem);
         --text-brand: 1.25rem;
 
         /* Strictly 3 body font sizes everywhere below the hero */
@@ -75,7 +75,7 @@
           "Geist", -apple-system, BlinkMacSystemFont, "Hiragino Sans",
           "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP",
           "Yu Gothic UI", "Segoe UI", sans-serif;
-        --text-hero: clamp(2.05rem, 5.4vw, 4.5rem);
+        --text-hero: clamp(2.05rem, 4vw, 3.625rem);
       }
 
       html[lang="zh"] {
@@ -83,7 +83,7 @@
           "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC",
           "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC",
           "Microsoft YaHei", "WenQuanYi Zen Hei", "Segoe UI", sans-serif;
-        --text-hero: clamp(2.05rem, 5.4vw, 4.5rem);
+        --text-hero: clamp(2.05rem, 4.3vw, 3.875rem);
       }
 
       *,
@@ -446,15 +446,22 @@
       }
 
       .hero > .wrap {
-        padding-block-start: clamp(5.5rem, 9.5vh, 6.75rem);
+        padding-block-start: clamp(5.25rem, 9vh, 6.25rem);
         padding-block-end: clamp(3.5rem, 7vh, 5rem);
       }
 
       .hero-head {
         position: relative;
-        text-align: center;
-        max-width: 60rem;
-        margin-inline: auto;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: clamp(1.5rem, 3.2vw, 2.75rem);
+      }
+
+      .hero-copy {
+        min-width: 0;
+        text-align: left;
       }
 
       .hero-title {
@@ -475,7 +482,7 @@
 
       html[lang="ja"] .hero-title,
       html[lang="zh"] .hero-title {
-        line-height: 1.1;
+        line-height: 1.12;
       }
 
       .hero-line {
@@ -484,12 +491,12 @@
 
       .hero-sub {
         margin-block-start: 1.125rem;
-        margin-inline: auto;
-        max-width: 52rem;
+        margin-inline: 0;
+        max-width: 46rem;
         font-size: var(--text-body);
         line-height: 1.75;
         color: var(--fg-prose);
-        text-wrap: balance;
+        text-wrap: pretty;
       }
 
       .hero-sub-line {
@@ -499,7 +506,38 @@
       .hero-action {
         margin-block-start: 1.5rem;
         display: flex;
+        justify-content: flex-start;
+      }
+
+      .hero-mascot {
+        position: relative;
+        display: flex;
+        align-items: center;
         justify-content: center;
+        width: clamp(280px, 23vw, 324px);
+        flex-shrink: 0;
+      }
+
+      .hero-mascot::before {
+        content: "";
+        position: absolute;
+        inset: -10%;
+        pointer-events: none;
+        background: radial-gradient(
+          circle at 55% 52%,
+          rgba(255, 255, 255, 0.095) 0%,
+          rgba(255, 255, 255, 0.03) 44%,
+          transparent 72%
+        );
+      }
+
+      .hero-mascot img {
+        position: relative;
+        z-index: 1;
+        display: block;
+        width: 100%;
+        height: auto;
+        user-select: none;
       }
 
       /* Sharp Vercel monochrome primary CTA: white fill + pure black text, zero shadow */
@@ -1864,6 +1902,29 @@
 
       /* Responsive breakpoints */
       @media (max-width: 960px) {
+        .hero-head {
+          grid-template-columns: minmax(0, 1fr);
+          justify-items: center;
+          gap: 1.75rem;
+        }
+
+        .hero-copy {
+          text-align: center;
+        }
+
+        .hero-sub {
+          margin-inline: auto;
+          text-wrap: balance;
+        }
+
+        .hero-action {
+          justify-content: center;
+        }
+
+        .hero-mascot {
+          width: clamp(200px, 56vw, 240px);
+        }
+
         .workbench-grid,
         .section-intro,
         .rev-strip,
@@ -2160,47 +2221,60 @@
       <section class="hero" id="top" aria-labelledby="hero-title">
         <div class="wrap">
           <div class="hero-head">
-            <h1 class="hero-title" id="hero-title">
-              <span class="hero-line" data-i18n="hero.line1"
-                >Ask an agent,</span
-              >
-              <span class="hero-line" data-i18n="hero.line2"
-                >get a live URL back.</span
-              >
-            </h1>
-            <p class="hero-sub">
-              <span class="hero-sub-line" data-i18n="hero.sub1"
-                >Building is no longer the bottleneck. Publishing and sharing
-                was.</span
-              ><span class="hero-sub-line" data-i18n-html="hero.sub2"
-                >After <code>yoyou init</code>, just ask. Deploy straight to
-                your own Cloudflare (MIT OSS).</span
-              >
-            </p>
-            <div class="hero-action">
-              <a
-                class="cta-primary"
-                href="https://github.com/upamune/yoyou"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <span data-i18n="hero.cta">View GitHub repository</span>
-                <svg
-                  class="cta-arrow"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
+            <div class="hero-copy">
+              <h1 class="hero-title" id="hero-title">
+                <span class="hero-line" data-i18n="hero.line1"
+                  >Ask an agent,</span
                 >
-                  <path
-                    d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10"
-                    stroke="currentColor"
-                    stroke-width="1.75"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </a>
+                <span class="hero-line" data-i18n="hero.line2"
+                  >get a live URL back.</span
+                >
+              </h1>
+              <p class="hero-sub">
+                <span class="hero-sub-line" data-i18n="hero.sub1"
+                  >Building is no longer the bottleneck. Publishing and sharing
+                  was.</span
+                ><span class="hero-sub-line" data-i18n-html="hero.sub2"
+                  >After <code>yoyou init</code>, just ask. Deploy straight to
+                  your own Cloudflare (MIT OSS).</span
+                >
+              </p>
+              <div class="hero-action">
+                <a
+                  class="cta-primary"
+                  href="https://github.com/upamune/yoyou"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span data-i18n="hero.cta">View GitHub repository</span>
+                  <svg
+                    class="cta-arrow"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10"
+                      stroke="currentColor"
+                      stroke-width="1.75"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </a>
+              </div>
             </div>
+            <figure class="hero-mascot">
+              <img
+                src="./mascot.png"
+                width="374"
+                height="362"
+                alt="yoyou mascot, an orange fox with crossed arms and a confident smile"
+                data-i18n-attr="alt:hero.mascotAlt"
+                decoding="async"
+                fetchpriority="high"
+              />
+            </figure>
           </div>
 
           <div
@@ -3335,6 +3409,8 @@ posts.<span class="tok-fn">subscribe</span>({
               sub1: "Building is no longer the bottleneck. Publishing and sharing was.",
               sub2: "After <code>yoyou init</code>, just ask. Deploy straight to your own Cloudflare (MIT OSS).",
               cta: "View GitHub repository",
+              mascotAlt:
+                "yoyou mascot, an orange fox with crossed arms and a confident smile",
             },
             wb: {
               aria: "Agent deploy flow and generated site demos",
@@ -3629,6 +3705,7 @@ posts.<span class="tok-fn">subscribe</span>({
               sub1: "作ること自体は、もうボトルネックではない。誰かに見せて共有するところが面倒だった。",
               sub2: "<code>yoyou init</code> のあとは頼むだけ。自分の Cloudflare にその場で公開できます（MIT OSS）。",
               cta: "GitHub リポジトリを見る",
+              mascotAlt: "腕を組んで得意げに微笑む yoyou の公式狐マスコット",
             },
             wb: {
               aria: "エージェントから公開 URL までの流れと生成デモ",
@@ -3916,6 +3993,7 @@ posts.<span class="tok-fn">subscribe</span>({
               sub1: "构建本身早已不是瓶颈，麻烦的一直是部署上线和分享给别人。",
               sub2: "运行 <code>yoyou init</code> 后直接交给 Agent，即可实时发布到自己的 Cloudflare（MIT 开源）。",
               cta: "查看 GitHub 仓库",
+              mascotAlt: "双臂交叉、自信微笑的 yoyou 官方狐狸吉祥物",
             },
             wb: {
               aria: "Agent 部署流程与生成站点演示",
