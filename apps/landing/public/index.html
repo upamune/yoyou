@@ -1,0 +1,3165 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>yoyou | フォルダを投げると URL が返ってくるホスティング基盤</title>
+    <meta
+      name="description"
+      content="HTML と JS のフォルダをそのまま自分の Cloudflare（Workers / R2 / D1 / Durable Objects / Access）に公開できる、MIT ライセンスの小さなホスティング基盤。"
+    />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        /* Surfaces: crisp gallery paper, cool stone, obsidian stage */
+        --bg-paper: #ffffff;
+        --bg-stone: #f4f5f8;
+        --bg-obsidian: #0e1013;
+        --bg-obsidian-raised: #161920;
+        --bg-obsidian-active: #202531;
+
+        /* Ink & rules (WCAG AA 4.5:1+ across light and dark) */
+        --fg: #17191d;
+        --fg-muted: #505663;
+        --line: #e2e5ed;
+        --line-strong: #c7cddb;
+
+        --fg-dark: #f4f6fa;
+        --fg-dark-muted: #a4abb8;
+        --line-dark: #252a35;
+        --line-dark-strong: #373f50;
+
+        /* Single calibrated cobalt-indigo accent (echoes admin hue 277) */
+        --accent: #3f4ed6;
+        --accent-hover: #303ebf;
+        --accent-soft: rgba(63, 78, 214, 0.08);
+        --accent-dark: #8693ff;
+        --accent-dark-soft: rgba(134, 147, 255, 0.14);
+
+        /* Semantic terminal / status colors on dark surfaces only */
+        --ok-dark: #54d99c;
+        --warn-dark: #e8b75c;
+
+        /* Exactly 2 font families */
+        --font-sans:
+          "IBM Plex Sans JP", ui-sans-serif, system-ui, -apple-system,
+          "Hiragino Sans", sans-serif;
+        --font-mono:
+          "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+        /* Exempt display & brand sizes */
+        --text-hero: clamp(2.15rem, 5.8vw, 4.75rem);
+        --text-brand: 1.25rem;
+
+        /* Strictly 3 body font sizes everywhere below the hero */
+        --text-heading: clamp(1.625rem, 2.8vw, 2.25rem);
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+
+        /* Motion tokens */
+        --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+        --dur-fast: 150ms;
+        --dur-base: 210ms;
+
+        /* Layout */
+        --container: 1120px;
+        --gutter: clamp(1.25rem, 4vw, 2.5rem);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg-paper);
+        color: var(--fg);
+        font-family: var(--font-sans);
+        font-size: 16px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg-paper);
+        color: var(--fg);
+        font-family: var(--font-sans);
+        font-size: var(--text-body);
+        line-height: 1.75;
+        overflow-x: clip;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      ol,
+      pre,
+      figure {
+        margin: 0;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .dark-surface :focus-visible,
+      .obsidian-stage :focus-visible {
+        outline-color: var(--accent-dark);
+      }
+
+      code,
+      pre,
+      .mono {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .wrap {
+        width: 100%;
+        max-width: calc(var(--container) + var(--gutter) * 2);
+        margin-inline: auto;
+        padding-inline: var(--gutter);
+      }
+
+      /* Skip link */
+      .skip-link {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        z-index: 200;
+        background: var(--fg);
+        color: var(--bg-paper);
+        padding: 0.75rem 1.25rem;
+        font-size: var(--text-sm);
+        text-decoration: none;
+      }
+
+      .skip-link:focus {
+        left: 1rem;
+        top: 1rem;
+      }
+
+      /* Sticky single-line header */
+      .site-header {
+        position: fixed;
+        inset-block-start: 0;
+        inset-inline: 0;
+        z-index: 100;
+        background: transparent;
+        border-bottom: 1px solid transparent;
+        transition-property: background-color, border-color, backdrop-filter;
+        transition-duration: var(--dur-base);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .site-header.is-scrolled {
+        background: rgba(255, 255, 255, 0.92);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom-color: var(--line);
+      }
+
+      .header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 4.25rem;
+        gap: 1.5rem;
+      }
+
+      .brand-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.625rem;
+        text-decoration: none;
+        color: var(--fg);
+        flex-shrink: 0;
+      }
+
+      .brand-mark {
+        width: 2.25rem;
+        height: 2.25rem;
+        padding: 0.25rem;
+        display: block;
+      }
+
+      .brand-name {
+        font-size: var(--text-brand);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1;
+      }
+
+      .site-nav {
+        display: flex;
+        align-items: center;
+        gap: 1.75rem;
+        white-space: nowrap;
+      }
+
+      .site-nav a {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--fg-muted);
+        text-decoration: none;
+        padding-block: 0.25rem;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .site-nav a:hover {
+        color: var(--fg);
+      }
+
+      .nav-toggle {
+        display: none;
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--fg);
+        padding: 0.375rem 0.625rem;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        transition-property: border-color, background-color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .nav-toggle:hover {
+        border-color: var(--fg);
+        background: var(--bg-stone);
+      }
+
+      .mobile-drawer {
+        display: none;
+        background: var(--bg-paper);
+        border-bottom: 1px solid var(--line);
+        padding: 0.75rem var(--gutter) 1.25rem;
+      }
+
+      .mobile-drawer.is-open {
+        display: block;
+      }
+
+      .mobile-drawer nav {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+      }
+
+      .mobile-drawer a {
+        font-size: var(--text-body);
+        font-weight: 500;
+        color: var(--fg);
+        text-decoration: none;
+        padding: 0.625rem 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .mobile-drawer a:last-child {
+        border-bottom: 0;
+      }
+
+      /* Section 1: Hero bleeding to y = 0 */
+      .hero {
+        position: relative;
+        padding-block-start: clamp(5.25rem, 8.5vh, 6.5rem);
+        padding-block-end: clamp(3.5rem, 7vh, 5rem);
+        background-color: var(--bg-paper);
+        background-image:
+          linear-gradient(
+            to bottom,
+            rgba(244, 245, 248, 0.72) 0%,
+            rgba(255, 255, 255, 0) 64%
+          ),
+          linear-gradient(
+            to right,
+            rgba(23, 25, 29, 0.04) 1px,
+            transparent 1px
+          ),
+          linear-gradient(
+            to bottom,
+            rgba(23, 25, 29, 0.04) 1px,
+            transparent 1px
+          );
+        background-size:
+          100% 100%,
+          56px 56px,
+          56px 56px;
+        background-position: top center;
+      }
+
+      .hero-head {
+        text-align: center;
+        max-width: 62rem;
+        margin-inline: auto;
+      }
+
+      .hero-title {
+        font-size: var(--text-hero);
+        font-weight: 700;
+        line-height: 1.09;
+        letter-spacing: -0.035em;
+        color: var(--fg);
+        word-break: auto-phrase;
+      }
+
+      .hero-line {
+        display: block;
+      }
+
+      .hero-sub {
+        margin-block-start: 1.125rem;
+        margin-inline: auto;
+        max-width: 42rem;
+        font-size: var(--text-body);
+        line-height: 1.75;
+        color: var(--fg-muted);
+        word-break: auto-phrase;
+      }
+
+      .hero-action {
+        margin-block-start: 1.5rem;
+        display: flex;
+        justify-content: center;
+      }
+
+      .cta-primary {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.625rem;
+        background: var(--fg);
+        color: var(--bg-paper);
+        font-size: var(--text-body);
+        font-weight: 600;
+        line-height: 1;
+        text-decoration: none;
+        padding: 0.9375rem 1.625rem;
+        border-radius: 7px;
+        transition-property: background-color, transform;
+        transition-duration: var(--dur-base);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .cta-primary:hover {
+        background: var(--accent);
+        transform: translateY(-1px);
+      }
+
+      .cta-primary:active {
+        transform: translateY(0);
+      }
+
+      .cta-arrow {
+        width: 1rem;
+        height: 1rem;
+        flex-shrink: 0;
+        transition-property: transform;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .cta-primary:hover .cta-arrow {
+        transform: translate(2px, -2px);
+      }
+
+      /* Hero wide interactive obsidian workbench */
+      .workbench {
+        margin-block-start: clamp(1.75rem, 3.5vh, 2.375rem);
+        background: var(--bg-obsidian);
+        color: var(--fg-dark);
+        border: 1px solid var(--line-dark);
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow:
+          0 24px 60px -24px rgba(14, 16, 19, 0.36),
+          0 6px 18px -8px rgba(14, 16, 19, 0.18);
+      }
+
+      .workbench-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem 1rem;
+        padding: 0.6875rem 1.25rem;
+        border-bottom: 1px solid var(--line-dark);
+        background: var(--bg-obsidian-raised);
+        flex-wrap: wrap;
+      }
+
+      .workbench-note {
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      /* Connected segmented controls (non-button clusters) */
+      .segmented {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        padding: 3px;
+        border-radius: 8px;
+        border: 1px solid var(--line-dark-strong);
+        background: var(--bg-obsidian);
+        overflow-x: auto;
+      }
+
+      .segmented--light {
+        border-color: var(--line-strong);
+        background: var(--bg-paper);
+      }
+
+      .segmented [role="tab"] {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        line-height: 1.3;
+        padding: 0.4375rem 0.875rem;
+        border-radius: 5px;
+        color: var(--fg-dark-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition-property: background-color, color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .segmented [role="tab"]:hover {
+        color: var(--fg-dark);
+      }
+
+      .segmented [role="tab"][aria-selected="true"] {
+        background: var(--bg-obsidian-active);
+        color: var(--fg-dark);
+      }
+
+      .segmented--light [role="tab"] {
+        color: var(--fg-muted);
+      }
+
+      .segmented--light [role="tab"]:hover {
+        color: var(--fg);
+      }
+
+      .segmented--light [role="tab"][aria-selected="true"] {
+        background: var(--fg);
+        color: var(--bg-paper);
+      }
+
+      .workbench-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      }
+
+      .workbench-pane {
+        padding: 1.125rem 1.5rem 1.25rem;
+        min-width: 0;
+      }
+
+      .workbench-pane + .workbench-pane {
+        border-left: 1px solid var(--line-dark);
+      }
+
+      .pane-title {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-bottom: 0.75rem;
+        margin-bottom: 0.875rem;
+        border-bottom: 1px solid var(--line-dark);
+        font-size: var(--text-sm);
+      }
+
+      .pane-title strong {
+        font-weight: 600;
+        color: var(--fg-dark);
+      }
+
+      .pane-title span {
+        color: var(--fg-dark-muted);
+      }
+
+      .file-list {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.375rem 1.25rem;
+        margin-bottom: 0.875rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      .file-list li.is-active {
+        color: var(--accent-dark);
+      }
+
+      .code-view {
+        margin: 0;
+        overflow-x: auto;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        line-height: 1.65;
+        color: #dde3ef;
+      }
+
+      .tok-kw {
+        color: #93a0ff;
+      }
+
+      .tok-str {
+        color: #8fd9b6;
+      }
+
+      .tok-com {
+        color: #828b9e;
+      }
+
+      .tok-fn {
+        color: #e6edf9;
+        font-weight: 500;
+      }
+
+      .terminal-lines {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        line-height: 1.7;
+        padding-bottom: 1rem;
+        border-bottom: 1px solid var(--line-dark);
+        overflow-x: auto;
+      }
+
+      .term-cmd {
+        color: var(--fg-dark);
+      }
+
+      .term-prompt {
+        color: var(--accent-dark);
+        margin-right: 0.5rem;
+      }
+
+      .term-meta {
+        color: var(--fg-dark-muted);
+      }
+
+      .term-url {
+        color: var(--ok-dark);
+        font-weight: 500;
+      }
+
+      .preview-stage {
+        padding-top: 1rem;
+      }
+
+      .preview-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 0.75rem;
+        font-size: var(--text-sm);
+      }
+
+      .preview-head strong {
+        font-weight: 600;
+        color: var(--fg-dark);
+      }
+
+      .preview-head span {
+        color: var(--fg-dark-muted);
+      }
+
+      /* Interactive lunch vote demo */
+      .demo-rows {
+        border-top: 1px solid var(--line-dark);
+      }
+
+      .demo-vote-row {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.5rem 0.5rem;
+        border-bottom: 1px solid var(--line-dark);
+        text-align: left;
+        font-size: var(--text-sm);
+        transition-property: background-color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .demo-vote-row:hover {
+        background: var(--bg-obsidian-raised);
+      }
+
+      .demo-vote-label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+      }
+
+      .demo-bar-track {
+        display: block;
+        height: 4px;
+        width: 100%;
+        background: var(--line-dark);
+        border-radius: 2px;
+        overflow: hidden;
+      }
+
+      .demo-bar-fill {
+        display: block;
+        height: 100%;
+        background: var(--accent-dark);
+        transform-origin: left center;
+        transition-property: width;
+        transition-duration: var(--dur-base);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .demo-vote-count {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        color: var(--fg-dark);
+      }
+
+      .demo-trace {
+        margin-top: 0.75rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      /* Interactive memo demo */
+      .demo-memo-form {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+      }
+
+      .demo-input {
+        background: var(--bg-obsidian-raised);
+        border: 1px solid var(--line-dark-strong);
+        border-radius: 6px;
+        padding: 0.5rem 0.75rem;
+        font-family: var(--font-sans);
+        font-size: var(--text-sm);
+        color: var(--fg-dark);
+        min-width: 0;
+      }
+
+      .demo-input::placeholder {
+        color: var(--fg-dark-muted);
+      }
+
+      .demo-submit {
+        padding: 0.5rem 0.875rem;
+        border-radius: 6px;
+        background: var(--bg-obsidian-active);
+        border: 1px solid var(--line-dark-strong);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--fg-dark);
+        transition-property: background-color, border-color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .demo-submit:hover {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+
+      .demo-memo-list {
+        list-style: none;
+        padding: 0;
+        border-top: 1px solid var(--line-dark);
+      }
+
+      .demo-memo-list li {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.5rem 0;
+        border-bottom: 1px solid var(--line-dark);
+        font-size: var(--text-sm);
+      }
+
+      .demo-memo-author {
+        font-family: var(--font-mono);
+        color: var(--fg-dark-muted);
+        flex-shrink: 0;
+      }
+
+      /* Interactive cursor board demo */
+      .cursor-board {
+        position: relative;
+        height: 9.5rem;
+        border: 1px solid var(--line-dark-strong);
+        border-radius: 8px;
+        background:
+          linear-gradient(
+            to right,
+            rgba(255, 255, 255, 0.04) 1px,
+            transparent 1px
+          ),
+          linear-gradient(
+            to bottom,
+            rgba(255, 255, 255, 0.04) 1px,
+            transparent 1px
+          ),
+          var(--bg-obsidian-raised);
+        background-size: 28px 28px;
+        overflow: hidden;
+        cursor: crosshair;
+      }
+
+      .cursor-marker {
+        position: absolute;
+        left: 0;
+        top: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        pointer-events: none;
+        transition-property: transform;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .cursor-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+      }
+
+      .cursor-dot--self {
+        background: var(--accent-dark);
+      }
+
+      .cursor-dot--peer {
+        background: var(--ok-dark);
+      }
+
+      /* Common section rhythm */
+      .section {
+        padding-block: clamp(4.25rem, 9vw, 6.75rem);
+      }
+
+      .section--stone {
+        background: var(--bg-stone);
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .section--obsidian {
+        background: var(--bg-obsidian);
+        color: var(--fg-dark);
+      }
+
+      .section-heading {
+        font-size: var(--text-heading);
+        font-weight: 700;
+        line-height: 1.28;
+        letter-spacing: -0.025em;
+        color: var(--fg);
+        word-break: auto-phrase;
+        overflow-wrap: break-word;
+      }
+
+      .section--obsidian .section-heading {
+        color: var(--fg-dark);
+      }
+
+      .section-intro {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 1.5rem 3rem;
+        align-items: end;
+        margin-bottom: clamp(2.25rem, 4.5vw, 3.25rem);
+      }
+
+      .prose {
+        font-size: var(--text-body);
+        line-height: 1.75;
+        color: var(--fg-muted);
+        max-width: 62ch;
+      }
+
+      .section--obsidian .prose {
+        color: var(--fg-dark-muted);
+      }
+
+      /* Section 2: Architecture Diagram & Revision Timeline */
+      .arch-stage {
+        background: var(--bg-obsidian);
+        color: var(--fg-dark);
+        border: 1px solid var(--line-dark);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+
+      .arch-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.875rem 1.375rem;
+        background: var(--bg-obsidian-raised);
+        border-bottom: 1px solid var(--line-dark);
+        flex-wrap: wrap;
+      }
+
+      .arch-caption {
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      .arch-canvas {
+        padding: clamp(1.5rem, 3.5vw, 2.5rem);
+      }
+
+      .arch-columns {
+        display: grid;
+        grid-template-columns:
+          minmax(0, 1fr) 2.5rem minmax(0, 1.15fr)
+          2.5rem minmax(0, 1.15fr);
+        align-items: stretch;
+        gap: 0.75rem 0;
+      }
+
+      .arch-col {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        justify-content: center;
+      }
+
+      .arch-node {
+        padding: 1rem 1.125rem;
+        border-radius: 8px;
+        border: 1px solid var(--line-dark);
+        background: var(--bg-obsidian-raised);
+        opacity: 0.48;
+        transition-property: opacity, border-color, background-color;
+        transition-duration: var(--dur-base);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .arch-node.is-active {
+        opacity: 1;
+        border-color: var(--accent-dark);
+        background: var(--bg-obsidian-active);
+      }
+
+      .arch-node-title {
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--fg-dark);
+        line-height: 1.4;
+      }
+
+      .arch-node-path {
+        margin-top: 0.25rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--accent-dark);
+        overflow-wrap: anywhere;
+      }
+
+      .arch-node-desc {
+        margin-top: 0.375rem;
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+        line-height: 1.55;
+      }
+
+      .arch-arrow-col {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .arch-arrow-svg {
+        width: 2.5rem;
+        height: 2.5rem;
+        color: var(--accent-dark);
+      }
+
+      .arch-arrow-svg--mobile {
+        display: none;
+      }
+
+      .arch-flow-summary {
+        margin-top: 1.5rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--line-dark);
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0.5rem 1.25rem;
+        align-items: baseline;
+      }
+
+      .arch-flow-cmd {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--ok-dark);
+      }
+
+      .arch-flow-text {
+        font-size: var(--text-body);
+        color: var(--fg-dark);
+      }
+
+      /* Revision pointer strip below architecture diagram */
+      .rev-strip {
+        margin-top: 2.75rem;
+        padding-top: 2.25rem;
+        border-top: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+        gap: 1.75rem 3rem;
+        align-items: start;
+      }
+
+      .subhead {
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--fg);
+        line-height: 1.5;
+      }
+
+      .section--obsidian .subhead {
+        color: var(--fg-dark);
+      }
+
+      .rev-strip .prose {
+        margin-top: 0.5rem;
+      }
+
+      .rev-panel {
+        border-top: 1px solid var(--line-strong);
+      }
+
+      .rev-row {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 5.5rem 1fr auto;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.875rem 0.75rem;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        font-size: var(--text-sm);
+        transition-property: background-color, color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .rev-row:hover {
+        background: var(--bg-stone);
+      }
+
+      .rev-row[aria-pressed="true"] {
+        background: var(--accent-soft);
+      }
+
+      .rev-id {
+        font-family: var(--font-mono);
+        font-weight: 500;
+        color: var(--fg);
+      }
+
+      .rev-meta {
+        color: var(--fg-muted);
+      }
+
+      .rev-state {
+        font-family: var(--font-mono);
+        color: var(--fg-muted);
+      }
+
+      .rev-row[aria-pressed="true"] .rev-state {
+        color: var(--accent);
+        font-weight: 500;
+      }
+
+      .rev-preview-line {
+        margin-top: 0.875rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+        overflow-wrap: anywhere;
+      }
+
+      .rev-preview-line strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      /* Section 3: Visibility & Origin Isolation */
+      .access-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 2.5rem 3.5rem;
+        align-items: start;
+      }
+
+      .access-table {
+        margin-top: 1.5rem;
+        border-top: 1px solid var(--line-strong);
+      }
+
+      .access-row {
+        display: grid;
+        grid-template-columns: 9.5rem 1fr;
+        gap: 0.5rem 1.25rem;
+        padding: 0.875rem 0;
+        border-bottom: 1px solid var(--line);
+        align-items: baseline;
+      }
+
+      .access-row dt {
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--fg-muted);
+      }
+
+      .access-row dd {
+        margin: 0;
+        font-size: var(--text-body);
+        color: var(--fg);
+      }
+
+      .access-cmd {
+        margin-top: 1.25rem;
+        padding: 0.875rem 1rem;
+        background: var(--bg-obsidian);
+        color: var(--fg-dark);
+        border-radius: 8px;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        overflow-x: auto;
+      }
+
+      .origin-panel {
+        padding-top: 0.25rem;
+      }
+
+      .origin-panel .prose {
+        margin-top: 0.5rem;
+      }
+
+      .origin-svg-wrap {
+        margin-top: 1.5rem;
+        background: var(--bg-paper);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 1.25rem 1.375rem;
+      }
+
+      .origin-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        gap: 1rem;
+        align-items: stretch;
+      }
+
+      .origin-box {
+        padding: 0.375rem 0.25rem;
+      }
+
+      .origin-host {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--fg);
+      }
+
+      .nowrap {
+        white-space: nowrap;
+      }
+
+      .origin-detail {
+        margin-top: 0.375rem;
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+        line-height: 1.55;
+      }
+
+      .origin-wall {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.375rem;
+        padding-inline: 0.25rem;
+      }
+
+      .origin-wall-line {
+        width: 1px;
+        flex: 1;
+        min-height: 1.5rem;
+        border-left: 2px dashed var(--accent);
+      }
+
+      .origin-wall-label {
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--accent);
+        white-space: nowrap;
+      }
+
+      .origin-footnote {
+        margin-top: 1rem;
+        padding-top: 0.875rem;
+        border-top: 1px solid var(--line);
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+      }
+
+      /* Section 4: Fixed 6 Platform APIs */
+      .api-workbench {
+        display: grid;
+        grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+        gap: 2rem 2.75rem;
+        align-items: start;
+      }
+
+      .api-list {
+        border-top: 1px solid var(--line-strong);
+      }
+
+      .api-tab {
+        width: 100%;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: baseline;
+        gap: 0.375rem 1rem;
+        padding: 1rem 0.75rem;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        transition-property: background-color, border-color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .api-tab:hover {
+        background: var(--bg-stone);
+      }
+
+      .api-tab[aria-selected="true"] {
+        background: var(--accent-soft);
+        border-bottom-color: var(--accent);
+      }
+
+      .api-tab-name {
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--fg);
+      }
+
+      .api-tab[aria-selected="true"] .api-tab-name {
+        color: var(--accent);
+      }
+
+      .api-tab-backing {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+      }
+
+      .api-tab-brief {
+        grid-column: 1 / -1;
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+      }
+
+      .api-inspector {
+        background: var(--bg-obsidian);
+        color: var(--fg-dark);
+        border: 1px solid var(--line-dark);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+
+      .api-inspector-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1rem 1.375rem;
+        background: var(--bg-obsidian-raised);
+        border-bottom: 1px solid var(--line-dark);
+        flex-wrap: wrap;
+      }
+
+      .api-inspector-head strong {
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--fg-dark);
+      }
+
+      .api-inspector-head span {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--accent-dark);
+      }
+
+      .api-inspector-body {
+        padding: 0;
+      }
+
+      .api-inspector-desc {
+        padding: 1.25rem 1.375rem;
+        font-size: var(--text-body);
+        line-height: 1.75;
+        color: var(--fg-dark-muted);
+        border-bottom: 1px solid var(--line-dark);
+      }
+
+      .api-inspector-code {
+        padding: 1.25rem 1.375rem;
+        overflow-x: auto;
+      }
+
+      .api-inspector-foot {
+        padding: 0.9375rem 1.375rem;
+        border-top: 1px solid var(--line-dark);
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      .philosophy-strip {
+        margin-top: 2.5rem;
+        padding-top: 1.75rem;
+        border-top: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+        gap: 1rem 2.75rem;
+        align-items: baseline;
+      }
+
+      /* Section 5: Agent-ready on Full-Bleed Obsidian */
+      .agent-pillars {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2rem 2.25rem;
+        margin-bottom: 2.75rem;
+      }
+
+      .agent-pillar {
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--line-dark-strong);
+      }
+
+      .agent-pillar .prose {
+        margin-top: 0.625rem;
+      }
+
+      .agent-log-panel {
+        background: var(--bg-obsidian-raised);
+        border: 1px solid var(--line-dark);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+
+      .agent-log-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.875rem 1.375rem;
+        border-bottom: 1px solid var(--line-dark);
+        flex-wrap: wrap;
+      }
+
+      .agent-log-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.625rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--fg-dark);
+      }
+
+      .agent-log-brand img {
+        width: 1.75rem;
+        height: 1.75rem;
+        padding: 0.1875rem;
+        display: block;
+      }
+
+      .agent-log-sub {
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      .agent-log-body {
+        display: grid;
+        grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+      }
+
+      .agent-cmd-pane {
+        padding: 1.375rem;
+        border-right: 1px solid var(--line-dark);
+        overflow-x: auto;
+      }
+
+      .agent-audit-pane {
+        padding: 1.375rem;
+        overflow-x: auto;
+      }
+
+      .audit-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--text-sm);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .audit-table th,
+      .audit-table td {
+        text-align: left;
+        padding: 0.5625rem 0.625rem;
+        border-bottom: 1px solid var(--line-dark);
+        white-space: nowrap;
+      }
+
+      .audit-table th {
+        color: var(--fg-dark-muted);
+        font-weight: 500;
+      }
+
+      .audit-table td {
+        color: var(--fg-dark);
+        font-family: var(--font-mono);
+      }
+
+      .audit-table tr:last-child td {
+        border-bottom: 0;
+      }
+
+      /* Section 6: Getting Started & Honest Status */
+      .start-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+        gap: 2.25rem 3.5rem;
+        align-items: start;
+      }
+
+      .start-list {
+        margin-top: 1.25rem;
+        padding-left: 1.25rem;
+        font-size: var(--text-body);
+        line-height: 1.75;
+        color: var(--fg);
+      }
+
+      .start-list li + li {
+        margin-top: 0.5rem;
+      }
+
+      .status-notice {
+        margin-top: 1.5rem;
+        padding: 1rem 1.25rem;
+        background: var(--bg-stone);
+        border-left: 3px solid var(--accent);
+        font-size: var(--text-body);
+        line-height: 1.75;
+        color: var(--fg);
+      }
+
+      .inline-links {
+        margin-top: 1.5rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1.75rem;
+      }
+
+      .text-link {
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        text-decoration-thickness: 1.5px;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .text-link:hover {
+        color: var(--fg);
+      }
+
+      .cli-sheet {
+        background: var(--bg-obsidian);
+        color: var(--fg-dark);
+        border: 1px solid var(--line-dark);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+
+      .cli-sheet-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.75rem 1.25rem;
+        background: var(--bg-obsidian-raised);
+        border-bottom: 1px solid var(--line-dark);
+        font-size: var(--text-sm);
+      }
+
+      .cli-sheet-pkg {
+        font-family: var(--font-mono);
+        color: var(--fg-dark-muted);
+      }
+
+      .copy-action {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--accent-dark);
+        padding: 0.25rem 0.5rem;
+        border-radius: 4px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition-property: background-color, color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .copy-action:hover {
+        background: var(--accent-dark-soft);
+        color: var(--fg-dark);
+      }
+
+      .cli-commands {
+        padding: 1.25rem 1.375rem;
+        overflow-x: auto;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        line-height: 1.85;
+      }
+
+      .cli-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 1.25rem;
+        white-space: nowrap;
+      }
+
+      .cli-comment {
+        color: var(--fg-dark-muted);
+      }
+
+      .cli-sheet-foot {
+        padding: 0.875rem 1.375rem;
+        border-top: 1px solid var(--line-dark);
+        font-size: var(--text-sm);
+        color: var(--fg-dark-muted);
+      }
+
+      /* Footer */
+      .site-footer {
+        border-top: 1px solid var(--line);
+        padding-block: 2.5rem 3rem;
+        background: var(--bg-paper);
+      }
+
+      .footer-inner {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1.5rem 2.5rem;
+        flex-wrap: wrap;
+      }
+
+      .footer-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+
+      .footer-meta {
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+        line-height: 1.65;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.5rem;
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+      }
+
+      .footer-links a {
+        text-decoration: none;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .footer-links a:hover {
+        color: var(--fg);
+      }
+
+      /* Responsive breakpoints */
+      @media (max-width: 960px) {
+        .workbench-grid,
+        .section-intro,
+        .rev-strip,
+        .access-layout,
+        .api-workbench,
+        .philosophy-strip,
+        .agent-log-body,
+        .start-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .workbench-pane + .workbench-pane {
+          border-left: 0;
+          border-top: 1px solid var(--line-dark);
+        }
+
+        .agent-cmd-pane {
+          border-right: 0;
+          border-bottom: 1px solid var(--line-dark);
+        }
+
+        .agent-pillars {
+          grid-template-columns: 1fr;
+          gap: 1.5rem;
+        }
+
+        .arch-columns {
+          grid-template-columns: 1fr;
+          gap: 0.5rem;
+        }
+
+        .arch-arrow-svg--desktop {
+          display: none;
+        }
+
+        .arch-arrow-svg--mobile {
+          display: block;
+          width: 1.75rem;
+          height: 1.75rem;
+        }
+
+        .arch-flow-summary {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 720px) {
+        .site-nav {
+          display: none;
+        }
+
+        .nav-toggle {
+          display: inline-flex;
+          align-items: center;
+        }
+
+        .segmented [role="tab"] {
+          padding: 0.375rem 0.625rem;
+        }
+
+        .workbench-pane {
+          padding: 1rem 1.125rem;
+        }
+
+        .arch-bar {
+          padding: 0.75rem 1rem;
+        }
+
+        .arch-canvas {
+          padding: 1.125rem;
+        }
+
+        .origin-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .origin-wall {
+          flex-direction: row;
+          padding-block: 0.25rem;
+        }
+
+        .origin-wall-line {
+          min-height: 0;
+          height: 1px;
+          width: auto;
+          border-left: 0;
+          border-top: 2px dashed var(--accent);
+        }
+
+        .access-row {
+          grid-template-columns: 1fr;
+          gap: 0.25rem;
+        }
+
+        .rev-row {
+          grid-template-columns: 4.5rem 1fr;
+        }
+
+        .rev-state {
+          grid-column: 1 / -1;
+        }
+
+        .cli-line {
+          flex-direction: column;
+          gap: 0;
+          white-space: normal;
+          margin-bottom: 0.5rem;
+        }
+
+        .cli-line:last-child {
+          margin-bottom: 0;
+        }
+      }
+
+      /* Reduced motion */
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+
+        *,
+        *::before,
+        *::after {
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+        }
+
+        .cta-primary:hover,
+        .cta-primary:hover .cta-arrow {
+          transform: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">本文へスキップ</a>
+
+    <header class="site-header" id="site-header">
+      <div class="wrap header-inner">
+        <a class="brand-link" href="#top" aria-label="yoyou トップ">
+          <img
+            class="brand-mark"
+            src="./favicon.svg"
+            alt=""
+            width="30"
+            height="30"
+          />
+          <span class="brand-name">yoyou</span>
+        </a>
+
+        <nav class="site-nav" aria-label="ページ内ナビゲーション">
+          <a href="#architecture">仕組み</a>
+          <a href="#visibility">公開範囲</a>
+          <a href="#apis">プラットフォーム API</a>
+          <a href="#agents">エージェント</a>
+          <a href="#start">はじめ方</a>
+        </nav>
+
+        <button
+          class="nav-toggle"
+          type="button"
+          id="nav-toggle"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+        >
+          メニュー
+        </button>
+      </div>
+
+      <div class="mobile-drawer" id="mobile-drawer">
+        <nav aria-label="モバイルナビゲーション">
+          <a href="#architecture">仕組み</a>
+          <a href="#visibility">公開範囲</a>
+          <a href="#apis">プラットフォーム API</a>
+          <a href="#agents">エージェント</a>
+          <a href="#start">はじめ方</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Section 1: Monumental Hero + Wide Interactive Deploy Workbench -->
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="wrap">
+          <div class="hero-head">
+            <h1 class="hero-title" id="hero-title">
+              <span class="hero-line">フォルダを投げると、</span>
+              <span class="hero-line">URL が返ってくる。</span>
+            </h1>
+            <p class="hero-sub">
+              Shopify Quick の体験を自分の Cloudflare 上に再構成した、MIT
+              ライセンスのホスティング基盤。ビルドも設定ファイルも要りません（公開準備中）。
+            </p>
+            <div class="hero-action">
+              <a
+                class="cta-primary"
+                href="https://github.com/upamune/yoyou"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>GitHub リポジトリを見る</span>
+                <svg
+                  class="cta-arrow"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4.5 11.5L11.5 4.5M11.5 4.5H6M11.5 4.5V10"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </a>
+            </div>
+          </div>
+
+          <div
+            class="workbench obsidian-stage"
+            aria-label="フォルダから URL へのデプロイ体験"
+          >
+            <div class="workbench-bar">
+              <div
+                class="segmented"
+                role="tablist"
+                aria-label="サンプルフォルダを切り替え"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-sample="lunch"
+                >
+                  lunch/
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-sample="memo"
+                >
+                  memo/
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-sample="cursors"
+                >
+                  cursors/
+                </button>
+              </div>
+              <span class="workbench-note">
+                フレームワーク不要 / ビルド不要 / 設定ファイル不要
+              </span>
+            </div>
+
+            <div class="workbench-grid">
+              <div class="workbench-pane">
+                <div class="pane-title">
+                  <strong id="wb-folder-name">./lunch</strong>
+                  <span id="wb-folder-summary">2 ファイル（合計 2.1 KB）</span>
+                </div>
+                <ul class="file-list" id="wb-file-list">
+                  <li class="is-active">index.html</li>
+                  <li>style.css</li>
+                </ul>
+                <pre class="code-view" id="wb-code"></pre>
+              </div>
+
+              <div class="workbench-pane">
+                <div class="pane-title">
+                  <strong>デプロイと公開 URL</strong>
+                  <span class="mono" id="wb-rev-meta">rev 3 / invited</span>
+                </div>
+                <div class="terminal-lines" id="wb-terminal"></div>
+                <div class="preview-stage" id="wb-preview"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2: How It Works + Immutable Revisions -->
+      <section class="section" id="architecture" aria-labelledby="arch-heading">
+        <div class="wrap">
+          <div class="section-intro">
+            <h2 class="section-heading" id="arch-heading">
+              フォルダの保存から配信・API 応答まで、自分の Cloudflare だけで動く
+            </h2>
+            <p class="prose">
+              自分の Cloudflare アカウント（Workers / R2 / D1 / Durable Objects
+              / Access）だけで完結します。管理 API Worker がフォルダの中身を R2
+              の不変スナップショットとして保存し、D1
+              に現行リビジョンと公開範囲を記録。ブラウザの閲覧は配信 Worker
+              がサブドメインごとに解決し、同一オリジンの
+              <code>/_yoyou/api/*</code> へ届いたサイト側 API を API Worker
+              が処理します。
+            </p>
+          </div>
+
+          <div class="arch-stage obsidian-stage">
+            <div class="arch-bar">
+              <div
+                class="segmented"
+                role="tablist"
+                aria-label="仕組みの流れを切り替え"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-flow="deploy"
+                >
+                  デプロイ
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-flow="serve"
+                >
+                  配信・API
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-flow="rollback"
+                >
+                  ロールバック
+                </button>
+              </div>
+              <span class="arch-caption">
+                タブを選ぶと該当する経路が強調されます
+              </span>
+            </div>
+
+            <div class="arch-canvas">
+              <div class="arch-columns">
+                <div class="arch-col">
+                  <div class="arch-node is-active" data-node="cli">
+                    <div class="arch-node-title">CLI / MCP エージェント</div>
+                    <div class="arch-node-path">yoyou deploy ./site lunch</div>
+                    <div class="arch-node-desc">
+                      フォルダをそのまま multipart で送信。ビルドは不要。
+                    </div>
+                  </div>
+                  <div class="arch-node" data-node="browser">
+                    <div class="arch-node-title">ブラウザ</div>
+                    <div class="arch-node-path">
+                      https://lunch.&lt;自分のドメイン&gt;/
+                    </div>
+                    <div class="arch-node-desc">
+                      静的ページの閲覧と、同一オリジン API の呼び出し。
+                    </div>
+                  </div>
+                </div>
+
+                <div class="arch-arrow-col" aria-hidden="true">
+                  <svg
+                    class="arch-arrow-svg arch-arrow-svg--desktop"
+                    viewBox="0 0 40 40"
+                    fill="none"
+                  >
+                    <path
+                      d="M6 20H32M32 20L25 13M32 20L25 27"
+                      stroke="currentColor"
+                      stroke-width="1.75"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <svg
+                    class="arch-arrow-svg arch-arrow-svg--mobile"
+                    viewBox="0 0 28 28"
+                    fill="none"
+                  >
+                    <path
+                      d="M14 4V22M14 22L8 16M14 22L20 16"
+                      stroke="currentColor"
+                      stroke-width="1.75"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
+
+                <div class="arch-col">
+                  <div class="arch-node is-active" data-node="api">
+                    <div class="arch-node-title">管理 API Worker</div>
+                    <div class="arch-node-path">
+                      api.&lt;自分のドメイン&gt; / /_yoyou/api/*
+                    </div>
+                    <div class="arch-node-desc">
+                      デプロイ・ポインタ切替と、固定 6 点のプラットフォーム API
+                      を処理。
+                    </div>
+                  </div>
+                  <div class="arch-node" data-node="delivery">
+                    <div class="arch-node-title">配信 Worker</div>
+                    <div class="arch-node-path">*.&lt;自分のドメイン&gt;/*</div>
+                    <div class="arch-node-desc">
+                      サブドメインからサイトを解決し、公開範囲を判定して R2
+                      から配信。
+                    </div>
+                  </div>
+                </div>
+
+                <div class="arch-arrow-col" aria-hidden="true">
+                  <svg
+                    class="arch-arrow-svg arch-arrow-svg--desktop"
+                    viewBox="0 0 40 40"
+                    fill="none"
+                  >
+                    <path
+                      d="M6 20H32M32 20L25 13M32 20L25 27"
+                      stroke="currentColor"
+                      stroke-width="1.75"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <svg
+                    class="arch-arrow-svg arch-arrow-svg--mobile"
+                    viewBox="0 0 28 28"
+                    fill="none"
+                  >
+                    <path
+                      d="M14 4V22M14 22L8 16M14 22L20 16"
+                      stroke="currentColor"
+                      stroke-width="1.75"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
+
+                <div class="arch-col">
+                  <div class="arch-node is-active" data-node="r2">
+                    <div class="arch-node-title">Cloudflare R2</div>
+                    <div class="arch-node-path">
+                      sites/lunch/revisions/3/...
+                    </div>
+                    <div class="arch-node-desc">
+                      デプロイごとの不変スナップショットとアップロードファイルを保存。
+                    </div>
+                  </div>
+                  <div class="arch-node is-active" data-node="d1">
+                    <div class="arch-node-title">D1 / Durable Objects</div>
+                    <div class="arch-node-path">
+                      現行 rev = 3 / 公開範囲 / 監査ログ
+                    </div>
+                    <div class="arch-node-desc">
+                      現行リビジョンのポインタ、招待、DB、WebSocket・Warehouse
+                      を保持。
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="arch-flow-summary">
+                <span class="arch-flow-cmd" id="arch-flow-cmd">
+                  $ yoyou deploy ./site lunch
+                </span>
+                <p class="arch-flow-text" id="arch-flow-text">
+                  フォルダの中身を管理 API Worker へ送り、R2
+                  に新しい不変リビジョンを作成します。D1
+                  の現行ポインタを更新して公開 URL を返します。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="rev-strip">
+            <div>
+              <h3 class="subhead">
+                不変スナップショットだから、戻すのも比べるのも一瞬
+              </h3>
+              <p class="prose">
+                デプロイのたびに新しいリビジョン番号が増え、過去のファイルは上書きしません。ロールバックは
+                D1 の現行ポインタを付け替えるだけで完了します。旧版も
+                <code>/rev/&lt;n&gt;/</code>
+                のパスからいつでもプレビューできます。
+              </p>
+            </div>
+            <div>
+              <div
+                class="rev-panel"
+                role="group"
+                aria-label="リビジョン切替シミュレーション"
+              >
+                <button
+                  type="button"
+                  class="rev-row"
+                  data-rev="3"
+                  aria-pressed="true"
+                >
+                  <span class="rev-id tabular">rev 3</span>
+                  <span class="rev-meta">メニュー候補を追加</span>
+                  <span class="rev-state">現行ポインタ</span>
+                </button>
+                <button
+                  type="button"
+                  class="rev-row"
+                  data-rev="2"
+                  aria-pressed="false"
+                >
+                  <span class="rev-id tabular">rev 2</span>
+                  <span class="rev-meta">投票集計バーを追加</span>
+                  <span class="rev-state">/rev/2/ でプレビュー</span>
+                </button>
+                <button
+                  type="button"
+                  class="rev-row"
+                  data-rev="1"
+                  aria-pressed="false"
+                >
+                  <span class="rev-id tabular">rev 1</span>
+                  <span class="rev-meta">初回デプロイ</span>
+                  <span class="rev-state">/rev/1/ でプレビュー</span>
+                </button>
+              </div>
+              <p class="rev-preview-line" id="rev-preview-line">
+                公開中:
+                <strong>https://lunch.&lt;自分のドメイン&gt;/</strong>（rev 3）
+                / 旧版確認: <code>/rev/2/</code>
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: Visibility & Origin Isolation -->
+      <section
+        class="section section--stone"
+        id="visibility"
+        aria-labelledby="vis-heading"
+      >
+        <div class="wrap">
+          <div class="section-intro">
+            <h2 class="section-heading" id="vis-heading">
+              公開範囲は 3 段階。サブドメイン分離でサイト同士は干渉しない
+            </h2>
+            <p class="prose">
+              サイト単位だけでなくパス単位でも公開範囲を切り替えられます。閲覧者の認証は
+              Cloudflare Access のメール認証（One-time
+              PIN）に任せ、共有パスワードは使いません。
+            </p>
+          </div>
+
+          <div class="access-layout">
+            <div>
+              <div
+                class="segmented segmented--light"
+                role="tablist"
+                aria-label="公開範囲の種類"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-vis="public"
+                >
+                  public
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-vis="invited"
+                >
+                  invited
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-vis="private"
+                >
+                  private
+                </button>
+              </div>
+
+              <dl class="access-table">
+                <div class="access-row">
+                  <dt>閲覧できる人</dt>
+                  <dd id="vis-read">
+                    URL を知っている人なら誰でも（匿名を含む）
+                  </dd>
+                </div>
+                <div class="access-row">
+                  <dt>API への書き込み</dt>
+                  <dd id="vis-write">
+                    Cloudflare Access
+                    でログインした閲覧者のみ（匿名は読み取り専用）
+                  </dd>
+                </div>
+                <div class="access-row">
+                  <dt>パス単位の制御</dt>
+                  <dd id="vis-path">
+                    サイト全体を公開しつつ、<code>/drafts/</code> 配下だけ
+                    <code>private</code> や <code>invited</code> に絞れる
+                  </dd>
+                </div>
+                <div class="access-row">
+                  <dt>ログイン方式</dt>
+                  <dd>
+                    Cloudflare Access の One-time
+                    PIN（メールアドレス単位で招待・解除）
+                  </dd>
+                </div>
+              </dl>
+
+              <pre class="access-cmd" id="vis-cmd">
+$ yoyou visibility set lunch public</pre>
+            </div>
+
+            <div class="origin-panel">
+              <h3 class="subhead">サイトごとに別オリジンで隔離する</h3>
+              <p class="prose">
+                全サイトを同一ホストのパス分けにすると、あるサイトの JS
+                が閲覧者の権限で別サイトの中身や API を読めてしまいます。yoyou
+                はサイトごとにサブドメインを切ることで、ブラウザの同一オリジンポリシーによる境界を保ちます。
+              </p>
+
+              <div class="origin-svg-wrap">
+                <div class="origin-grid">
+                  <div class="origin-box">
+                    <div class="origin-host">
+                      lunch.<wbr /><span class="nowrap"
+                        >&lt;自分のドメイン&gt;</span
+                      >
+                    </div>
+                    <div class="origin-detail">
+                      静的ファイルと
+                      <code>/_yoyou/api/*</code>
+                      はこのサブドメイン内だけに閉じる。
+                    </div>
+                  </div>
+                  <div class="origin-wall" aria-hidden="true">
+                    <span class="origin-wall-line"></span>
+                    <span class="origin-wall-label">別オリジン</span>
+                    <span class="origin-wall-line"></span>
+                  </div>
+                  <div class="origin-box">
+                    <div class="origin-host">
+                      notes.<wbr /><span class="nowrap"
+                        >&lt;自分のドメイン&gt;</span
+                      >
+                    </div>
+                    <div class="origin-detail">
+                      別サイトの JS からはページも DB もファイルも読み取れない。
+                    </div>
+                  </div>
+                </div>
+                <p class="origin-footnote">
+                  Cookie
+                  もホスト限定（<code>__Host-yoyou-access</code>）で発行し、同一親ドメイン下の別サイトからの書き込みもサーバー側で拒否します。
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Fixed 6 Platform APIs -->
+      <section class="section" id="apis" aria-labelledby="apis-heading">
+        <div class="wrap">
+          <div class="section-intro">
+            <h2 class="section-heading" id="apis-heading">
+              サイト側 API は固定の 6 点だけ。だからシンプルに作れる
+            </h2>
+            <p class="prose">
+              ページの JS からは配信 Worker が自動で配る同梱クライアント
+              <code>/_yoyou/client.js</code>
+              を import するだけで呼べます。API
+              キーもバックエンドの構築もサイト側には要りません。
+            </p>
+          </div>
+
+          <div class="api-workbench">
+            <div
+              class="api-list"
+              role="tablist"
+              aria-label="プラットフォーム API の一覧"
+              aria-orientation="vertical"
+            >
+              <button
+                type="button"
+                class="api-tab"
+                role="tab"
+                aria-selected="true"
+                data-api="db"
+              >
+                <span class="api-tab-name">Database</span>
+                <span class="api-tab-backing">D1</span>
+                <span class="api-tab-brief">
+                  スキーマレスな文書ストアとリアルタイム購読
+                </span>
+              </button>
+              <button
+                type="button"
+                class="api-tab"
+                role="tab"
+                aria-selected="false"
+                data-api="files"
+              >
+                <span class="api-tab-name">File uploads</span>
+                <span class="api-tab-backing">R2</span>
+                <span class="api-tab-brief">
+                  画像・PDF などのアップロードと同一オリジン配信
+                </span>
+              </button>
+              <button
+                type="button"
+                class="api-tab"
+                role="tab"
+                aria-selected="false"
+                data-api="ai"
+              >
+                <span class="api-tab-name">AI</span>
+                <span class="api-tab-backing">Workers AI / Ollama</span>
+                <span class="api-tab-brief">
+                  チャット補完・ストリーム・画像生成のプロキシ
+                </span>
+              </button>
+              <button
+                type="button"
+                class="api-tab"
+                role="tab"
+                aria-selected="false"
+                data-api="warehouse"
+              >
+                <span class="api-tab-name">Data warehouse</span>
+                <span class="api-tab-backing">Durable Object</span>
+                <span class="api-tab-brief">
+                  サイトごとの強い整合性を持つキー・バリューと加算
+                </span>
+              </button>
+              <button
+                type="button"
+                class="api-tab"
+                role="tab"
+                aria-selected="false"
+                data-api="ws"
+              >
+                <span class="api-tab-name">WebSocket</span>
+                <span class="api-tab-backing">Durable Object</span>
+                <span class="api-tab-brief">
+                  ルーム単位のリアルタイム中継と参加者一覧
+                </span>
+              </button>
+              <button
+                type="button"
+                class="api-tab"
+                role="tab"
+                aria-selected="false"
+                data-api="identity"
+              >
+                <span class="api-tab-name">Identity</span>
+                <span class="api-tab-backing">Cloudflare Access</span>
+                <span class="api-tab-brief">
+                  閲覧者のメールアドレス・ロール・サイト別表示名
+                </span>
+              </button>
+            </div>
+
+            <div class="api-inspector obsidian-stage" role="tabpanel">
+              <div class="api-inspector-head">
+                <strong id="api-title">Database</strong>
+                <span id="api-endpoint">/_yoyou/api/db/:collection</span>
+              </div>
+              <div class="api-inspector-body">
+                <p class="api-inspector-desc" id="api-desc"></p>
+                <div class="api-inspector-code">
+                  <pre class="code-view" id="api-code"></pre>
+                </div>
+                <p class="api-inspector-foot" id="api-foot"></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="philosophy-strip">
+            <h3 class="subhead">カスタムバックエンドや cron は足さない</h3>
+            <p class="prose">
+              制約こそが単純さと創造性を生む、という Shopify Quick
+              本家の設計思想を受け継いでいます。能力セットをこの 6
+              点に固定することで、どのサイトも HTML と JS
+              のフォルダだけで完結し、管理もデプロイも軽く保てます。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5: Built for Agents -->
+      <section
+        class="section section--obsidian dark-surface"
+        id="agents"
+        aria-labelledby="agents-heading"
+      >
+        <div class="wrap">
+          <div class="section-intro">
+            <h2 class="section-heading" id="agents-heading">
+              エージェントに「作って公開して」と頼み、権限と履歴は手元に残す
+            </h2>
+            <p class="prose">
+              <code>yoyou init</code>
+              でプロジェクトにスキルと MCP
+              定義を置けば、エージェントがそのままサイトを作って公開できます。書ける範囲の制限と監査ログで、任せる側の安心も担保します。
+            </p>
+          </div>
+
+          <div class="agent-pillars">
+            <div class="agent-pillar">
+              <h3 class="subhead">スキルと MCP を 1 コマンドで配置</h3>
+              <p class="prose">
+                <code>yoyou init</code> が <code>.claude/skills/yoyou/</code> と
+                <code>.mcp.json</code>（<code>yoyou mcp</code
+                >）を配置。同梱クライアントの書き方と公開手順をエージェントへ渡します。
+              </p>
+            </div>
+            <div class="agent-pillar">
+              <h3 class="subhead">書けるサイトをトークンごとに絞る</h3>
+              <p class="prose">
+                エージェントごとにスコープ（<code>deploy</code> /
+                <code>share</code>）と名前空間（例:
+                <code>agent-*</code>）を限定した API
+                トークンを発行でき、関係のないサイトは上書きさせません。
+              </p>
+            </div>
+            <div class="agent-pillar">
+              <h3 class="subhead">誰が何を公開したかを監査ログに残す</h3>
+              <p class="prose">
+                デプロイ、ロールバック、公開範囲の変更は D1
+                の監査ログに記録します。想定外の公開があっても
+                <code>yoyou rollback</code> で前のリビジョンへ即座に戻せます。
+              </p>
+            </div>
+          </div>
+
+          <div class="agent-log-panel">
+            <div class="agent-log-head">
+              <div class="agent-log-brand">
+                <img src="./logo-white.png" alt="" width="22" height="22" />
+                <span>yoyou tokens / yoyou audit</span>
+              </div>
+              <span class="agent-log-sub">
+                名前空間を絞ったトークン発行と D1 の監査ログ例
+              </span>
+            </div>
+
+            <div class="agent-log-body">
+              <div class="agent-cmd-pane">
+                <pre
+                  class="code-view"
+                ><span class="tok-com"># 1. プロジェクトにスキルと MCP 定義を置く</span>
+<span class="term-prompt">$</span>yoyou init
+
+<span class="tok-com"># 2. 書けるサイトを agent-* だけに絞ったトークンを発行</span>
+<span class="term-prompt">$</span>yoyou tokens issue codex \
+    --scope deploy \
+    --namespace <span class="tok-str">'agent-*'</span>
+
+<span class="tok-com"># 3. 公開履歴を監査ログで確認</span>
+<span class="term-prompt">$</span>yoyou audit --limit 3</pre>
+              </div>
+
+              <div class="agent-audit-pane">
+                <table class="audit-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">時刻 (UTC)</th>
+                      <th scope="col">トークン</th>
+                      <th scope="col">操作</th>
+                      <th scope="col">対象</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>12:04:18</td>
+                      <td>codex</td>
+                      <td>deploy</td>
+                      <td>agent-lunch (rev 3)</td>
+                    </tr>
+                    <tr>
+                      <td>12:06:02</td>
+                      <td>owner</td>
+                      <td>visibility</td>
+                      <td>agent-lunch (invited)</td>
+                    </tr>
+                    <tr>
+                      <td>12:09:44</td>
+                      <td>owner</td>
+                      <td>rollback</td>
+                      <td>agent-lunch (rev 2)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 6: Getting Started & Honest Status -->
+      <section class="section" id="start" aria-labelledby="start-heading">
+        <div class="wrap">
+          <div class="section-intro">
+            <h2 class="section-heading" id="start-heading">
+              自分の Cloudflare アカウントと自分のドメインで立てる
+            </h2>
+            <p class="prose">
+              yoyou はセルフホスト型の OSS です。R2・D1 の作成から Access
+              の設定、両 Worker のデプロイまでの全手順をリポジトリの
+              <code>docs/SETUP.md</code> にまとめています。
+            </p>
+          </div>
+
+          <div class="start-grid">
+            <div>
+              <h3 class="subhead">必要な環境</h3>
+              <ul class="start-list">
+                <li>
+                  自分の Cloudflare アカウントと、Cloudflare DNS
+                  で管理している自分のドメイン
+                </li>
+                <li>
+                  Node.js 24（24.2 以上）。CLI パッケージ名は npm の
+                  <code>@upamune/yoyou</code>
+                </li>
+                <li>
+                  セットアップ手順と管理
+                  API・料金見積もりのドキュメントはリポジトリに同梱
+                </li>
+              </ul>
+
+              <div class="status-notice">
+                現在、GitHub リポジトリ（<code>upamune/yoyou</code>）および npm
+                パッケージ（<code>@upamune/yoyou</code>）は公開準備中です。公開後にリポジトリからセットアップ手順を参照できます。
+              </div>
+
+              <div class="inline-links">
+                <a
+                  class="text-link"
+                  href="https://github.com/upamune/yoyou"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  GitHub: upamune/yoyou ↗
+                </a>
+                <a
+                  class="text-link"
+                  href="https://github.com/upamune/yoyou/blob/main/docs/SETUP.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  docs/SETUP.md（公開先）↗
+                </a>
+              </div>
+            </div>
+
+            <div class="cli-sheet obsidian-stage">
+              <div class="cli-sheet-bar">
+                <span class="cli-sheet-pkg"
+                  >@upamune/yoyou / Node.js 24.2+</span
+                >
+                <button
+                  type="button"
+                  class="copy-action"
+                  id="copy-cli"
+                  aria-live="polite"
+                >
+                  コピー
+                </button>
+              </div>
+              <div class="cli-commands" id="cli-commands">
+                <div class="cli-line">
+                  <span
+                    ><span class="term-prompt">$</span>yoyou deploy ./site
+                    lunch</span
+                  >
+                  <span class="cli-comment"># フォルダをそのまま公開</span>
+                </div>
+                <div class="cli-line">
+                  <span><span class="term-prompt">$</span>yoyou init</span>
+                  <span class="cli-comment"># スキルと MCP 定義を配置</span>
+                </div>
+                <div class="cli-line">
+                  <span
+                    ><span class="term-prompt">$</span>yoyou rollback
+                    lunch</span
+                  >
+                  <span class="cli-comment"># 現行ポインタを 1 つ前へ戻す</span>
+                </div>
+                <div class="cli-line">
+                  <span
+                    ><span class="term-prompt">$</span>yoyou visibility set
+                    lunch invited</span
+                  >
+                  <span class="cli-comment"># 公開範囲を招待限定へ変更</span>
+                </div>
+              </div>
+              <div class="cli-sheet-foot">
+                公開前はリポジトリ内の CLI を直接実行できます（npm
+                公開準備中）。
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <div class="footer-brand">
+          <a class="brand-link" href="#top" aria-label="yoyou ページ上部へ">
+            <img
+              class="brand-mark"
+              src="./favicon.svg"
+              alt=""
+              width="26"
+              height="26"
+            />
+            <span class="brand-name">yoyou</span>
+          </a>
+          <p class="footer-meta">
+            MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access
+            <br />
+            GitHub リポジトリおよび npm パッケージ（@upamune/yoyou）は公開準備中
+          </p>
+        </div>
+
+        <div class="footer-links">
+          <a href="#architecture">仕組み</a>
+          <a href="#visibility">公開範囲</a>
+          <a href="#apis">プラットフォーム API</a>
+          <a href="#agents">エージェント</a>
+          <a href="#start">はじめ方</a>
+          <a
+            href="https://github.com/upamune/yoyou"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub ↗
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      (() => {
+        /* 1. Sticky header surface separation on scroll */
+        const header = document.getElementById("site-header");
+        const syncHeader = () => {
+          header.classList.toggle("is-scrolled", window.scrollY > 12);
+        };
+        syncHeader();
+        window.addEventListener("scroll", syncHeader, { passive: true });
+
+        /* 2. Mobile navigation drawer */
+        const navToggle = document.getElementById("nav-toggle");
+        const mobileDrawer = document.getElementById("mobile-drawer");
+        navToggle.addEventListener("click", () => {
+          const open = mobileDrawer.classList.toggle("is-open");
+          navToggle.setAttribute("aria-expanded", String(open));
+          navToggle.textContent = open ? "閉じる" : "メニュー";
+        });
+        mobileDrawer.querySelectorAll("a").forEach((link) => {
+          link.addEventListener("click", () => {
+            mobileDrawer.classList.remove("is-open");
+            navToggle.setAttribute("aria-expanded", "false");
+            navToggle.textContent = "メニュー";
+          });
+        });
+
+        /* 3. Hero interactive deploy workbench */
+        const state = {
+          votes: [
+            { key: "votes:curry", label: "スパイスカレー", count: 7 },
+            { key: "votes:ramen", label: "醤油ラーメン", count: 5 },
+            { key: "votes:teishoku", label: "焼き魚定食", count: 4 },
+          ],
+          lastVoteTrace: 'yoyou.warehouse.increment("votes:curry") -> 7',
+          memos: [
+            { text: "金曜の定例は 15:00 からに変更", author: "ken" },
+            { text: "ランチ投票サイトを公開しました", author: "mika" },
+          ],
+          cursor: { x: 64, y: 42 },
+          peer: { x: 28, y: 66 },
+        };
+
+        const samples = {
+          lunch: {
+            folder: "./lunch",
+            summary: "2 ファイル（合計 2.1 KB）",
+            files: ["index.html", "style.css"],
+            revMeta: "rev 3 / invited",
+            cmd: "yoyou deploy ./lunch lunch",
+            upload: "Uploading 2 files -> R2 sites/lunch/revisions/3/",
+            url: "https://lunch.<自分のドメイン>/",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou }',
+              '  <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> vote = <span class="tok-kw">async</span> (item) =&gt; {',
+              '  <span class="tok-kw">const</span> { value } = <span class="tok-kw">await</span>',
+              '    yoyou.warehouse.<span class="tok-fn">increment</span>(item);',
+              '  <span class="tok-fn">renderCount</span>(item, value);',
+              "};",
+            ].join("\n"),
+          },
+          memo: {
+            folder: "./memo",
+            summary: "2 ファイル（合計 1.8 KB）",
+            files: ["index.html", "app.js"],
+            revMeta: "rev 5 / private",
+            cmd: "yoyou deploy ./memo memo",
+            upload: "Uploading 2 files -> R2 sites/memo/revisions/5/",
+            url: "https://memo.<自分のドメイン>/",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> notes = yoyou.db.<span class="tok-fn">collection</span>(<span class="tok-str">"notes"</span>);',
+              '<span class="tok-kw">const</span> me = <span class="tok-kw">await</span> yoyou.identity.<span class="tok-fn">get</span>();',
+              "",
+              '<span class="tok-kw">await</span> notes.<span class="tok-fn">create</span>({ text, author: me.displayName });',
+              'notes.<span class="tok-fn">subscribe</span>({ onCreate: <span class="tok-fn">prependNote</span> });',
+            ].join("\n"),
+          },
+          cursors: {
+            folder: "./cursors",
+            summary: "1 ファイル（合計 1.4 KB）",
+            files: ["index.html"],
+            revMeta: "rev 2 / public",
+            cmd: "yoyou deploy ./cursors cursors",
+            upload: "Uploading 1 file -> R2 sites/cursors/revisions/2/",
+            url: "https://cursors.<自分のドメイン>/",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> room = yoyou.rooms.<span class="tok-fn">join</span>(<span class="tok-str">"board"</span>, {',
+              '  <span class="tok-fn">onMessage</span>: (pos, from) =&gt; <span class="tok-fn">movePeer</span>(from.id, pos),',
+              "});",
+              'board.<span class="tok-fn">addEventListener</span>(<span class="tok-str">"pointermove"</span>, (e) =&gt; {',
+              '  room.<span class="tok-fn">send</span>({ x: e.offsetX, y: e.offsetY });',
+              "});",
+            ].join("\n"),
+          },
+        };
+
+        const wbFolder = document.getElementById("wb-folder-name");
+        const wbSummary = document.getElementById("wb-folder-summary");
+        const wbFileList = document.getElementById("wb-file-list");
+        const wbCode = document.getElementById("wb-code");
+        const wbRevMeta = document.getElementById("wb-rev-meta");
+        const wbTerminal = document.getElementById("wb-terminal");
+        const wbPreview = document.getElementById("wb-preview");
+
+        const renderLunchPreview = () => {
+          const total = state.votes.reduce((acc, v) => acc + v.count, 0);
+          wbPreview.innerHTML = "";
+
+          const head = document.createElement("div");
+          head.className = "preview-head";
+          head.innerHTML =
+            "<strong>ランチ投票（クリックで加算）</strong><span>Warehouse increment</span>";
+          wbPreview.appendChild(head);
+
+          const rows = document.createElement("div");
+          rows.className = "demo-rows";
+
+          state.votes.forEach((item, idx) => {
+            const pct = total > 0 ? Math.round((item.count / total) * 100) : 0;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "demo-vote-row";
+            btn.innerHTML = `
+              <span class="demo-vote-label">
+                <span>${item.label}</span>
+                <span class="demo-bar-track"><span class="demo-bar-fill" style="width:${pct}%"></span></span>
+              </span>
+              <span class="demo-vote-count">${item.count} 票</span>
+            `;
+            btn.addEventListener("click", () => {
+              state.votes[idx].count += 1;
+              state.lastVoteTrace = `yoyou.warehouse.increment("${item.key}") -> ${state.votes[idx].count}`;
+              renderLunchPreview();
+            });
+            rows.appendChild(btn);
+          });
+
+          const trace = document.createElement("div");
+          trace.className = "demo-trace";
+          trace.textContent = state.lastVoteTrace;
+
+          wbPreview.appendChild(rows);
+          wbPreview.appendChild(trace);
+        };
+
+        const renderMemoPreview = () => {
+          wbPreview.innerHTML = "";
+
+          const head = document.createElement("div");
+          head.className = "preview-head";
+          head.innerHTML =
+            "<strong>共有メモ（追加すると即反映）</strong><span>Database collection</span>";
+          wbPreview.appendChild(head);
+
+          const form = document.createElement("form");
+          form.className = "demo-memo-form";
+
+          const input = document.createElement("input");
+          input.className = "demo-input";
+          input.type = "text";
+          input.placeholder = "メモを書く（例: 夕方にリリース確認）";
+          input.maxLength = 48;
+          input.setAttribute("aria-label", "共有メモを入力");
+
+          const submit = document.createElement("button");
+          submit.className = "demo-submit";
+          submit.type = "submit";
+          submit.textContent = "追加";
+
+          form.appendChild(input);
+          form.appendChild(submit);
+          form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            const text = input.value.trim();
+            if (!text) return;
+            state.memos.unshift({ text, author: "you" });
+            if (state.memos.length > 3) state.memos.pop();
+            renderMemoPreview();
+          });
+
+          const list = document.createElement("ul");
+          list.className = "demo-memo-list";
+          state.memos.forEach((memo) => {
+            const li = document.createElement("li");
+            const txt = document.createElement("span");
+            txt.textContent = memo.text;
+            const author = document.createElement("span");
+            author.className = "demo-memo-author";
+            author.textContent = memo.author;
+            li.appendChild(txt);
+            li.appendChild(author);
+            list.appendChild(li);
+          });
+
+          wbPreview.appendChild(form);
+          wbPreview.appendChild(list);
+        };
+
+        const renderCursorsPreview = () => {
+          wbPreview.innerHTML = "";
+
+          const head = document.createElement("div");
+          head.className = "preview-head";
+          head.innerHTML =
+            "<strong>共同ボード（枠内でポインタを動かす）</strong><span>WebSocket room</span>";
+          wbPreview.appendChild(head);
+
+          const board = document.createElement("div");
+          board.className = "cursor-board";
+
+          const selfMarker = document.createElement("div");
+          selfMarker.className = "cursor-marker";
+          selfMarker.innerHTML =
+            '<span class="cursor-dot cursor-dot--self"></span><span>you</span>';
+
+          const peerMarker = document.createElement("div");
+          peerMarker.className = "cursor-marker";
+          peerMarker.innerHTML =
+            '<span class="cursor-dot cursor-dot--peer"></span><span>sato</span>';
+
+          const trace = document.createElement("div");
+          trace.className = "demo-trace tabular";
+
+          const applyPos = () => {
+            selfMarker.style.transform = `translate(${state.cursor.x}%, ${state.cursor.y}%)`;
+            selfMarker.style.left = `${state.cursor.x}%`;
+            selfMarker.style.top = `${state.cursor.y}%`;
+            selfMarker.style.transform = "translate(-5px, -5px)";
+
+            peerMarker.style.left = `${state.peer.x}%`;
+            peerMarker.style.top = `${state.peer.y}%`;
+            peerMarker.style.transform = "translate(-5px, -5px)";
+
+            trace.textContent = `room.send({ x: ${state.cursor.x}, y: ${state.cursor.y} })`;
+          };
+
+          board.addEventListener("pointermove", (e) => {
+            const rect = board.getBoundingClientRect();
+            const x = Math.max(
+              6,
+              Math.min(
+                82,
+                Math.round(((e.clientX - rect.left) / rect.width) * 100)
+              )
+            );
+            const y = Math.max(
+              10,
+              Math.min(
+                80,
+                Math.round(((e.clientY - rect.top) / rect.height) * 100)
+              )
+            );
+            state.cursor = { x, y };
+            state.peer = {
+              x: Math.max(8, Math.min(78, 100 - x)),
+              y: Math.max(12, Math.min(78, 92 - y)),
+            };
+            applyPos();
+          });
+
+          board.appendChild(selfMarker);
+          board.appendChild(peerMarker);
+          wbPreview.appendChild(board);
+          wbPreview.appendChild(trace);
+          applyPos();
+        };
+
+        const renderSample = (key) => {
+          const item = samples[key];
+          wbFolder.textContent = item.folder;
+          wbSummary.textContent = item.summary;
+          wbRevMeta.textContent = item.revMeta;
+          wbCode.innerHTML = item.code;
+
+          wbFileList.innerHTML = "";
+          item.files.forEach((f, index) => {
+            const li = document.createElement("li");
+            if (index === 0) li.className = "is-active";
+            li.textContent = f;
+            wbFileList.appendChild(li);
+          });
+
+          wbTerminal.innerHTML = "";
+          const l1 = document.createElement("div");
+          l1.className = "term-cmd";
+          l1.innerHTML = `<span class="term-prompt">$</span>${item.cmd}`;
+
+          const l2 = document.createElement("div");
+          l2.className = "term-meta";
+          l2.textContent = item.upload;
+
+          const l3 = document.createElement("div");
+          l3.className = "term-url";
+          l3.textContent = item.url;
+
+          wbTerminal.appendChild(l1);
+          wbTerminal.appendChild(l2);
+          wbTerminal.appendChild(l3);
+
+          if (key === "lunch") renderLunchPreview();
+          else if (key === "memo") renderMemoPreview();
+          else renderCursorsPreview();
+        };
+
+        document.querySelectorAll("[data-sample]").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            document.querySelectorAll("[data-sample]").forEach((el) => {
+              el.setAttribute("aria-selected", String(el === tab));
+            });
+            renderSample(tab.dataset.sample);
+          });
+        });
+        renderSample("lunch");
+
+        /* 4. Interactive Architecture Diagram */
+        const flows = {
+          deploy: {
+            nodes: ["cli", "api", "r2", "d1"],
+            cmd: "$ yoyou deploy ./site lunch",
+            text: "フォルダの中身を管理 API Worker へ送り、R2 に新しい不変リビジョンを作成します。D1 の現行ポインタを更新して公開 URL を返します。",
+          },
+          serve: {
+            nodes: ["browser", "delivery", "api", "r2", "d1"],
+            cmd: "GET https://lunch.<自分のドメイン>/  &  /_yoyou/api/*",
+            text: "配信 Worker がサブドメインと公開範囲を判定して R2 から静的ファイルを返し、同一オリジンの /_yoyou/api/* への呼び出しを API Worker が処理します。",
+          },
+          rollback: {
+            nodes: ["cli", "api", "d1"],
+            cmd: "$ yoyou rollback lunch",
+            text: "R2 の過去リビジョンはそのまま残っているため、D1 の現行リビジョンポインタを付け替えるだけで即時ロールバックできます。",
+          },
+        };
+
+        const archCmd = document.getElementById("arch-flow-cmd");
+        const archText = document.getElementById("arch-flow-text");
+        const archNodes = document.querySelectorAll("[data-node]");
+
+        const renderFlow = (key) => {
+          const flow = flows[key];
+          archCmd.textContent = flow.cmd;
+          archText.textContent = flow.text;
+          archNodes.forEach((node) => {
+            node.classList.toggle(
+              "is-active",
+              flow.nodes.includes(node.dataset.node)
+            );
+          });
+        };
+
+        document.querySelectorAll("[data-flow]").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            document.querySelectorAll("[data-flow]").forEach((el) => {
+              el.setAttribute("aria-selected", String(el === tab));
+            });
+            renderFlow(tab.dataset.flow);
+          });
+        });
+
+        /* 5. Revision pointer interactive strip */
+        const revRows = document.querySelectorAll("[data-rev]");
+        const revPreviewLine = document.getElementById("rev-preview-line");
+        revRows.forEach((row) => {
+          row.addEventListener("click", () => {
+            const activeRev = row.dataset.rev;
+            const otherRev = activeRev === "3" ? "2" : "3";
+            revRows.forEach((el) => {
+              const isCurrent = el === row;
+              el.setAttribute("aria-pressed", String(isCurrent));
+              el.querySelector(".rev-state").textContent = isCurrent
+                ? "現行ポインタ"
+                : `/rev/${el.dataset.rev}/ でプレビュー`;
+            });
+            revPreviewLine.innerHTML = `公開中: <strong>https://lunch.&lt;自分のドメイン&gt;/</strong>（rev ${activeRev}） / 旧版確認: <code>/rev/${otherRev}/</code>`;
+          });
+        });
+
+        /* 6. Visibility switcher */
+        const visData = {
+          public: {
+            read: "URL を知っている人なら誰でも（匿名を含む）",
+            write:
+              "Cloudflare Access でログインした閲覧者のみ（匿名は読み取り専用）",
+            path: "サイト全体を公開しつつ、<code>/drafts/</code> 配下だけ <code>private</code> や <code>invited</code> に絞れる",
+            cmd: "$ yoyou visibility set lunch public",
+          },
+          invited: {
+            read: "所有者と、メールアドレス単位で招待した viewer / editor",
+            write: "サイト単位で招待された閲覧者（Access でメール認証済み）",
+            path: "特定のパス規則配下だけに招待メンバーを追加することも可能（招待リンクにも対応）",
+            cmd: "$ yoyou visibility set lunch invited && yoyou invites add lunch alice@example.com",
+          },
+          private: {
+            read: "所有者と editor として登録されたメンバーのみ",
+            write:
+              "所有者と editor のみ（閲覧権限のない相手には 404 を返して存在を漏らさない）",
+            path: "新規作成したサイトの既定値。作りかけのページも意図せず外部へ出ない",
+            cmd: "$ yoyou visibility set lunch private",
+          },
+        };
+
+        const visRead = document.getElementById("vis-read");
+        const visWrite = document.getElementById("vis-write");
+        const visPath = document.getElementById("vis-path");
+        const visCmd = document.getElementById("vis-cmd");
+
+        document.querySelectorAll("[data-vis]").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            document.querySelectorAll("[data-vis]").forEach((el) => {
+              el.setAttribute("aria-selected", String(el === tab));
+            });
+            const d = visData[tab.dataset.vis];
+            visRead.textContent = d.read;
+            visWrite.textContent = d.write;
+            visPath.innerHTML = d.path;
+            visCmd.textContent = d.cmd;
+          });
+        });
+
+        /* 7. Fixed 6 Platform APIs Inspector */
+        const apiSpecs = {
+          db: {
+            title: "Database",
+            endpoint: "/_yoyou/api/db/:collection",
+            desc: "D1 上のスキーマレスなドキュメント／コレクションストア。マイグレーション不要で、条件検索と WebSocket によるリアルタイム購読をそのまま使えます。",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> posts = yoyou.db.<span class="tok-fn">collection</span>(<span class="tok-str">"posts"</span>);',
+              '<span class="tok-kw">await</span> posts.<span class="tok-fn">create</span>({ title: <span class="tok-str">"今日のお昼"</span>, status: <span class="tok-str">"open"</span> });',
+              "",
+              'posts.<span class="tok-fn">subscribe</span>({',
+              '  <span class="tok-fn">onReady</span>: <span class="tok-kw">async</span> () =&gt; <span class="tok-fn">render</span>(<span class="tok-kw">await</span> posts.<span class="tok-fn">list</span>()),',
+              '  <span class="tok-fn">onCreate</span>: (doc) =&gt; <span class="tok-fn">append</span>(doc),',
+              "});",
+            ].join("\n"),
+            foot: "基盤: Cloudflare D1（サイトごとに名前空間を分離。他サイトの文書は読めない）",
+          },
+          files: {
+            title: "File uploads",
+            endpoint: "/_yoyou/api/files",
+            desc: "画像・音声・動画・PDF などを R2 へ保存して同一オリジンの URL で返します。公開範囲どおりに閲覧制御が効き、動画や音声の Range 再生にも対応します。",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> uploaded = <span class="tok-kw">await</span> yoyou.files.<span class="tok-fn">upload</span>(fileInput.files[0]);',
+              "previewImage.src = uploaded.url;",
+              "",
+              '<span class="tok-kw">const</span> { files } = <span class="tok-kw">await</span> yoyou.files.<span class="tok-fn">list</span>({ limit: 20 });',
+            ].join("\n"),
+            foot: "基盤: Cloudflare R2 + D1 メタデータ（HTML や SVG などの危険な形式は安全にサンドボックス化）",
+          },
+          ai: {
+            title: "AI",
+            endpoint: "/_yoyou/api/ai/chat & /image",
+            desc: "ブラウザから直接 LLM チャット・ストリーム・画像生成を呼び出せます。API キーと許可モデル一覧はサーバー側に閉じ込め、サイト側には一切置きません。",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">for await</span> (<span class="tok-kw">const</span> delta <span class="tok-kw">of</span> yoyou.ai.<span class="tok-fn">stream</span>(<span class="tok-str">"候補を 3 つに要約して"</span>)) {',
+              "  output.textContent += delta;",
+              "}",
+              "",
+              '<span class="tok-kw">const</span> blob = <span class="tok-kw">await</span> yoyou.ai.<span class="tok-fn">image</span>(<span class="tok-str">"お弁当のシンプルな線画"</span>);',
+            ].join("\n"),
+            foot: "基盤: Workers AI（既定）および Ollama Cloud（閲覧者単位のレート制限つき）",
+          },
+          warehouse: {
+            title: "Data warehouse",
+            endpoint: "/_yoyou/api/warehouse/:key",
+            desc: "サイトごとの Durable Object（SQLite）に置くキー・バリューストレージ。処理が直列になるため、同時投票の increment でも取りこぼしません。",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> { value } = <span class="tok-kw">await</span> yoyou.warehouse.<span class="tok-fn">increment</span>(<span class="tok-str">"votes:curry"</span>);',
+              '<span class="tok-kw">const</span> { entries } = <span class="tok-kw">await</span> yoyou.warehouse.<span class="tok-fn">list</span>({',
+              '  prefix: <span class="tok-str">"votes:"</span>,',
+              "});",
+            ].join("\n"),
+            foot: "基盤: Cloudflare Durable Objects SQLite（外部 BigQuery 等への接続は設けない方針）",
+          },
+          ws: {
+            title: "WebSocket",
+            endpoint: "wss://<site>/_yoyou/api/rooms/:room",
+            desc: "ルーム単位のリアルタイム双方向通信。共同カーソルやプレゼンス共有を数行で実装でき、接続切れ時の自動再接続も同梱クライアントが処理します。",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> room = yoyou.rooms.<span class="tok-fn">join</span>(<span class="tok-str">"lobby"</span>, {',
+              '  <span class="tok-fn">onWelcome</span>: ({ peers }) =&gt; <span class="tok-fn">renderPeers</span>(peers),',
+              '  <span class="tok-fn">onMessage</span>: (data, from) =&gt; <span class="tok-fn">onCursor</span>(from.id, data),',
+              "});",
+              'room.<span class="tok-fn">send</span>({ x: 120, y: 84 });',
+            ].join("\n"),
+            foot: "基盤: Cloudflare Durable Objects Hibernation WebSocket（送信元 ID はサーバーが付与）",
+          },
+          identity: {
+            title: "Identity",
+            endpoint: "/_yoyou/api/identity",
+            desc: "Cloudflare Access が保証する閲覧者の身元とサイト内のロールを取得できます。表示名はサイト単位で登録でき、他サイトへは漏れません。",
+            code: [
+              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+              "",
+              '<span class="tok-kw">const</span> me = <span class="tok-kw">await</span> yoyou.identity.<span class="tok-fn">get</span>();',
+              '<span class="tok-kw">if</span> (!me.canWrite) {',
+              '  loginButton.<span class="tok-fn">addEventListener</span>(<span class="tok-str">"click"</span>, () =&gt; yoyou.<span class="tok-fn">login</span>());',
+              "}",
+            ].join("\n"),
+            foot: "基盤: Cloudflare Access JWT + サイト別プロフィール表",
+          },
+        };
+
+        const apiTitle = document.getElementById("api-title");
+        const apiEndpoint = document.getElementById("api-endpoint");
+        const apiDesc = document.getElementById("api-desc");
+        const apiCode = document.getElementById("api-code");
+        const apiFoot = document.getElementById("api-foot");
+
+        const renderApi = (key) => {
+          const spec = apiSpecs[key];
+          apiTitle.textContent = spec.title;
+          apiEndpoint.textContent = spec.endpoint;
+          apiDesc.textContent = spec.desc;
+          apiCode.innerHTML = spec.code;
+          apiFoot.textContent = spec.foot;
+        };
+
+        document.querySelectorAll("[data-api]").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            document.querySelectorAll("[data-api]").forEach((el) => {
+              el.setAttribute("aria-selected", String(el === tab));
+            });
+            renderApi(tab.dataset.api);
+          });
+        });
+        renderApi("db");
+
+        /* 8. Copy representative CLI commands */
+        const copyBtn = document.getElementById("copy-cli");
+        const cliText = [
+          "yoyou deploy ./site lunch",
+          "yoyou init",
+          "yoyou rollback lunch",
+          "yoyou visibility set lunch invited",
+        ].join("\n");
+
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(cliText);
+            copyBtn.textContent = "コピー済み";
+            window.setTimeout(() => {
+              copyBtn.textContent = "コピー";
+            }, 1800);
+          } catch {
+            copyBtn.textContent = "失敗";
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
