@@ -6,7 +6,7 @@
     <title>yoyou | Ask an agent, get a live URL back</title>
     <meta
       name="description"
-      content="Building is no longer the bottleneck. Run yoyou init once to give agents skills and MCP tools, then just ask. Publish straight to your own Cloudflare account with zero frameworks or config files (MIT OSS, not yet publicly released)."
+      content="Building is no longer the bottleneck. Run yoyou init once to give agents skills and MCP tools, then just ask. Publish straight to your own Cloudflare account with zero frameworks or config files (MIT OSS)."
     />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="./favicon.ico" sizes="any" />
@@ -1695,7 +1695,7 @@
         color: var(--fg-prose);
       }
 
-      /* Section 6: Getting Started & Honest Status */
+      /* Section 6: Getting Started */
       .start-grid {
         display: grid;
         grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
@@ -1713,18 +1713,6 @@
 
       .start-list li + li {
         margin-top: 0.5rem;
-      }
-
-      .status-notice {
-        margin-top: 1.5rem;
-        padding: 1rem 1.25rem;
-        background: var(--bg-panel);
-        border: 1px solid var(--line-strong);
-        border-left: 2px solid var(--fg-strong);
-        border-radius: 0 6px 6px 0;
-        font-size: var(--text-body);
-        line-height: 1.75;
-        color: var(--fg-primary);
       }
 
       .inline-links {
@@ -2186,7 +2174,7 @@
                 was.</span
               ><span class="hero-sub-line" data-i18n-html="hero.sub2"
                 >After <code>yoyou init</code>, just ask. Deploy straight to
-                your own Cloudflare (MIT OSS, not yet publicly released).</span
+                your own Cloudflare (MIT OSS).</span
               >
             </p>
             <div class="hero-action">
@@ -3148,7 +3136,7 @@ posts.<span class="tok-fn">subscribe</span>({
         </div>
       </section>
 
-      <!-- Section 6: Getting Started & Honest Status -->
+      <!-- Section 6: Getting Started -->
       <section class="section" id="start" aria-labelledby="start-heading">
         <div class="wrap">
           <div class="section-intro">
@@ -3187,13 +3175,6 @@ posts.<span class="tok-fn">subscribe</span>({
                 </li>
               </ul>
 
-              <div class="status-notice" data-i18n-html="start.statusNotice">
-                The GitHub repository (<code>upamune/yoyou</code>) and npm
-                package (<code>@upamune/yoyou</code>) are not yet publicly
-                released. Full setup documentation will be available in the
-                repository once published.
-              </div>
-
               <div class="inline-links">
                 <a
                   class="text-link"
@@ -3210,7 +3191,7 @@ posts.<span class="tok-fn">subscribe</span>({
                   rel="noopener noreferrer"
                   data-i18n="start.setupLink"
                 >
-                  docs/SETUP.md (upcoming) ↗
+                  Setup guide: docs/SETUP.md ↗
                 </a>
               </div>
             </div>
@@ -3230,6 +3211,15 @@ posts.<span class="tok-fn">subscribe</span>({
                 </button>
               </div>
               <div class="cli-commands" id="cli-commands">
+                <div class="cli-line">
+                  <span
+                    ><span class="term-prompt">$</span>npm install -g
+                    @upamune/yoyou</span
+                  >
+                  <span class="cli-comment" data-i18n="start.cliInstall"
+                    ># install CLI &amp; MCP server</span
+                  >
+                </div>
                 <div class="cli-line">
                   <span><span class="term-prompt">$</span>yoyou init</span>
                   <span class="cli-comment" data-i18n="start.cliInit"
@@ -3264,9 +3254,9 @@ posts.<span class="tok-fn">subscribe</span>({
                   >
                 </div>
               </div>
-              <div class="cli-sheet-foot" data-i18n="start.cliFoot">
-                Before public release, you can run the CLI and MCP server
-                directly from the repository (not yet published to npm).
+              <div class="cli-sheet-foot" data-i18n-html="start.cliFoot">
+                Or run without installing:
+                <code>npx @upamune/yoyou &lt;command&gt;</code>
               </div>
             </div>
           </div>
@@ -3288,10 +3278,8 @@ posts.<span class="tok-fn">subscribe</span>({
             </svg>
             <span class="brand-name">yoyou</span>
           </a>
-          <p class="footer-meta" data-i18n-html="footer.meta">
+          <p class="footer-meta" data-i18n="footer.meta">
             MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access
-            <br />
-            GitHub repo &amp; npm (@upamune/yoyou): not yet publicly released
           </p>
         </div>
 
@@ -3322,7 +3310,7 @@ posts.<span class="tok-fn">subscribe</span>({
             meta: {
               title: "yoyou | Ask an agent, get a live URL back",
               description:
-                "Building is no longer the bottleneck. Run yoyou init once to give agents skills and MCP tools, then just ask. Publish straight to your own Cloudflare account with zero frameworks or config files (MIT OSS, not yet publicly released).",
+                "Building is no longer the bottleneck. Run yoyou init once to give agents skills and MCP tools, then just ask. Publish straight to your own Cloudflare account with zero frameworks or config files (MIT OSS).",
             },
             domainPlaceholder: "<your-domain>",
             versionPlaceholder: "<version>",
@@ -3345,7 +3333,7 @@ posts.<span class="tok-fn">subscribe</span>({
               line1: "Ask an agent,",
               line2: "get a live URL back.",
               sub1: "Building is no longer the bottleneck. Publishing and sharing was.",
-              sub2: "After <code>yoyou init</code>, just ask. Deploy straight to your own Cloudflare (MIT OSS, not yet publicly released).",
+              sub2: "After <code>yoyou init</code>, just ask. Deploy straight to your own Cloudflare (MIT OSS).",
               cta: "View GitHub repository",
             },
             wb: {
@@ -3594,21 +3582,20 @@ posts.<span class="tok-fn">subscribe</span>({
               req1: "Your own Cloudflare account and a domain managed on Cloudflare DNS",
               req2: "Node.js 24 (24.2 or later) and the npm package <code>@upamune/yoyou</code>, bundling both the CLI and MCP server",
               req3: "Setup guide, Management API docs, and cost estimates are all included in the repository",
-              statusNotice:
-                "The GitHub repository (<code>upamune/yoyou</code>) and npm package (<code>@upamune/yoyou</code>) are not yet publicly released. Full setup documentation will be available in the repository once published.",
-              setupLink: "docs/SETUP.md (upcoming) ↗",
+              setupLink: "Setup guide: docs/SETUP.md ↗",
               copyIdle: "Copy",
               copyDone: "Copied",
               copyFail: "Failed",
+              cliInstall: "# install CLI & MCP server",
               cliInit: "# write skills & MCP config",
               cliDeploy: "# publish folder as-is",
               cliVis: "# invited emails only",
               cliRollback: "# roll back one rev",
               cliFoot:
-                "Before public release, you can run the CLI and MCP server directly from the repository (not yet published to npm).",
+                "Or run without installing: <code>npx @upamune/yoyou &lt;command&gt;</code>",
             },
             footer: {
-              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access<br />GitHub repo &amp; npm (@upamune/yoyou): not yet publicly released",
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access",
             },
           },
 
@@ -3640,7 +3627,7 @@ posts.<span class="tok-fn">subscribe</span>({
               line1: "エージェントに頼むと、",
               line2: "公開 URL が返ってくる。",
               sub1: "作ること自体は、もうボトルネックではない。誰かに見せて共有するところが面倒だった。",
-              sub2: "<code>yoyou init</code> のあとは頼むだけ。自分の Cloudflare にその場で公開できます（MIT OSS・公開準備中）。",
+              sub2: "<code>yoyou init</code> のあとは頼むだけ。自分の Cloudflare にその場で公開できます（MIT OSS）。",
               cta: "GitHub リポジトリを見る",
             },
             wb: {
@@ -3883,21 +3870,20 @@ posts.<span class="tok-fn">subscribe</span>({
               req1: "自分の Cloudflare アカウントと、Cloudflare DNS で管理している自分のドメイン",
               req2: "Node.js 24（24.2 以上）。CLI と MCP サーバーを 1 つにまとめた npm パッケージ <code>@upamune/yoyou</code>",
               req3: "セットアップ手順と管理 API・料金見積もりのドキュメントはリポジトリに同梱",
-              statusNotice:
-                "現在、GitHub リポジトリ（<code>upamune/yoyou</code>）および npm パッケージ（<code>@upamune/yoyou</code>）は公開準備中です。公開後にリポジトリからセットアップ手順を参照できます。",
-              setupLink: "docs/SETUP.md（公開先）↗",
+              setupLink: "セットアップ: docs/SETUP.md ↗",
               copyIdle: "コピー",
               copyDone: "コピー済み",
               copyFail: "失敗",
+              cliInstall: "# CLI と MCP サーバーを入れる",
               cliInit: "# スキルと MCP 定義を配置",
               cliDeploy: "# フォルダをそのまま公開",
               cliVis: "# 公開範囲を招待限定へ変更",
               cliRollback: "# 現行ポインタを 1 つ前へ戻す",
               cliFoot:
-                "公開前はリポジトリ内の CLI と MCP サーバーを直接実行できます（npm 公開準備中）。",
+                "入れずに使うなら <code>npx @upamune/yoyou &lt;コマンド&gt;</code> で実行できます。",
             },
             footer: {
-              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access<br />GitHub リポジトリおよび npm パッケージ（@upamune/yoyou）は公開準備中",
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access",
             },
           },
 
@@ -3905,7 +3891,7 @@ posts.<span class="tok-fn">subscribe</span>({
             meta: {
               title: "yoyou | 向 Agent 提需求，直接拿回在线 URL",
               description:
-                "构建本身早已不是瓶颈。运行一次 yoyou init 配齐技能与 MCP 工具，接下来只需交给 Agent。无需框架或配置文件，即刻部署到自己的 Cloudflare 账户（MIT 开源，尚未正式发布）。",
+                "构建本身早已不是瓶颈。运行一次 yoyou init 配齐技能与 MCP 工具，接下来只需交给 Agent。无需框架或配置文件，即刻部署到自己的 Cloudflare 账户（MIT 开源）。",
             },
             domainPlaceholder: "<你的域名>",
             versionPlaceholder: "<版本>",
@@ -3928,7 +3914,7 @@ posts.<span class="tok-fn">subscribe</span>({
               line1: "向 Agent 提需求",
               line2: "直接拿回在线 URL",
               sub1: "构建本身早已不是瓶颈，麻烦的一直是部署上线和分享给别人。",
-              sub2: "运行 <code>yoyou init</code> 后直接交给 Agent，即可实时发布到自己的 Cloudflare（MIT 开源，尚未正式发布）。",
+              sub2: "运行 <code>yoyou init</code> 后直接交给 Agent，即可实时发布到自己的 Cloudflare（MIT 开源）。",
               cta: "查看 GitHub 仓库",
             },
             wb: {
@@ -4162,21 +4148,20 @@ posts.<span class="tok-fn">subscribe</span>({
               req1: "你自己的 Cloudflare 账户，以及托管在 Cloudflare DNS 上的自有域名",
               req2: "Node.js 24（24.2 及以上），以及整合了 CLI 与 MCP 服务器的 npm 包 <code>@upamune/yoyou</code>",
               req3: "仓库内置完整的部署指南、管理 API 文档与费用估算说明",
-              statusNotice:
-                "目前 GitHub 仓库（<code>upamune/yoyou</code>）与 npm 包（<code>@upamune/yoyou</code>）均尚未正式发布。待公开发布后，即可在仓库中查看完整部署步骤。",
-              setupLink: "docs/SETUP.md（发布后可见）↗",
+              setupLink: "部署指南: docs/SETUP.md ↗",
               copyIdle: "复制",
               copyDone: "已复制",
               copyFail: "失败",
+              cliInstall: "# 安装 CLI 与 MCP 服务器",
               cliInit: "# 写入技能与 MCP 配置",
               cliDeploy: "# 直接发布目录上线",
               cliVis: "# 改为仅受邀邮箱可见",
               cliRollback: "# 将当前指针回退一版",
               cliFoot:
-                "正式发布前，可直接从仓库运行 CLI 与 MCP 服务器（尚未发布到 npm）。",
+                "无需全局安装，也可直接通过 <code>npx @upamune/yoyou &lt;命令&gt;</code> 运行。",
             },
             footer: {
-              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access<br />GitHub 仓库与 npm 包（@upamune/yoyou）尚未正式发布",
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access",
             },
           },
         };
@@ -4991,6 +4976,7 @@ posts.<span class="tok-fn">subscribe</span>({
 
         /* 9. Copy representative CLI commands */
         const cliText = [
+          "npm install -g @upamune/yoyou",
           "yoyou init",
           "yoyou deploy ./site lunch",
           "yoyou visibility set lunch invited",
