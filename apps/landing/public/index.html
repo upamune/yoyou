@@ -1,14 +1,12 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>
-      yoyou | エージェントに頼むと公開 URL が返ってくるホスティング基盤
-    </title>
+    <title>yoyou | Ask an agent, get a live URL back</title>
     <meta
       name="description"
-      content="作ること自体はもうボトルネックではない。yoyou init ひとつでスキルと道具を揃えて頼むだけ。フレームワークも設定ファイルも要らず、自分の Cloudflare にその場で公開できる MIT OSS のホスティング基盤。"
+      content="Building is no longer the bottleneck. Run yoyou init once to give agents skills and MCP tools, then just ask. Publish straight to your own Cloudflare account with zero frameworks or config files (MIT OSS, not yet publicly released)."
     />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="./favicon.ico" sizes="any" />
@@ -44,17 +42,17 @@
         /* Minimal semantic exception: live demo URL / peer indicator */
         --ok-dark: #4ade80;
 
-        /* Exactly 2 font families: Geist Sans + Geist Mono with system JP fallbacks */
+        /* Exactly 2 font families: Geist Sans + Geist Mono with localized system fallbacks */
         --font-sans:
-          "Geist", -apple-system, BlinkMacSystemFont, "Hiragino Sans",
-          "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI",
-          "Segoe UI", sans-serif;
+          "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI",
+          "Hiragino Sans", "Noto Sans JP", "PingFang SC", "Noto Sans SC",
+          sans-serif;
         --font-mono:
           "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco,
           Consolas, "Liberation Mono", monospace;
 
         /* Exempt display & brand sizes */
-        --text-hero: clamp(2.05rem, 5.4vw, 4.5rem);
+        --text-hero: clamp(2.15rem, 5.4vw, 4.5rem);
         --text-brand: 1.25rem;
 
         /* Strictly 3 body font sizes everywhere below the hero */
@@ -70,6 +68,22 @@
         /* Architectural column frame (1120px inner content + 48px x 2 frame padding) */
         --container: 1216px;
         --frame-pad: clamp(1.25rem, 4vw, 3rem);
+      }
+
+      html[lang="ja"] {
+        --font-sans:
+          "Geist", -apple-system, BlinkMacSystemFont, "Hiragino Sans",
+          "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP",
+          "Yu Gothic UI", "Segoe UI", sans-serif;
+        --text-hero: clamp(2.05rem, 5.4vw, 4.5rem);
+      }
+
+      html[lang="zh"] {
+        --font-sans:
+          "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC",
+          "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC",
+          "Microsoft YaHei", "WenQuanYi Zen Hei", "Segoe UI", sans-serif;
+        --text-hero: clamp(2.05rem, 5.4vw, 4.5rem);
       }
 
       *,
@@ -234,7 +248,14 @@
         align-items: center;
         justify-content: space-between;
         height: 4rem;
-        gap: 1.5rem;
+        gap: 1.25rem;
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 1.25rem;
+        min-width: 0;
       }
 
       .brand-link {
@@ -264,7 +285,7 @@
       .site-nav {
         display: flex;
         align-items: center;
-        gap: 1.75rem;
+        gap: 1.5rem;
         white-space: nowrap;
       }
 
@@ -283,6 +304,48 @@
         color: var(--fg-strong);
       }
 
+      /* Quiet monochrome inline text language switcher (no chips or boxes) */
+      .lang-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        padding-left: 1.25rem;
+        border-left: 1px solid var(--line-strong);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .lang-btn {
+        font-size: var(--text-sm);
+        font-weight: 400;
+        line-height: 1.2;
+        padding: 0.25rem 0.125rem;
+        color: var(--fg-subtle);
+        text-decoration: none;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .lang-btn:hover {
+        color: var(--fg-strong);
+      }
+
+      .lang-btn[aria-pressed="true"] {
+        color: var(--fg-strong);
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        text-decoration-thickness: 1px;
+        text-decoration-color: var(--fg-strong);
+      }
+
+      .lang-sep {
+        font-size: var(--text-sm);
+        color: var(--line-hover);
+        user-select: none;
+      }
+
       .nav-toggle {
         display: none;
         font-size: var(--text-sm);
@@ -291,6 +354,8 @@
         padding: 0.375rem 0.6875rem;
         border: 1px solid var(--line-strong);
         border-radius: 6px;
+        white-space: nowrap;
+        flex-shrink: 0;
         transition-property: border-color, background-color, color;
         transition-duration: var(--dur-fast);
         transition-timing-function: var(--ease-out);
@@ -395,10 +460,22 @@
       .hero-title {
         font-size: var(--text-hero);
         font-weight: 700;
-        line-height: 1.08;
+        line-height: 1.06;
         letter-spacing: -0.045em;
         color: var(--fg-strong);
+        text-wrap: balance;
+      }
+
+      html[lang="ja"] .hero-title,
+      html[lang="ja"] .hero-sub,
+      html[lang="ja"] .section-heading,
+      html[lang="ja"] .workbench-note {
         word-break: auto-phrase;
+      }
+
+      html[lang="ja"] .hero-title,
+      html[lang="zh"] .hero-title {
+        line-height: 1.1;
       }
 
       .hero-line {
@@ -412,7 +489,7 @@
         font-size: var(--text-body);
         line-height: 1.75;
         color: var(--fg-prose);
-        word-break: auto-phrase;
+        text-wrap: balance;
       }
 
       .hero-sub-line {
@@ -494,7 +571,6 @@
         font-family: var(--font-mono);
         font-size: var(--text-sm);
         color: var(--fg-subtle);
-        word-break: auto-phrase;
       }
 
       /* Connected segmented controls (unified dark style) */
@@ -924,10 +1000,10 @@
       .section-heading {
         font-size: var(--text-heading);
         font-weight: 700;
-        line-height: 1.24;
+        line-height: 1.22;
         letter-spacing: -0.035em;
         color: var(--fg-strong);
-        word-break: auto-phrase;
+        text-wrap: balance;
         overflow-wrap: break-word;
       }
 
@@ -1845,9 +1921,29 @@
         }
       }
 
+      @media (max-width: 880px) {
+        .site-nav {
+          display: none;
+        }
+
+        .lang-switch {
+          padding-left: 0;
+          border-left: 0;
+        }
+
+        .nav-toggle {
+          display: inline-flex;
+          align-items: center;
+        }
+      }
+
       @media (max-width: 720px) {
         .hero-sub-line {
           display: inline;
+        }
+
+        html[lang="en"] .hero-sub-line + .hero-sub-line::before {
+          content: " ";
         }
 
         .wrap {
@@ -1859,13 +1955,21 @@
           width: calc(100% - 1rem);
         }
 
-        .site-nav {
-          display: none;
+        .header-inner {
+          gap: 0.5rem;
         }
 
-        .nav-toggle {
-          display: inline-flex;
-          align-items: center;
+        .header-right {
+          gap: 0.625rem;
+        }
+
+        .lang-switch {
+          gap: 0.25rem;
+        }
+
+        .brand-mark {
+          width: 1.875rem;
+          height: 1.875rem;
         }
 
         .agent-pillar {
@@ -1970,43 +2074,95 @@
         />
       </symbol>
     </svg>
-    <a class="skip-link" href="#main">本文へスキップ</a>
+    <a class="skip-link" href="#main" data-i18n="skipLink"
+      >Skip to main content</a
+    >
 
     <header class="site-header" id="site-header">
       <div class="wrap header-inner">
-        <a class="brand-link" href="#top" aria-label="yoyou トップ">
+        <a
+          class="brand-link"
+          href="#top"
+          aria-label="yoyou home"
+          data-i18n-attr="aria-label:brandHomeAria"
+        >
           <svg class="brand-mark" width="30" height="30" aria-hidden="true">
             <use href="#yoyou-mark" />
           </svg>
           <span class="brand-name">yoyou</span>
         </a>
 
-        <nav class="site-nav" aria-label="ページ内ナビゲーション">
-          <a href="#agents">エージェント</a>
-          <a href="#visibility">公開範囲</a>
-          <a href="#apis">プラットフォーム API</a>
-          <a href="#architecture">仕組み</a>
-          <a href="#start">はじめ方</a>
-        </nav>
+        <div class="header-right">
+          <nav
+            class="site-nav"
+            aria-label="Page navigation"
+            data-i18n-attr="aria-label:navAria"
+          >
+            <a href="#agents" data-i18n="nav.agents">Agents</a>
+            <a href="#visibility" data-i18n="nav.visibility">Visibility</a>
+            <a href="#apis" data-i18n="nav.apis">Platform APIs</a>
+            <a href="#architecture" data-i18n="nav.architecture"
+              >How it works</a
+            >
+            <a href="#start" data-i18n="nav.start">Get started</a>
+          </nav>
 
-        <button
-          class="nav-toggle"
-          type="button"
-          id="nav-toggle"
-          aria-expanded="false"
-          aria-controls="mobile-drawer"
-        >
-          メニュー
-        </button>
+          <div
+            class="lang-switch"
+            role="group"
+            aria-label="Language"
+            data-i18n-attr="aria-label:langSwitchAria"
+          >
+            <button
+              type="button"
+              class="lang-btn"
+              data-lang="en"
+              aria-pressed="true"
+            >
+              EN
+            </button>
+            <span class="lang-sep" aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="lang-btn"
+              data-lang="ja"
+              aria-pressed="false"
+            >
+              日本語
+            </button>
+            <span class="lang-sep" aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="lang-btn"
+              data-lang="zh"
+              aria-pressed="false"
+            >
+              中文
+            </button>
+          </div>
+
+          <button
+            class="nav-toggle"
+            type="button"
+            id="nav-toggle"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+          >
+            Menu
+          </button>
+        </div>
       </div>
 
       <div class="mobile-drawer" id="mobile-drawer">
-        <nav aria-label="モバイルナビゲーション">
-          <a href="#agents">エージェント</a>
-          <a href="#visibility">公開範囲</a>
-          <a href="#apis">プラットフォーム API</a>
-          <a href="#architecture">仕組み</a>
-          <a href="#start">はじめ方</a>
+        <nav
+          aria-label="Mobile navigation"
+          data-i18n-attr="aria-label:mobileNavAria"
+        >
+          <a href="#agents" data-i18n="nav.agents">Agents</a>
+          <a href="#visibility" data-i18n="nav.visibility">Visibility</a>
+          <a href="#apis" data-i18n="nav.apis">Platform APIs</a>
+          <a href="#architecture" data-i18n="nav.architecture">How it works</a>
+          <a href="#start" data-i18n="nav.start">Get started</a>
         </nav>
       </div>
     </header>
@@ -2017,16 +2173,20 @@
         <div class="wrap">
           <div class="hero-head">
             <h1 class="hero-title" id="hero-title">
-              <span class="hero-line">エージェントに頼むと、</span>
-              <span class="hero-line">公開 URL が返ってくる。</span>
+              <span class="hero-line" data-i18n="hero.line1"
+                >Ask an agent,</span
+              >
+              <span class="hero-line" data-i18n="hero.line2"
+                >get a live URL back.</span
+              >
             </h1>
             <p class="hero-sub">
-              <span class="hero-sub-line"
-                >作ること自体は、もうボトルネックではない。誰かに見せて共有するところが面倒だった。</span
-              >
-              <span class="hero-sub-line"
-                ><code>yoyou init</code> のあとは頼むだけ。自分の Cloudflare
-                にその場で公開できます（MIT OSS・公開準備中）。</span
+              <span class="hero-sub-line" data-i18n="hero.sub1"
+                >Building is no longer the bottleneck. Publishing and sharing
+                was.</span
+              ><span class="hero-sub-line" data-i18n-html="hero.sub2"
+                >After <code>yoyou init</code>, just ask. Deploy straight to
+                your own Cloudflare (MIT OSS, not yet publicly released).</span
               >
             </p>
             <div class="hero-action">
@@ -2036,7 +2196,7 @@
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <span>GitHub リポジトリを見る</span>
+                <span data-i18n="hero.cta">View GitHub repository</span>
                 <svg
                   class="cta-arrow"
                   viewBox="0 0 16 16"
@@ -2057,21 +2217,24 @@
 
           <div
             class="workbench"
-            aria-label="エージェントから公開 URL までの流れと生成デモ"
+            aria-label="Agent deploy flow and generated site demos"
+            data-i18n-attr="aria-label:wb.aria"
           >
             <div class="workbench-bar">
               <div
                 class="segmented"
                 role="tablist"
-                aria-label="ワークベンチの表示を切り替え"
+                aria-label="Switch workbench view"
+                data-i18n-attr="aria-label:wb.tablistAria"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected="true"
                   data-sample="agent"
+                  data-i18n="wb.tabAgent"
                 >
-                  エージェント
+                  Agent
                 </button>
                 <button
                   type="button"
@@ -2099,26 +2262,27 @@
                 </button>
               </div>
               <span class="workbench-note" id="wb-note">
-                yoyou mcp (stdio) / スコープ付きトークン / 監査ログ記録
+                yoyou mcp (stdio) / scoped tokens / audit log
               </span>
             </div>
 
             <div class="workbench-grid">
               <div class="workbench-pane" id="wb-left">
                 <div class="pane-title">
-                  <strong>エージェントとのやり取り</strong>
+                  <strong>Agent session</strong>
                   <span class="mono">yoyou mcp (stdio)</span>
                 </div>
                 <div class="agent-step">
-                  <div class="agent-step-label">人の依頼</div>
+                  <div class="agent-step-label">User prompt</div>
                   <p class="agent-step-quote">
-                    「ランチ候補に投票できるサイトを作って公開して。」
+                    "Build and publish a site where the team can vote on lunch
+                    options."
                   </p>
                 </div>
                 <div class="agent-step">
                   <div class="agent-step-label">
-                    MCP ツール呼び出し（<code>SKILL.md</code> に沿って
-                    <code>./lunch</code> を生成）
+                    MCP tool call (generates <code>./lunch</code> following
+                    <code>SKILL.md</code>)
                   </div>
                   <pre
                     class="code-view"
@@ -2127,37 +2291,37 @@
      directory: <span class="tok-str">"lunch"</span> }
 <span class="tok-com">&lt;- { revision: 3,
      visibility: "private",
-     url: "https://agent-lunch.&lt;自分のドメイン&gt;/" }</span></pre>
+     url: "https://agent-lunch.&lt;your-domain&gt;/" }</span></pre>
                 </div>
               </div>
 
               <div class="workbench-pane" id="wb-right">
                 <div class="pane-title">
-                  <strong>返却された URL と監査ログ</strong>
+                  <strong>Returned URL and audit log</strong>
                   <span class="mono">token: codex (agent-*)</span>
                 </div>
                 <div class="agent-url-block">
                   <div class="agent-url-line">
-                    https://agent-lunch.&lt;自分のドメイン&gt;/
+                    https://agent-lunch.&lt;your-domain&gt;/
                   </div>
                   <p class="agent-url-note">
-                    既定の <code>private</code> で公開。過去版は
-                    <code>/rev/2/</code> でプレビューできます。
+                    Published as <code>private</code> by default. Preview
+                    earlier revisions at <code>/rev/2/</code>.
                   </p>
                 </div>
                 <div class="preview-stage">
                   <div class="preview-head">
-                    <strong>D1 監査ログ（自動記録）</strong>
+                    <strong>D1 audit log (recorded automatically)</strong>
                     <span class="mono">yoyou audit</span>
                   </div>
                   <div class="audit-scroll">
                     <table class="audit-table">
                       <thead>
                         <tr>
-                          <th scope="col">時刻 (UTC)</th>
-                          <th scope="col">トークン</th>
-                          <th scope="col">操作</th>
-                          <th scope="col">対象</th>
+                          <th scope="col">Time (UTC)</th>
+                          <th scope="col">Token</th>
+                          <th scope="col">Action</th>
+                          <th scope="col">Target</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2183,7 +2347,8 @@
                     </table>
                   </div>
                   <div class="demo-trace">
-                    名前空間 agent-* のみ書込可 / サイト削除は MCP 非対応
+                    Write access limited to agent-* / site deletion disabled in
+                    MCP
                   </div>
                 </div>
               </div>
@@ -2192,62 +2357,70 @@
         </div>
       </section>
 
-      <!-- Section 2: Built for Agents (Promoted to #2 & Expanded) -->
+      <!-- Section 2: Built for Agents -->
       <section class="section" id="agents" aria-labelledby="agents-heading">
         <div class="wrap">
           <div class="section-intro">
-            <h2 class="section-heading" id="agents-heading">
-              エージェントに作って公開を任せ、境界と履歴は人が握る
+            <h2
+              class="section-heading"
+              id="agents-heading"
+              data-i18n="agents.heading"
+            >
+              Let agents build and publish while you keep the boundaries and
+              history
             </h2>
-            <p class="prose">
-              <code>yoyou init</code>
-              ひとつで、エージェントに必要なスキルと道具（MCP
-              定義）が全部揃います。あとは「作って公開して」と頼むだけ。名前空間を絞ったトークン、MCP
-              からの削除禁止、不変リビジョンと監査ログで、任せる側の安全も仕組みで守ります。
+            <p class="prose" data-i18n-html="agents.intro">
+              One <code>yoyou init</code> gives your agent every skill and MCP
+              tool it needs. After that, just ask it to build and publish.
+              Namespace-scoped tokens, no site deletion over MCP, immutable
+              revisions, and audit logs keep delegation safe by design.
             </p>
           </div>
 
           <div class="agent-pillars">
             <div class="agent-pillar">
-              <h3 class="subhead">init ひとつで、スキルと道具が全部揃う</h3>
-              <p class="prose">
-                <code>yoyou init</code> で
-                <code>.claude/skills/yoyou/SKILL.md</code
-                >（手順・公開範囲・制約）、同梱クライアントの案内、<code
-                  >.mcp.json</code
-                >
-                をまとめて配置。トークンや URL
-                は書き出さず、揃えばあとは頼むだけです。
-              </p>
-            </div>
-            <div class="agent-pillar">
-              <h3 class="subhead">
-                18 の MCP ツールで操作、サイト削除は非対応
+              <h3 class="subhead" data-i18n="agents.p1Title">
+                One init sets up skills and tools
               </h3>
-              <p class="prose">
-                stdio の MCP サーバー（<code>yoyou mcp</code>）が
-                <code>deploy</code
-                >・<code>rollback</code>・公開範囲変更・招待など 18
-                ツールを提供。サイト削除は MCP
-                に載せず、人の操作に限る安全側の制約を置いています。
+              <p class="prose" data-i18n-html="agents.p1Body">
+                <code>yoyou init</code> writes
+                <code>.claude/skills/yoyou/SKILL.md</code> (workflow,
+                visibility, and guardrails), bundled client references, and
+                <code>.mcp.json</code>. Tokens and URLs are never written to the
+                project, so once initialized, you just ask.
               </p>
             </div>
             <div class="agent-pillar">
-              <h3 class="subhead">スコープ付きトークンと D1 監査ログ</h3>
-              <p class="prose">
-                エージェントごとにスコープ（<code>deploy</code> /
-                <code>share</code>）と名前空間（例:
-                <code>agent-*</code
-                >）を限定したトークンを発行。誰が・いつ・何を公開したかはすべて
-                D1 の監査ログに残ります。
+              <h3 class="subhead" data-i18n="agents.p2Title">
+                18 MCP tools, with site deletion left out
+              </h3>
+              <p class="prose" data-i18n-html="agents.p2Body">
+                The stdio MCP server (<code>yoyou mcp</code>) exposes 18 tools
+                covering <code>deploy</code>, <code>rollback</code>, visibility
+                rules, and invites. Site deletion is intentionally excluded from
+                MCP so destructive removal remains human-only.
               </p>
             </div>
             <div class="agent-pillar">
-              <h3 class="subhead">不変リビジョンだから、任せてもすぐ戻せる</h3>
-              <p class="prose">
-                デプロイのたびに不変スナップショットが積まれ、過去のファイルは上書きしません。ロールバックは
-                D1 の現行ポインタを戻すだけで完了し、旧版は
-                <code>/rev/&lt;n&gt;/</code> でいつでも確認できます。
+              <h3 class="subhead" data-i18n="agents.p3Title">
+                Scoped tokens and D1 audit logs
+              </h3>
+              <p class="prose" data-i18n-html="agents.p3Body">
+                Issue per-agent tokens restricted by scope (<code>deploy</code>
+                / <code>share</code>) and site namespace (such as
+                <code>agent-*</code>). Every action records who published what
+                and when in the D1 audit log.
+              </p>
+            </div>
+            <div class="agent-pillar">
+              <h3 class="subhead" data-i18n="agents.p4Title">
+                Immutable revisions make rolling back effortless
+              </h3>
+              <p class="prose" data-i18n-html="agents.p4Body">
+                Every deploy creates a new immutable snapshot without
+                overwriting earlier files. Rolling back simply moves the current
+                pointer in D1, and any older revision stays previewable at
+                <code>/rev/&lt;n&gt;/</code>.
               </p>
             </div>
           </div>
@@ -2266,28 +2439,32 @@
                 <div
                   class="segmented"
                   role="tablist"
-                  aria-label="エージェント連携の詳細を切り替え"
+                  aria-label="Switch agent integration details"
+                  data-i18n-attr="aria-label:agents.panelTablistAria"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected="true"
                     data-agent-tab="mcp"
+                    data-i18n="agents.tabMcp"
                   >
-                    MCP ツールと init
+                    MCP tools &amp; init
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected="false"
                     data-agent-tab="audit"
+                    data-i18n="agents.tabAudit"
                   >
-                    トークン発行と監査ログ
+                    Tokens &amp; audit log
                   </button>
                 </div>
               </div>
               <span class="agent-log-sub" id="agent-panel-sub">
-                yoyou init の配置ファイルと yoyou mcp（18 ツール）の権限対応
+                Files written by yoyou init and permission mapping for yoyou mcp
+                (18 tools)
               </span>
             </div>
 
@@ -2295,22 +2472,22 @@
               <div class="agent-cmd-pane">
                 <pre
                   class="code-view"
-                ><span class="tok-com"># プロジェクトにスキルと MCP を置く</span>
+                ><span class="tok-com"># Place skills and MCP config in your project</span>
 <span class="term-prompt">$</span>yoyou init
   .claude/skills/yoyou/
-    SKILL.md         <span class="tok-com"># 手順・公開範囲</span>
-    client.md        <span class="tok-com"># client.js の例</span>
-    platform-api.md  <span class="tok-com"># 6 点 API 要約</span>
+    SKILL.md         <span class="tok-com"># workflow &amp; visibility</span>
+    client.md        <span class="tok-com"># client.js examples</span>
+    platform-api.md  <span class="tok-com"># 6 platform APIs summary</span>
   .mcp.json          <span class="tok-com"># yoyou mcp</span>
 
-<span class="tok-com"># .mcp.json（トークン・URL は書かない）</span>
+<span class="tok-com"># .mcp.json (never writes tokens or URLs)</span>
 {
   <span class="tok-str">"mcpServers"</span>: {
     <span class="tok-str">"yoyou"</span>: {
       <span class="tok-str">"command"</span>: <span class="tok-str">"npx"</span>,
       <span class="tok-str">"args"</span>: [
         <span class="tok-str">"-y"</span>,
-        <span class="tok-str">"@upamune/yoyou@&lt;版&gt;"</span>,
+        <span class="tok-str">"@upamune/yoyou@&lt;version&gt;"</span>,
         <span class="tok-str">"mcp"</span>
       ]
     }
@@ -2322,8 +2499,8 @@
                 <table class="mcp-table">
                   <thead>
                     <tr>
-                      <th scope="col">権限</th>
-                      <th scope="col">MCP ツール（計 18）</th>
+                      <th scope="col">Scope</th>
+                      <th scope="col">MCP tools (18 total)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2349,21 +2526,20 @@
                       </td>
                     </tr>
                     <tr>
-                      <td class="mcp-constraint">サイト削除</td>
+                      <td class="mcp-constraint">Site deletion</td>
                       <td>
-                        MCP には非搭載（admin 権限の CLI
-                        <code>yoyou sites delete --yes</code> のみ）
+                        Excluded from MCP (admin CLI
+                        <code>yoyou sites delete --yes</code> only)
                       </td>
                     </tr>
                   </tbody>
                 </table>
                 <p class="panel-footnote">
-                  <code>deploy</code> の
-                  <code>directory</code> は作業ディレクトリ内に限定（<code
-                    >.env</code
-                  >
-                  と <code>node_modules</code> は自動除外）。<code>whoami</code>
-                  は有効なトークンならスコープを問わず実行できます。
+                  The <code>deploy</code> tool restricts
+                  <code>directory</code> to inside the current working directory
+                  (<code>.env</code> and <code>node_modules</code> are excluded
+                  automatically). <code>whoami</code> works with any valid token
+                  regardless of scope.
                 </p>
               </div>
             </div>
@@ -2371,22 +2547,22 @@
 
           <div class="rev-strip">
             <div>
-              <h3 class="subhead">
-                不変スナップショットだから、いつでも戻せて比べられる
+              <h3 class="subhead" data-i18n="agents.revTitle">
+                Immutable snapshots you can roll back and compare anytime
               </h3>
-              <p class="prose">
-                エージェントが何度更新しても、過去のリビジョンは R2
-                にそのまま残ります。ロールバックは D1
-                の現行ポインタを付け替えるだけで完了。旧版は
-                <code>/rev/&lt;n&gt;/</code>
-                のパスからいつでもプレビューできます。
+              <p class="prose" data-i18n-html="agents.revBody">
+                No matter how many times an agent updates a site, every prior
+                revision stays intact in R2. Rolling back is a single pointer
+                swap in D1, and any earlier version can be previewed at
+                <code>/rev/&lt;n&gt;/</code>.
               </p>
             </div>
             <div>
               <div
                 class="rev-panel"
                 role="group"
-                aria-label="リビジョン切替シミュレーション"
+                aria-label="Revision switcher simulation"
+                data-i18n-attr="aria-label:agents.revGroupAria"
               >
                 <button
                   type="button"
@@ -2395,8 +2571,10 @@
                   aria-pressed="true"
                 >
                   <span class="rev-id tabular">rev 3</span>
-                  <span class="rev-meta">メニュー候補を追加（codex）</span>
-                  <span class="rev-state">現行ポインタ</span>
+                  <span class="rev-meta" data-i18n="agents.rev3Meta"
+                    >Added menu options (codex)</span
+                  >
+                  <span class="rev-state">Current pointer</span>
                 </button>
                 <button
                   type="button"
@@ -2405,8 +2583,10 @@
                   aria-pressed="false"
                 >
                   <span class="rev-id tabular">rev 2</span>
-                  <span class="rev-meta">投票集計バーを追加（codex）</span>
-                  <span class="rev-state">/rev/2/ でプレビュー</span>
+                  <span class="rev-meta" data-i18n="agents.rev2Meta"
+                    >Added vote count bars (codex)</span
+                  >
+                  <span class="rev-state">Preview at /rev/2/</span>
                 </button>
                 <button
                   type="button"
@@ -2415,14 +2595,16 @@
                   aria-pressed="false"
                 >
                   <span class="rev-id tabular">rev 1</span>
-                  <span class="rev-meta">初回デプロイ（codex）</span>
-                  <span class="rev-state">/rev/1/ でプレビュー</span>
+                  <span class="rev-meta" data-i18n="agents.rev1Meta"
+                    >Initial deploy (codex)</span
+                  >
+                  <span class="rev-state">Preview at /rev/1/</span>
                 </button>
               </div>
               <p class="rev-preview-line" id="rev-preview-line">
-                公開中:
-                <strong>https://agent-lunch.&lt;自分のドメイン&gt;/</strong
-                >（rev 3） / 旧版確認: <code>/rev/2/</code>
+                Live:
+                <strong>https://agent-lunch.&lt;your-domain&gt;/</strong> (rev
+                3) / Preview older: <code>/rev/2/</code>
               </p>
             </div>
           </div>
@@ -2433,14 +2615,18 @@
       <section class="section" id="visibility" aria-labelledby="vis-heading">
         <div class="wrap">
           <div class="section-intro">
-            <h2 class="section-heading" id="vis-heading">
-              エージェントに渡す前に、公開範囲と招待を人が決められる
+            <h2
+              class="section-heading"
+              id="vis-heading"
+              data-i18n="vis.heading"
+            >
+              Set visibility and invites before handing off to an agent
             </h2>
-            <p class="prose">
-              エージェントが新しく作ったサイトは既定で <code>private</code>
-              のまま。人がサイト単位・パス単位で公開範囲と招待メールアドレスを決め、閲覧者の認証は
-              Cloudflare Access のメール認証（One-time
-              PIN）に任せます。共有パスワードは使いません。
+            <p class="prose" data-i18n-html="vis.intro">
+              New sites created by agents stay <code>private</code> by default.
+              You control visibility and invited email addresses per site or per
+              path, while viewer sign-in is handled by Cloudflare Access email
+              authentication (One-time PIN) with no shared passwords.
             </p>
           </div>
 
@@ -2449,7 +2635,8 @@
               <div
                 class="segmented segmented--standalone"
                 role="tablist"
-                aria-label="公開範囲の種類"
+                aria-label="Visibility modes"
+                data-i18n-attr="aria-label:vis.tablistAria"
               >
                 <button
                   type="button"
@@ -2479,31 +2666,31 @@
 
               <dl class="access-table">
                 <div class="access-row">
-                  <dt>閲覧できる人</dt>
+                  <dt data-i18n="vis.dtRead">Who can read</dt>
                   <dd id="vis-read">
-                    所有者と editor として登録されたメンバーのみ
+                    Only the owner and members registered as editors
                   </dd>
                 </div>
                 <div class="access-row">
-                  <dt>API への書き込み</dt>
+                  <dt data-i18n="vis.dtWrite">API writes</dt>
                   <dd id="vis-write">
-                    所有者と editor のみ（権限のない相手には 404
-                    を返して存在を漏らさない）
+                    Owner and editors only (unauthorized visitors receive 404 so
+                    the site stays hidden)
                   </dd>
                 </div>
                 <div class="access-row">
-                  <dt>エージェントとの関係</dt>
+                  <dt data-i18n="vis.dtAgent">Agent guardrails</dt>
                   <dd id="vis-path">
-                    新規デプロイ時の既定値。頼まれていないのに
-                    <code>public</code>
-                    へ広げないようスキルと MCP の両方で制御
+                    Default for new deploys. Both the skill and MCP enforce that
+                    agents never widen a site to <code>public</code> unless
+                    asked.
                   </dd>
                 </div>
                 <div class="access-row">
-                  <dt>ログイン方式</dt>
-                  <dd>
-                    Cloudflare Access の One-time
-                    PIN（メールアドレス単位で招待・解除）
+                  <dt data-i18n="vis.dtLogin">Sign-in method</dt>
+                  <dd data-i18n="vis.ddLogin">
+                    Cloudflare Access One-time PIN (invite or revoke per email
+                    address)
                   </dd>
                 </div>
               </dl>
@@ -2513,47 +2700,55 @@ $ yoyou visibility set agent-lunch private</pre>
             </div>
 
             <div class="origin-panel">
-              <h3 class="subhead">サイトごとに別オリジンで隔離する</h3>
-              <p class="prose">
-                エージェントが生成したページの JS
-                が、閲覧者の権限で別サイトの中身や API
-                を読めてはいけません。yoyou
-                はサイトごとにサブドメインを切ることで、ブラウザの同一オリジンポリシーによる境界を保ちます。
+              <h3 class="subhead" data-i18n="vis.originTitle">
+                Isolated by origin, one subdomain per site
+              </h3>
+              <p class="prose" data-i18n="vis.originBody">
+                JavaScript generated by an agent on one page must never read
+                another site's pages or APIs using the viewer's session. Serving
+                every site on its own subdomain enforces the browser's
+                same-origin boundary.
               </p>
 
               <div class="origin-svg-wrap">
                 <div class="origin-grid">
                   <div class="origin-box">
-                    <div class="origin-host">
+                    <div class="origin-host" data-i18n-html="vis.hostLunch">
                       lunch.<wbr /><span class="nowrap"
-                        >&lt;自分のドメイン&gt;</span
+                        >&lt;your-domain&gt;</span
                       >
                     </div>
-                    <div class="origin-detail">
-                      静的ファイルと
-                      <code>/_yoyou/api/*</code>
-                      はこのサブドメイン内だけに閉じる。
+                    <div
+                      class="origin-detail"
+                      data-i18n-html="vis.hostLunchDetail"
+                    >
+                      Static files and <code>/_yoyou/api/*</code> stay scoped
+                      strictly inside this subdomain.
                     </div>
                   </div>
                   <div class="origin-wall" aria-hidden="true">
                     <span class="origin-wall-line"></span>
-                    <span class="origin-wall-label">別オリジン</span>
+                    <span class="origin-wall-label" data-i18n="vis.originWall"
+                      >Separate origin</span
+                    >
                     <span class="origin-wall-line"></span>
                   </div>
                   <div class="origin-box">
-                    <div class="origin-host">
+                    <div class="origin-host" data-i18n-html="vis.hostNotes">
                       notes.<wbr /><span class="nowrap"
-                        >&lt;自分のドメイン&gt;</span
+                        >&lt;your-domain&gt;</span
                       >
                     </div>
-                    <div class="origin-detail">
-                      別サイトの JS からはページも DB もファイルも読み取れない。
+                    <div class="origin-detail" data-i18n="vis.hostNotesDetail">
+                      JS on another site cannot read this site's pages,
+                      database, or files.
                     </div>
                   </div>
                 </div>
-                <p class="origin-footnote">
-                  Cookie
-                  もホスト限定（<code>__Host-yoyou-access</code>）で発行し、同一親ドメイン下の別サイトからの書き込みもサーバー側で拒否します。
+                <p class="origin-footnote" data-i18n-html="vis.originFoot">
+                  Session cookies are host-locked
+                  (<code>__Host-yoyou-access</code>), and the server rejects
+                  cross-site writes even under the same parent domain.
                 </p>
               </div>
             </div>
@@ -2565,17 +2760,19 @@ $ yoyou visibility set agent-lunch private</pre>
       <section class="section" id="apis" aria-labelledby="apis-heading">
         <div class="wrap">
           <div class="section-intro">
-            <h2 class="section-heading" id="apis-heading">
-              エージェントが生成するページコードから、固定 6 点の API
-              をそのまま呼べる
+            <h2
+              class="section-heading"
+              id="apis-heading"
+              data-i18n="apis.heading"
+            >
+              Call a fixed set of 6 APIs straight from agent-generated pages
             </h2>
-            <p class="prose">
-              <code>yoyou init</code>
-              が配るスキルで使い方を知っているため、エージェントは配信 Worker
-              が自動で配る同梱クライアント
-              <code>/_yoyou/client.js</code>
-              を import するだけで動くサイトを書けます。API
-              キーもバックエンドの構築もサイト側には要りません。
+            <p class="prose" data-i18n-html="apis.intro">
+              Because <code>yoyou init</code> teaches the agent how every API
+              works, it only needs to import the bundled client
+              <code>/_yoyou/client.js</code> served automatically by the
+              Delivery Worker. Sites need zero API keys and zero custom backend
+              setup.
             </p>
           </div>
 
@@ -2583,7 +2780,8 @@ $ yoyou visibility set agent-lunch private</pre>
             <div
               class="api-list"
               role="tablist"
-              aria-label="プラットフォーム API の一覧"
+              aria-label="Platform APIs list"
+              data-i18n-attr="aria-label:apis.tablistAria"
               aria-orientation="vertical"
             >
               <button
@@ -2595,8 +2793,8 @@ $ yoyou visibility set agent-lunch private</pre>
               >
                 <span class="api-tab-name">Database</span>
                 <span class="api-tab-backing">D1</span>
-                <span class="api-tab-brief">
-                  スキーマレスな文書ストアとリアルタイム購読
+                <span class="api-tab-brief" data-i18n="apis.dbBrief">
+                  Schemaless document store with real-time subscriptions
                 </span>
               </button>
               <button
@@ -2608,8 +2806,8 @@ $ yoyou visibility set agent-lunch private</pre>
               >
                 <span class="api-tab-name">File uploads</span>
                 <span class="api-tab-backing">R2</span>
-                <span class="api-tab-brief">
-                  画像・PDF などのアップロードと同一オリジン配信
+                <span class="api-tab-brief" data-i18n="apis.filesBrief">
+                  Image, PDF, and media uploads served from the same origin
                 </span>
               </button>
               <button
@@ -2621,8 +2819,8 @@ $ yoyou visibility set agent-lunch private</pre>
               >
                 <span class="api-tab-name">AI</span>
                 <span class="api-tab-backing">Workers AI / Ollama</span>
-                <span class="api-tab-brief">
-                  チャット補完・ストリーム・画像生成のプロキシ
+                <span class="api-tab-brief" data-i18n="apis.aiBrief">
+                  Proxy for chat completions, streaming, and image generation
                 </span>
               </button>
               <button
@@ -2634,8 +2832,8 @@ $ yoyou visibility set agent-lunch private</pre>
               >
                 <span class="api-tab-name">Data warehouse</span>
                 <span class="api-tab-backing">Durable Object</span>
-                <span class="api-tab-brief">
-                  サイトごとの強い整合性を持つキー・バリューと加算
+                <span class="api-tab-brief" data-i18n="apis.warehouseBrief">
+                  Strongly consistent per-site key-value store and counters
                 </span>
               </button>
               <button
@@ -2647,8 +2845,8 @@ $ yoyou visibility set agent-lunch private</pre>
               >
                 <span class="api-tab-name">WebSocket</span>
                 <span class="api-tab-backing">Durable Object</span>
-                <span class="api-tab-brief">
-                  ルーム単位のリアルタイム中継と参加者一覧
+                <span class="api-tab-brief" data-i18n="apis.wsBrief">
+                  Room-scoped real-time relay and live presence list
                 </span>
               </button>
               <button
@@ -2660,8 +2858,8 @@ $ yoyou visibility set agent-lunch private</pre>
               >
                 <span class="api-tab-name">Identity</span>
                 <span class="api-tab-backing">Cloudflare Access</span>
-                <span class="api-tab-brief">
-                  閲覧者のメールアドレス・ロール・サイト別表示名
+                <span class="api-tab-brief" data-i18n="apis.identityBrief">
+                  Viewer email, site role, and per-site display name
                 </span>
               </button>
             </div>
@@ -2672,25 +2870,43 @@ $ yoyou visibility set agent-lunch private</pre>
                 <span id="api-endpoint">/_yoyou/api/db/:collection</span>
               </div>
               <div class="api-inspector-body">
-                <p class="api-inspector-desc" id="api-desc"></p>
+                <p class="api-inspector-desc" id="api-desc">
+                  A schemaless document and collection store backed by D1. With
+                  no migrations required, agent-generated page code can query
+                  records and subscribe to live updates immediately.
+                </p>
                 <div class="api-inspector-code">
-                  <pre class="code-view" id="api-code"></pre>
+                  <pre
+                    class="code-view"
+                    id="api-code"
+                  ><span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;
+
+<span class="tok-kw">const</span> posts = yoyou.db.<span class="tok-fn">collection</span>(<span class="tok-str">"posts"</span>);
+<span class="tok-kw">await</span> posts.<span class="tok-fn">create</span>({ title: <span class="tok-str">"Today's lunch"</span>, status: <span class="tok-str">"open"</span> });
+
+posts.<span class="tok-fn">subscribe</span>({
+  <span class="tok-fn">onReady</span>: <span class="tok-kw">async</span> () =&gt; <span class="tok-fn">render</span>(<span class="tok-kw">await</span> posts.<span class="tok-fn">list</span>()),
+  <span class="tok-fn">onCreate</span>: (doc) =&gt; <span class="tok-fn">append</span>(doc),
+});</pre>
                 </div>
-                <p class="api-inspector-foot" id="api-foot"></p>
+                <p class="api-inspector-foot" id="api-foot">
+                  Backed by: Cloudflare D1 (isolated per site; documents cannot
+                  be read across sites)
+                </p>
               </div>
             </div>
           </div>
 
           <div class="philosophy-strip">
-            <h3 class="subhead">
-              カスタムバックエンドや cron には「ノー」と言う
+            <h3 class="subhead" data-i18n="apis.philosophyTitle">
+              Saying "no" to custom backends and cron jobs
             </h3>
-            <p class="prose">
-              小さく固定された能力のセットが、単純さと創造性を生みます。カスタムバックエンドや
-              cron
-              のような要望に「ノー」と言うのが、この基盤の設計そのものです。能力をこの
-              6 点に固定するからこそ、エージェントが生成するサイトも HTML と JS
-              のフォルダだけで完結し、管理もデプロイも軽く保てます。
+            <p class="prose" data-i18n="apis.philosophyBody">
+              A small, fixed set of capabilities creates simplicity and
+              creativity. Saying "no" to custom backends and cron jobs is the
+              core design of this platform. Locking the surface to these 6 APIs
+              keeps agent-generated sites to plain HTML and JS folders that stay
+              light to deploy and maintain.
             </p>
           </div>
         </div>
@@ -2700,19 +2916,22 @@ $ yoyou visibility set agent-lunch private</pre>
       <section class="section" id="architecture" aria-labelledby="arch-heading">
         <div class="wrap">
           <div class="section-intro">
-            <h2 class="section-heading" id="arch-heading">
-              エージェントの実行から配信・API 応答まで、自分の Cloudflare
-              だけで動く
+            <h2
+              class="section-heading"
+              id="arch-heading"
+              data-i18n="arch.heading"
+            >
+              From agent execution to delivery and APIs, all on your own
+              Cloudflare
             </h2>
-            <p class="prose">
-              フォルダを入れたら URL
-              が返ってくる。フレームワークも、デプロイパイプラインも、設定ファイルも要りません。起点は
-              MCP（<code>yoyou mcp</code>）でつながるエージェント、または手元の
-              CLI。管理 API Worker がフォルダを R2
-              の不変スナップショットとして保存し、D1
-              に現行リビジョン・公開範囲・監査ログを記録。配信と同一オリジン
-              API（<code>/_yoyou/api/*</code>）まで自分の Cloudflare
-              だけで完結します。
+            <p class="prose" data-i18n-html="arch.intro">
+              Drop a folder in and get a URL back. No frameworks, no deploy
+              pipelines, and no config files required. An agent connected via
+              MCP (<code>yoyou mcp</code>) or your local CLI sends the folder to
+              the Management API Worker, which stores an immutable snapshot in
+              R2 and records the current revision, visibility, and audit log in
+              D1. Delivery and same-origin APIs (<code>/_yoyou/api/*</code>) run
+              entirely inside your Cloudflare account.
             </p>
           </div>
 
@@ -2721,35 +2940,39 @@ $ yoyou visibility set agent-lunch private</pre>
               <div
                 class="segmented"
                 role="tablist"
-                aria-label="仕組みの流れを切り替え"
+                aria-label="Switch architecture flow"
+                data-i18n-attr="aria-label:arch.tablistAria"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected="true"
                   data-flow="deploy"
+                  data-i18n="arch.tabDeploy"
                 >
-                  デプロイ
+                  Deploy
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected="false"
                   data-flow="serve"
+                  data-i18n="arch.tabServe"
                 >
-                  配信・API
+                  Serve &amp; API
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected="false"
                   data-flow="rollback"
+                  data-i18n="arch.tabRollback"
                 >
-                  ロールバック
+                  Rollback
                 </button>
               </div>
-              <span class="arch-caption">
-                タブを選ぶと該当する経路が強調されます
+              <span class="arch-caption" data-i18n="arch.caption">
+                Select a tab to highlight its active path
               </span>
             </div>
 
@@ -2757,24 +2980,37 @@ $ yoyou visibility set agent-lunch private</pre>
               <div class="arch-columns">
                 <div class="arch-col">
                   <div class="arch-node is-active" data-node="cli">
-                    <div class="arch-node-title">MCP エージェント / CLI</div>
+                    <div class="arch-node-title" data-i18n="arch.nodeCliTitle">
+                      MCP Agent / CLI
+                    </div>
                     <div class="arch-node-path">
                       yoyou mcp (deploy) / yoyou deploy
                     </div>
-                    <div class="arch-node-desc">
-                      エージェントが生成したフォルダをそのまま送信。人の CLI
-                      も同じ経路。
+                    <div class="arch-node-desc" data-i18n="arch.nodeCliDesc">
+                      Uploads the generated folder as-is. Human CLI commands
+                      follow the exact same path.
                     </div>
                   </div>
                   <div class="arch-node" data-node="browser">
-                    <div class="arch-node-title">ブラウザ</div>
-                    <div class="arch-node-path">
+                    <div
+                      class="arch-node-title"
+                      data-i18n="arch.nodeBrowserTitle"
+                    >
+                      Browser
+                    </div>
+                    <div
+                      class="arch-node-path"
+                      data-i18n-html="arch.nodeBrowserPath"
+                    >
                       https://agent-lunch.<wbr /><span class="nowrap"
-                        >&lt;自分のドメイン&gt;/</span
+                        >&lt;your-domain&gt;/</span
                       >
                     </div>
-                    <div class="arch-node-desc">
-                      静的ページの閲覧と、同一オリジン API の呼び出し。
+                    <div
+                      class="arch-node-desc"
+                      data-i18n="arch.nodeBrowserDesc"
+                    >
+                      Loads static pages and calls same-origin platform APIs.
                     </div>
                   </div>
                 </div>
@@ -2810,21 +3046,36 @@ $ yoyou visibility set agent-lunch private</pre>
 
                 <div class="arch-col">
                   <div class="arch-node is-active" data-node="api">
-                    <div class="arch-node-title">管理 API Worker</div>
-                    <div class="arch-node-path">
-                      api.&lt;自分のドメイン&gt; / /_yoyou/api/*
+                    <div class="arch-node-title" data-i18n="arch.nodeApiTitle">
+                      Management API Worker
                     </div>
-                    <div class="arch-node-desc">
-                      トークン検証・デプロイ・ポインタ切替と、固定 6 点の API
-                      を処理。
+                    <div class="arch-node-path" data-i18n="arch.nodeApiPath">
+                      api.&lt;your-domain&gt; / /_yoyou/api/*
+                    </div>
+                    <div class="arch-node-desc" data-i18n="arch.nodeApiDesc">
+                      Handles token checks, deploys, pointer swaps, and all 6
+                      platform APIs.
                     </div>
                   </div>
                   <div class="arch-node" data-node="delivery">
-                    <div class="arch-node-title">配信 Worker</div>
-                    <div class="arch-node-path">*.&lt;自分のドメイン&gt;/*</div>
-                    <div class="arch-node-desc">
-                      サブドメインからサイトを解決し、公開範囲を判定して R2
-                      から配信。
+                    <div
+                      class="arch-node-title"
+                      data-i18n="arch.nodeDeliveryTitle"
+                    >
+                      Delivery Worker
+                    </div>
+                    <div
+                      class="arch-node-path"
+                      data-i18n="arch.nodeDeliveryPath"
+                    >
+                      *.&lt;your-domain&gt;/*
+                    </div>
+                    <div
+                      class="arch-node-desc"
+                      data-i18n="arch.nodeDeliveryDesc"
+                    >
+                      Resolves the subdomain to a site, enforces visibility, and
+                      serves from R2.
                     </div>
                   </div>
                 </div>
@@ -2864,18 +3115,19 @@ $ yoyou visibility set agent-lunch private</pre>
                     <div class="arch-node-path">
                       sites/agent-lunch/revisions/3/...
                     </div>
-                    <div class="arch-node-desc">
-                      デプロイごとの不変スナップショットとアップロードファイルを保存。
+                    <div class="arch-node-desc" data-i18n="arch.nodeR2Desc">
+                      Stores immutable per-deploy snapshots and uploaded user
+                      files.
                     </div>
                   </div>
                   <div class="arch-node is-active" data-node="d1">
                     <div class="arch-node-title">D1 / Durable Objects</div>
-                    <div class="arch-node-path">
-                      現行 rev = 3 / 公開範囲 / 監査ログ
+                    <div class="arch-node-path" data-i18n="arch.nodeD1Path">
+                      current rev = 3 / visibility / audit log
                     </div>
-                    <div class="arch-node-desc">
-                      現行リビジョンのポインタ、招待、DB、WebSocket・Warehouse
-                      を保持。
+                    <div class="arch-node-desc" data-i18n="arch.nodeD1Desc">
+                      Stores the current revision pointer, invites, DB
+                      collections, WebSocket rooms, and Warehouse.
                     </div>
                   </div>
                 </div>
@@ -2886,9 +3138,9 @@ $ yoyou visibility set agent-lunch private</pre>
                   MCP deploy { site: "agent-lunch" }
                 </span>
                 <p class="arch-flow-text" id="arch-flow-text">
-                  エージェント（または CLI）が管理 API Worker へ送り、R2
-                  に不変リビジョンを作成。D1
-                  の現行ポインタと監査ログを更新して公開 URL を返します。
+                  The agent (or CLI) uploads to the Management API Worker,
+                  writing an immutable revision to R2, updating the current
+                  pointer and audit log in D1, and returning the live URL.
                 </p>
               </div>
             </div>
@@ -2900,39 +3152,46 @@ $ yoyou visibility set agent-lunch private</pre>
       <section class="section" id="start" aria-labelledby="start-heading">
         <div class="wrap">
           <div class="section-intro">
-            <h2 class="section-heading" id="start-heading">
-              自分の Cloudflare アカウントに立てて、エージェントへ渡す
+            <h2
+              class="section-heading"
+              id="start-heading"
+              data-i18n="start.heading"
+            >
+              Host it on your Cloudflare account, then hand it to your agent
             </h2>
-            <p class="prose">
-              yoyou はセルフホスト型の MIT OSS です。R2・D1 の作成から Access
-              の設定、両 Worker のデプロイまでをリポジトリの
-              <code>docs/SETUP.md</code>
-              にまとめています。環境を立てたら <code>yoyou init</code>
-              でプロジェクトにスキルと MCP を置くだけです。
+            <p class="prose" data-i18n-html="start.intro">
+              yoyou is self-hosted MIT open-source software. Everything from
+              creating R2 and D1 to configuring Access and deploying both
+              Workers is documented in <code>docs/SETUP.md</code>. Once your
+              instance is up, run <code>yoyou init</code> to place the skills
+              and MCP config in any project.
             </p>
           </div>
 
           <div class="start-grid">
             <div>
-              <h3 class="subhead">必要な環境</h3>
+              <h3 class="subhead" data-i18n="start.reqTitle">Requirements</h3>
               <ul class="start-list">
-                <li>
-                  自分の Cloudflare アカウントと、Cloudflare DNS
-                  で管理している自分のドメイン
+                <li data-i18n="start.req1">
+                  Your own Cloudflare account and a domain managed on Cloudflare
+                  DNS
                 </li>
-                <li>
-                  Node.js 24（24.2 以上）。CLI と MCP サーバーを 1 つにまとめた
-                  npm パッケージ <code>@upamune/yoyou</code>
+                <li data-i18n-html="start.req2">
+                  Node.js 24 (24.2 or later) and the npm package
+                  <code>@upamune/yoyou</code>, bundling both the CLI and MCP
+                  server
                 </li>
-                <li>
-                  セットアップ手順と管理
-                  API・料金見積もりのドキュメントはリポジトリに同梱
+                <li data-i18n="start.req3">
+                  Setup guide, Management API docs, and cost estimates are all
+                  included in the repository
                 </li>
               </ul>
 
-              <div class="status-notice">
-                現在、GitHub リポジトリ（<code>upamune/yoyou</code>）および npm
-                パッケージ（<code>@upamune/yoyou</code>）は公開準備中です。公開後にリポジトリからセットアップ手順を参照できます。
+              <div class="status-notice" data-i18n-html="start.statusNotice">
+                The GitHub repository (<code>upamune/yoyou</code>) and npm
+                package (<code>@upamune/yoyou</code>) are not yet publicly
+                released. Full setup documentation will be available in the
+                repository once published.
               </div>
 
               <div class="inline-links">
@@ -2949,8 +3208,9 @@ $ yoyou visibility set agent-lunch private</pre>
                   href="https://github.com/upamune/yoyou/blob/main/docs/SETUP.md"
                   target="_blank"
                   rel="noopener noreferrer"
+                  data-i18n="start.setupLink"
                 >
-                  docs/SETUP.md（公開先）↗
+                  docs/SETUP.md (upcoming) ↗
                 </a>
               </div>
             </div>
@@ -2966,39 +3226,47 @@ $ yoyou visibility set agent-lunch private</pre>
                   id="copy-cli"
                   aria-live="polite"
                 >
-                  コピー
+                  Copy
                 </button>
               </div>
               <div class="cli-commands" id="cli-commands">
                 <div class="cli-line">
                   <span><span class="term-prompt">$</span>yoyou init</span>
-                  <span class="cli-comment"># スキルと MCP 定義を配置</span>
+                  <span class="cli-comment" data-i18n="start.cliInit"
+                    ># write skills &amp; MCP config</span
+                  >
                 </div>
                 <div class="cli-line">
                   <span
                     ><span class="term-prompt">$</span>yoyou deploy ./site
                     lunch</span
                   >
-                  <span class="cli-comment"># フォルダをそのまま公開</span>
+                  <span class="cli-comment" data-i18n="start.cliDeploy"
+                    ># publish folder as-is</span
+                  >
                 </div>
                 <div class="cli-line">
                   <span
                     ><span class="term-prompt">$</span>yoyou visibility set
                     lunch invited</span
                   >
-                  <span class="cli-comment"># 公開範囲を招待限定へ変更</span>
+                  <span class="cli-comment" data-i18n="start.cliVis"
+                    ># invited emails only</span
+                  >
                 </div>
                 <div class="cli-line">
                   <span
                     ><span class="term-prompt">$</span>yoyou rollback
                     lunch</span
                   >
-                  <span class="cli-comment"># 現行ポインタを 1 つ前へ戻す</span>
+                  <span class="cli-comment" data-i18n="start.cliRollback"
+                    ># roll back one rev</span
+                  >
                 </div>
               </div>
-              <div class="cli-sheet-foot">
-                公開前はリポジトリ内の CLI と MCP
-                サーバーを直接実行できます（npm 公開準備中）。
+              <div class="cli-sheet-foot" data-i18n="start.cliFoot">
+                Before public release, you can run the CLI and MCP server
+                directly from the repository (not yet published to npm).
               </div>
             </div>
           </div>
@@ -3009,25 +3277,30 @@ $ yoyou visibility set agent-lunch private</pre>
     <footer class="site-footer">
       <div class="wrap footer-inner">
         <div class="footer-brand">
-          <a class="brand-link" href="#top" aria-label="yoyou ページ上部へ">
+          <a
+            class="brand-link"
+            href="#top"
+            aria-label="Back to top"
+            data-i18n-attr="aria-label:footerTopAria"
+          >
             <svg class="brand-mark" width="26" height="26" aria-hidden="true">
               <use href="#yoyou-mark" />
             </svg>
             <span class="brand-name">yoyou</span>
           </a>
-          <p class="footer-meta">
+          <p class="footer-meta" data-i18n-html="footer.meta">
             MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access
             <br />
-            GitHub リポジトリおよび npm パッケージ（@upamune/yoyou）は公開準備中
+            GitHub repo &amp; npm (@upamune/yoyou): not yet publicly released
           </p>
         </div>
 
         <div class="footer-links">
-          <a href="#agents">エージェント</a>
-          <a href="#visibility">公開範囲</a>
-          <a href="#apis">プラットフォーム API</a>
-          <a href="#architecture">仕組み</a>
-          <a href="#start">はじめ方</a>
+          <a href="#agents" data-i18n="nav.agents">Agents</a>
+          <a href="#visibility" data-i18n="nav.visibility">Visibility</a>
+          <a href="#apis" data-i18n="nav.apis">Platform APIs</a>
+          <a href="#architecture" data-i18n="nav.architecture">How it works</a>
+          <a href="#start" data-i18n="nav.start">Get started</a>
           <a
             href="https://github.com/upamune/yoyou"
             target="_blank"
@@ -3041,8 +3314,984 @@ $ yoyou visibility set agent-lunch private</pre>
 
     <script>
       (() => {
-        /* 1. Sticky always-dark header surface separation on scroll */
+        const LANG_STORAGE_KEY = "yoyou-lang";
+        const SUPPORTED_LANGS = new Set(["en", "ja", "zh"]);
+
+        const i18n = {
+          en: {
+            meta: {
+              title: "yoyou | Ask an agent, get a live URL back",
+              description:
+                "Building is no longer the bottleneck. Run yoyou init once to give agents skills and MCP tools, then just ask. Publish straight to your own Cloudflare account with zero frameworks or config files (MIT OSS, not yet publicly released).",
+            },
+            domainPlaceholder: "<your-domain>",
+            versionPlaceholder: "<version>",
+            skipLink: "Skip to main content",
+            brandHomeAria: "yoyou home",
+            footerTopAria: "Back to top",
+            navAria: "Page navigation",
+            mobileNavAria: "Mobile navigation",
+            langSwitchAria: "Language",
+            menuOpen: "Menu",
+            menuClose: "Close",
+            nav: {
+              agents: "Agents",
+              visibility: "Visibility",
+              apis: "Platform APIs",
+              architecture: "How it works",
+              start: "Get started",
+            },
+            hero: {
+              line1: "Ask an agent,",
+              line2: "get a live URL back.",
+              sub1: "Building is no longer the bottleneck. Publishing and sharing was.",
+              sub2: "After <code>yoyou init</code>, just ask. Deploy straight to your own Cloudflare (MIT OSS, not yet publicly released).",
+              cta: "View GitHub repository",
+            },
+            wb: {
+              aria: "Agent deploy flow and generated site demos",
+              tablistAria: "Switch workbench view",
+              tabAgent: "Agent",
+              noteAgent: "yoyou mcp (stdio) / scoped tokens / audit log",
+              noteFolder:
+                "Agent-generated folder and live preview (no build required)",
+              agentLeftTitle: "Agent session",
+              agentPromptLabel: "User prompt",
+              agentPromptQuote:
+                '"Build and publish a site where the team can vote on lunch options."',
+              agentCallLabel:
+                "MCP tool call (generates <code>./lunch</code> following <code>SKILL.md</code>)",
+              agentRightTitle: "Returned URL and audit log",
+              agentUrlNote:
+                "Published as <code>private</code> by default. Preview earlier revisions at <code>/rev/2/</code>.",
+              agentAuditHead: "D1 audit log (recorded automatically)",
+              agentTrace:
+                "Write access limited to agent-* / site deletion disabled in MCP",
+              auditCols: ["Time (UTC)", "Token", "Action", "Target"],
+              deployPaneTitle: "Deploy and live URL",
+              lunchSummary: "2 files (2.1 KB total)",
+              memoSummary: "2 files (1.8 KB total)",
+              cursorsSummary: "1 file (1.4 KB total)",
+              lunchHead: "Lunch vote (click to add)",
+              voteUnit: (n) => `${n} ${n === 1 ? "vote" : "votes"}`,
+              voteLabels: ["Spice curry", "Shoyu ramen", "Grilled fish set"],
+              memoHead: "Shared notes (instant update)",
+              memoPlaceholder: "Write a note (e.g. Release check at 5pm)",
+              memoInputAria: "Enter a shared note",
+              memoAdd: "Add",
+              memoSeeds: [
+                { text: "Friday sync moved to 15:00", author: "ken" },
+                { text: "Published the lunch voting site", author: "mika" },
+              ],
+              cursorsHead: "Shared board (move pointer inside)",
+            },
+            agents: {
+              heading:
+                "Let agents build and publish while you keep the boundaries and history",
+              intro:
+                "One <code>yoyou init</code> gives your agent every skill and MCP tool it needs. After that, just ask it to build and publish. Namespace-scoped tokens, no site deletion over MCP, immutable revisions, and audit logs keep delegation safe by design.",
+              p1Title: "One init sets up skills and tools",
+              p1Body:
+                "<code>yoyou init</code> writes <code>.claude/skills/yoyou/SKILL.md</code> (workflow, visibility, and guardrails), bundled client references, and <code>.mcp.json</code>. Tokens and URLs are never written to the project, so once initialized, you just ask.",
+              p2Title: "18 MCP tools, with site deletion left out",
+              p2Body:
+                "The stdio MCP server (<code>yoyou mcp</code>) exposes 18 tools covering <code>deploy</code>, <code>rollback</code>, visibility rules, and invites. Site deletion is intentionally excluded from MCP so destructive removal remains human-only.",
+              p3Title: "Scoped tokens and D1 audit logs",
+              p3Body:
+                "Issue per-agent tokens restricted by scope (<code>deploy</code> / <code>share</code>) and site namespace (such as <code>agent-*</code>). Every action records who published what and when in the D1 audit log.",
+              p4Title: "Immutable revisions make rolling back effortless",
+              p4Body:
+                "Every deploy creates a new immutable snapshot without overwriting earlier files. Rolling back simply moves the current pointer in D1, and any older revision stays previewable at <code>/rev/&lt;n&gt;/</code>.",
+              panelTablistAria: "Switch agent integration details",
+              tabMcp: "MCP tools & init",
+              tabAudit: "Tokens & audit log",
+              subMcp:
+                "Files written by yoyou init and permission mapping for yoyou mcp (18 tools)",
+              subAudit:
+                "Namespace-scoped token issuance and sample D1 audit log",
+              mcpCmdComments: {
+                top: "# Place skills and MCP config in your project",
+                skill: "# workflow & visibility",
+                client: "# client.js examples",
+                platform: "# 6 platform APIs summary",
+                mcpJson: "# yoyou mcp",
+                config: "# .mcp.json (never writes tokens or URLs)",
+              },
+              mcpTableCols: ["Scope", "MCP tools (18 total)"],
+              mcpDeleteLabel: "Site deletion",
+              mcpDeleteDesc:
+                "Excluded from MCP (admin CLI <code>yoyou sites delete --yes</code> only)",
+              mcpFoot:
+                "The <code>deploy</code> tool restricts <code>directory</code> to inside the current working directory (<code>.env</code> and <code>node_modules</code> are excluded automatically). <code>whoami</code> works with any valid token regardless of scope.",
+              auditCmdComments: {
+                step1: "# 1. Issue a token scoped to agent-* sites",
+                step2: "# 2. Check who published what in the audit log",
+              },
+              revTitle:
+                "Immutable snapshots you can roll back and compare anytime",
+              revBody:
+                "No matter how many times an agent updates a site, every prior revision stays intact in R2. Rolling back is a single pointer swap in D1, and any earlier version can be previewed at <code>/rev/&lt;n&gt;/</code>.",
+              revGroupAria: "Revision switcher simulation",
+              rev3Meta: "Added menu options (codex)",
+              rev2Meta: "Added vote count bars (codex)",
+              rev1Meta: "Initial deploy (codex)",
+              revCurrent: "Current pointer",
+              revPreview: (n) => `Preview at /rev/${n}/`,
+              revPreviewLine: (activeRev, otherRev) =>
+                `Live: <strong>https://agent-lunch.&lt;your-domain&gt;/</strong> (rev ${activeRev}) / Preview older: <code>/rev/${otherRev}/</code>`,
+            },
+            vis: {
+              heading:
+                "Set visibility and invites before handing off to an agent",
+              intro:
+                "New sites created by agents stay <code>private</code> by default. You control visibility and invited email addresses per site or per path, while viewer sign-in is handled by Cloudflare Access email authentication (One-time PIN) with no shared passwords.",
+              tablistAria: "Visibility modes",
+              dtRead: "Who can read",
+              dtWrite: "API writes",
+              dtAgent: "Agent guardrails",
+              dtLogin: "Sign-in method",
+              ddLogin:
+                "Cloudflare Access One-time PIN (invite or revoke per email address)",
+              modes: {
+                private: {
+                  read: "Only the owner and members registered as editors",
+                  write:
+                    "Owner and editors only (unauthorized visitors receive 404 so the site stays hidden)",
+                  path: "Default for new deploys. Both the skill and MCP enforce that agents never widen a site to <code>public</code> unless asked.",
+                  cmd: "$ yoyou visibility set agent-lunch private",
+                },
+                invited: {
+                  read: "The owner plus viewers and editors invited by email address",
+                  write:
+                    "Viewers invited to the site (verified via Cloudflare Access email sign-in)",
+                  path: "Manage invites, invite links, and per-path rules before or after delegating to an agent.",
+                  cmd: "$ yoyou visibility set agent-lunch invited && yoyou invites add agent-lunch alice@example.com",
+                },
+                public: {
+                  read: "Anyone with the URL, including anonymous visitors",
+                  write:
+                    "Viewers signed in through Cloudflare Access only (anonymous visitors are read-only)",
+                  path: "Keep the site public while locking paths like <code>/drafts/</code> down to <code>private</code> or <code>invited</code>.",
+                  cmd: "$ yoyou visibility set agent-lunch public",
+                },
+              },
+              originTitle: "Isolated by origin, one subdomain per site",
+              originBody:
+                "JavaScript generated by an agent on one page must never read another site's pages or APIs using the viewer's session. Serving every site on its own subdomain enforces the browser's same-origin boundary.",
+              hostLunch:
+                'lunch.<wbr /><span class="nowrap">&lt;your-domain&gt;</span>',
+              hostLunchDetail:
+                "Static files and <code>/_yoyou/api/*</code> stay scoped strictly inside this subdomain.",
+              originWall: "Separate origin",
+              hostNotes:
+                'notes.<wbr /><span class="nowrap">&lt;your-domain&gt;</span>',
+              hostNotesDetail:
+                "JS on another site cannot read this site's pages, database, or files.",
+              originFoot:
+                "Session cookies are host-locked (<code>__Host-yoyou-access</code>), and the server rejects cross-site writes even under the same parent domain.",
+            },
+            apis: {
+              heading:
+                "Call a fixed set of 6 APIs straight from agent-generated pages",
+              intro:
+                "Because <code>yoyou init</code> teaches the agent how every API works, it only needs to import the bundled client <code>/_yoyou/client.js</code> served automatically by the Delivery Worker. Sites need zero API keys and zero custom backend setup.",
+              tablistAria: "Platform APIs list",
+              dbBrief: "Schemaless document store with real-time subscriptions",
+              filesBrief:
+                "Image, PDF, and media uploads served from the same origin",
+              aiBrief:
+                "Proxy for chat completions, streaming, and image generation",
+              warehouseBrief:
+                "Strongly consistent per-site key-value store and counters",
+              wsBrief: "Room-scoped real-time relay and live presence list",
+              identityBrief:
+                "Viewer email, site role, and per-site display name",
+              philosophyTitle: 'Saying "no" to custom backends and cron jobs',
+              philosophyBody:
+                'A small, fixed set of capabilities creates simplicity and creativity. Saying "no" to custom backends and cron jobs is the core design of this platform. Locking the surface to these 6 APIs keeps agent-generated sites to plain HTML and JS folders that stay light to deploy and maintain.',
+              specs: {
+                db: {
+                  desc: "A schemaless document and collection store backed by D1. With no migrations required, agent-generated page code can query records and subscribe to live updates immediately.",
+                  postTitle: "Today's lunch",
+                  foot: "Backed by: Cloudflare D1 (isolated per site; documents cannot be read across sites)",
+                },
+                files: {
+                  desc: "Store images, audio, video, and PDFs in R2 and serve them back on the site's own origin. Access matches the site's visibility settings, including Range playback for audio and video.",
+                  foot: "Backed by: Cloudflare R2 + D1 metadata (active formats like HTML and SVG are safely sandboxed)",
+                },
+                ai: {
+                  desc: "Call LLM chat, streaming responses, and image generation directly from the browser. API keys and the allowed model list stay exclusively on the server, never inside site code.",
+                  streamPrompt: "Summarize the top 3 options",
+                  imagePrompt: "Simple line drawing of a bento box",
+                  foot: "Backed by: Workers AI (default) and Ollama Cloud (with per-viewer rate limiting)",
+                },
+                warehouse: {
+                  desc: "Key-value storage backed by a per-site Durable Object (SQLite). Operations run serially, so concurrent increments like live team votes never drop a count.",
+                  foot: "Backed by: Cloudflare Durable Objects SQLite (intentionally self-contained with no external BigQuery link)",
+                },
+                ws: {
+                  desc: "Real-time bidirectional messaging scoped by room. Build live cursors or shared presence in a few lines, with automatic reconnection handled by the bundled client.",
+                  foot: "Backed by: Cloudflare Durable Objects Hibernation WebSocket (sender IDs are assigned by the server)",
+                },
+                identity: {
+                  desc: "Read the viewer's identity and site role verified by Cloudflare Access. Display names are stored per site and never leak across sites.",
+                  foot: "Backed by: Cloudflare Access JWT + per-site profile table",
+                },
+              },
+            },
+            arch: {
+              heading:
+                "From agent execution to delivery and APIs, all on your own Cloudflare",
+              intro:
+                "Drop a folder in and get a URL back. No frameworks, no deploy pipelines, and no config files required. An agent connected via MCP (<code>yoyou mcp</code>) or your local CLI sends the folder to the Management API Worker, which stores an immutable snapshot in R2 and records the current revision, visibility, and audit log in D1. Delivery and same-origin APIs (<code>/_yoyou/api/*</code>) run entirely inside your Cloudflare account.",
+              tablistAria: "Switch architecture flow",
+              tabDeploy: "Deploy",
+              tabServe: "Serve & API",
+              tabRollback: "Rollback",
+              caption: "Select a tab to highlight its active path",
+              nodeCliTitle: "MCP Agent / CLI",
+              nodeCliDesc:
+                "Uploads the generated folder as-is. Human CLI commands follow the exact same path.",
+              nodeBrowserTitle: "Browser",
+              nodeBrowserPath:
+                'https://agent-lunch.<wbr /><span class="nowrap">&lt;your-domain&gt;/</span>',
+              nodeBrowserDesc:
+                "Loads static pages and calls same-origin platform APIs.",
+              nodeApiTitle: "Management API Worker",
+              nodeApiPath: "api.<your-domain> / /_yoyou/api/*",
+              nodeApiDesc:
+                "Handles token checks, deploys, pointer swaps, and all 6 platform APIs.",
+              nodeDeliveryTitle: "Delivery Worker",
+              nodeDeliveryPath: "*.<your-domain>/*",
+              nodeDeliveryDesc:
+                "Resolves the subdomain to a site, enforces visibility, and serves from R2.",
+              nodeR2Desc:
+                "Stores immutable per-deploy snapshots and uploaded user files.",
+              nodeD1Path: "current rev = 3 / visibility / audit log",
+              nodeD1Desc:
+                "Stores the current revision pointer, invites, DB collections, WebSocket rooms, and Warehouse.",
+              flows: {
+                deploy: {
+                  cmd: 'MCP deploy { site: "agent-lunch" }',
+                  text: "The agent (or CLI) uploads to the Management API Worker, writing an immutable revision to R2, updating the current pointer and audit log in D1, and returning the live URL.",
+                },
+                serve: {
+                  cmd: "GET https://agent-lunch.<your-domain>/  &  /_yoyou/api/*",
+                  text: "The Delivery Worker resolves the subdomain, checks visibility, and serves static files from R2, while same-origin calls to /_yoyou/api/* are handled by the API Worker.",
+                },
+                rollback: {
+                  cmd: 'MCP rollback { site: "agent-lunch" }  /  $ yoyou rollback agent-lunch',
+                  text: "Because previous snapshots remain untouched in R2, rolling back takes effect immediately by pointing D1 back to the earlier revision.",
+                },
+              },
+            },
+            start: {
+              heading:
+                "Host it on your Cloudflare account, then hand it to your agent",
+              intro:
+                "yoyou is self-hosted MIT open-source software. Everything from creating R2 and D1 to configuring Access and deploying both Workers is documented in <code>docs/SETUP.md</code>. Once your instance is up, run <code>yoyou init</code> to place the skills and MCP config in any project.",
+              reqTitle: "Requirements",
+              req1: "Your own Cloudflare account and a domain managed on Cloudflare DNS",
+              req2: "Node.js 24 (24.2 or later) and the npm package <code>@upamune/yoyou</code>, bundling both the CLI and MCP server",
+              req3: "Setup guide, Management API docs, and cost estimates are all included in the repository",
+              statusNotice:
+                "The GitHub repository (<code>upamune/yoyou</code>) and npm package (<code>@upamune/yoyou</code>) are not yet publicly released. Full setup documentation will be available in the repository once published.",
+              setupLink: "docs/SETUP.md (upcoming) ↗",
+              copyIdle: "Copy",
+              copyDone: "Copied",
+              copyFail: "Failed",
+              cliInit: "# write skills & MCP config",
+              cliDeploy: "# publish folder as-is",
+              cliVis: "# invited emails only",
+              cliRollback: "# roll back one rev",
+              cliFoot:
+                "Before public release, you can run the CLI and MCP server directly from the repository (not yet published to npm).",
+            },
+            footer: {
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access<br />GitHub repo &amp; npm (@upamune/yoyou): not yet publicly released",
+            },
+          },
+
+          ja: {
+            meta: {
+              title:
+                "yoyou | エージェントに頼むと公開 URL が返ってくるホスティング基盤",
+              description:
+                "作ること自体はもうボトルネックではない。yoyou init ひとつでスキルと道具を揃えて頼むだけ。フレームワークも設定ファイルも要らず、自分の Cloudflare にその場で公開できる MIT OSS のホスティング基盤。",
+            },
+            domainPlaceholder: "<自分のドメイン>",
+            versionPlaceholder: "<版>",
+            skipLink: "本文へスキップ",
+            brandHomeAria: "yoyou トップ",
+            footerTopAria: "yoyou ページ上部へ",
+            navAria: "ページ内ナビゲーション",
+            mobileNavAria: "モバイルナビゲーション",
+            langSwitchAria: "言語切替",
+            menuOpen: "メニュー",
+            menuClose: "閉じる",
+            nav: {
+              agents: "エージェント",
+              visibility: "公開範囲",
+              apis: "プラットフォーム API",
+              architecture: "仕組み",
+              start: "はじめ方",
+            },
+            hero: {
+              line1: "エージェントに頼むと、",
+              line2: "公開 URL が返ってくる。",
+              sub1: "作ること自体は、もうボトルネックではない。誰かに見せて共有するところが面倒だった。",
+              sub2: "<code>yoyou init</code> のあとは頼むだけ。自分の Cloudflare にその場で公開できます（MIT OSS・公開準備中）。",
+              cta: "GitHub リポジトリを見る",
+            },
+            wb: {
+              aria: "エージェントから公開 URL までの流れと生成デモ",
+              tablistAria: "ワークベンチの表示を切り替え",
+              tabAgent: "エージェント",
+              noteAgent:
+                "yoyou mcp (stdio) / スコープ付きトークン / 監査ログ記録",
+              noteFolder:
+                "エージェントが生成したフォルダ構成とライブ操作（ビルド不要）",
+              agentLeftTitle: "エージェントとのやり取り",
+              agentPromptLabel: "人の依頼",
+              agentPromptQuote:
+                "「ランチ候補に投票できるサイトを作って公開して。」",
+              agentCallLabel:
+                "MCP ツール呼び出し（<code>SKILL.md</code> に沿って <code>./lunch</code> を生成）",
+              agentRightTitle: "返却された URL と監査ログ",
+              agentUrlNote:
+                "既定の <code>private</code> で公開。過去版は <code>/rev/2/</code> でプレビューできます。",
+              agentAuditHead: "D1 監査ログ（自動記録）",
+              agentTrace:
+                "名前空間 agent-* のみ書込可 / サイト削除は MCP 非対応",
+              auditCols: ["時刻 (UTC)", "トークン", "操作", "対象"],
+              deployPaneTitle: "デプロイと公開 URL",
+              lunchSummary: "2 ファイル（合計 2.1 KB）",
+              memoSummary: "2 ファイル（合計 1.8 KB）",
+              cursorsSummary: "1 ファイル（合計 1.4 KB）",
+              lunchHead: "ランチ投票（クリックで加算）",
+              voteUnit: (n) => `${n} 票`,
+              voteLabels: ["スパイスカレー", "醤油ラーメン", "焼き魚定食"],
+              memoHead: "共有メモ（追加すると即反映）",
+              memoPlaceholder: "メモを書く（例: 夕方にリリース確認）",
+              memoInputAria: "共有メモを入力",
+              memoAdd: "追加",
+              memoSeeds: [
+                { text: "金曜の定例は 15:00 からに変更", author: "ken" },
+                { text: "ランチ投票サイトを公開しました", author: "mika" },
+              ],
+              cursorsHead: "共同ボード（枠内でポインタを動かす）",
+            },
+            agents: {
+              heading: "エージェントに作って公開を任せ、境界と履歴は人が握る",
+              intro:
+                "<code>yoyou init</code> ひとつで、エージェントに必要なスキルと道具（MCP 定義）が全部揃います。あとは「作って公開して」と頼むだけ。名前空間を絞ったトークン、MCP からの削除禁止、不変リビジョンと監査ログで、任せる側の安全も仕組みで守ります。",
+              p1Title: "init ひとつで、スキルと道具が全部揃う",
+              p1Body:
+                "<code>yoyou init</code> で <code>.claude/skills/yoyou/SKILL.md</code>（手順・公開範囲・制約）、同梱クライアントの案内、<code>.mcp.json</code> をまとめて配置。トークンや URL は書き出さず、揃えばあとは頼むだけです。",
+              p2Title: "18 の MCP ツールで操作、サイト削除は非対応",
+              p2Body:
+                "stdio の MCP サーバー（<code>yoyou mcp</code>）が <code>deploy</code>・<code>rollback</code>・公開範囲変更・招待など 18 ツールを提供。サイト削除は MCP に載せず、人の操作に限る安全側の制約を置いています。",
+              p3Title: "スコープ付きトークンと D1 監査ログ",
+              p3Body:
+                "エージェントごとにスコープ（<code>deploy</code> / <code>share</code>）と名前空間（例: <code>agent-*</code>）を限定したトークンを発行。誰が・いつ・何を公開したかはすべて D1 の監査ログに残ります。",
+              p4Title: "不変リビジョンだから、任せてもすぐ戻せる",
+              p4Body:
+                "デプロイのたびに不変スナップショットが積まれ、過去のファイルは上書きしません。ロールバックは D1 の現行ポインタを戻すだけで完了し、旧版は <code>/rev/&lt;n&gt;/</code> でいつでも確認できます。",
+              panelTablistAria: "エージェント連携の詳細を切り替え",
+              tabMcp: "MCP ツールと init",
+              tabAudit: "トークン発行と監査ログ",
+              subMcp:
+                "yoyou init の配置ファイルと yoyou mcp（18 ツール）の権限対応",
+              subAudit: "名前空間を絞ったトークン発行と D1 の監査ログ例",
+              mcpCmdComments: {
+                top: "# プロジェクトにスキルと MCP を置く",
+                skill: "# 手順・公開範囲",
+                client: "# client.js の例",
+                platform: "# 6 点 API 要約",
+                mcpJson: "# yoyou mcp",
+                config: "# .mcp.json（トークン・URL は書かない）",
+              },
+              mcpTableCols: ["権限", "MCP ツール（計 18）"],
+              mcpDeleteLabel: "サイト削除",
+              mcpDeleteDesc:
+                "MCP には非搭載（admin 権限の CLI <code>yoyou sites delete --yes</code> のみ）",
+              mcpFoot:
+                "<code>deploy</code> の <code>directory</code> は作業ディレクトリ内に限定（<code>.env</code> と <code>node_modules</code> は自動除外）。<code>whoami</code> は有効なトークンならスコープを問わず実行できます。",
+              auditCmdComments: {
+                step1: "# 1. 書けるサイトを agent-* だけに絞ったトークンを発行",
+                step2: "# 2. 誰が・いつ・何を公開したかを監査ログで確認",
+              },
+              revTitle: "不変スナップショットだから、いつでも戻せて比べられる",
+              revBody:
+                "エージェントが何度更新しても、過去のリビジョンは R2 にそのまま残ります。ロールバックは D1 の現行ポインタを付け替えるだけで完了。旧版は <code>/rev/&lt;n&gt;/</code> のパスからいつでもプレビューできます。",
+              revGroupAria: "リビジョン切替シミュレーション",
+              rev3Meta: "メニュー候補を追加（codex）",
+              rev2Meta: "投票集計バーを追加（codex）",
+              rev1Meta: "初回デプロイ（codex）",
+              revCurrent: "現行ポインタ",
+              revPreview: (n) => `/rev/${n}/ でプレビュー`,
+              revPreviewLine: (activeRev, otherRev) =>
+                `公開中: <strong>https://agent-lunch.&lt;自分のドメイン&gt;/</strong>（rev ${activeRev}） / 旧版確認: <code>/rev/${otherRev}/</code>`,
+            },
+            vis: {
+              heading: "エージェントに渡す前に、公開範囲と招待を人が決められる",
+              intro:
+                "エージェントが新しく作ったサイトは既定で <code>private</code> のまま。人がサイト単位・パス単位で公開範囲と招待メールアドレスを決め、閲覧者の認証は Cloudflare Access のメール認証（One-time PIN）に任せます。共有パスワードは使いません。",
+              tablistAria: "公開範囲の種類",
+              dtRead: "閲覧できる人",
+              dtWrite: "API への書き込み",
+              dtAgent: "エージェントとの関係",
+              dtLogin: "ログイン方式",
+              ddLogin:
+                "Cloudflare Access の One-time PIN（メールアドレス単位で招待・解除）",
+              modes: {
+                private: {
+                  read: "所有者と editor として登録されたメンバーのみ",
+                  write:
+                    "所有者と editor のみ（権限のない相手には 404 を返して存在を漏らさない）",
+                  path: "新規デプロイ時の既定値。頼まれていないのに <code>public</code> へ広げないようスキルと MCP の両方で制御",
+                  cmd: "$ yoyou visibility set agent-lunch private",
+                },
+                invited: {
+                  read: "所有者と、メールアドレス単位で招待した viewer / editor",
+                  write:
+                    "サイト単位で招待された閲覧者（Access でメール認証済み）",
+                  path: "エージェントに渡す前でも後でも、人やパス規則単位で招待と招待リンクを管理できる",
+                  cmd: "$ yoyou visibility set agent-lunch invited && yoyou invites add agent-lunch alice@example.com",
+                },
+                public: {
+                  read: "URL を知っている人なら誰でも（匿名を含む）",
+                  write:
+                    "Cloudflare Access でログインした閲覧者のみ（匿名は読み取り専用）",
+                  path: "サイト全体を公開しつつ、<code>/drafts/</code> 配下だけ <code>private</code> や <code>invited</code> に絞れる",
+                  cmd: "$ yoyou visibility set agent-lunch public",
+                },
+              },
+              originTitle: "サイトごとに別オリジンで隔離する",
+              originBody:
+                "エージェントが生成したページの JS が、閲覧者の権限で別サイトの中身や API を読めてはいけません。yoyou はサイトごとにサブドメインを切ることで、ブラウザの同一オリジンポリシーによる境界を保ちます。",
+              hostLunch:
+                'lunch.<wbr /><span class="nowrap">&lt;自分のドメイン&gt;</span>',
+              hostLunchDetail:
+                "静的ファイルと <code>/_yoyou/api/*</code> はこのサブドメイン内だけに閉じる。",
+              originWall: "別オリジン",
+              hostNotes:
+                'notes.<wbr /><span class="nowrap">&lt;自分のドメイン&gt;</span>',
+              hostNotesDetail:
+                "別サイトの JS からはページも DB もファイルも読み取れない。",
+              originFoot:
+                "Cookie もホスト限定（<code>__Host-yoyou-access</code>）で発行し、同一親ドメイン下の別サイトからの書き込みもサーバー側で拒否します。",
+            },
+            apis: {
+              heading:
+                "エージェントが生成するページコードから、固定 6 点の API をそのまま呼べる",
+              intro:
+                "<code>yoyou init</code> が配るスキルで使い方を知っているため、エージェントは配信 Worker が自動で配る同梱クライアント <code>/_yoyou/client.js</code> を import するだけで動くサイトを書けます。API キーもバックエンドの構築もサイト側には要りません。",
+              tablistAria: "プラットフォーム API の一覧",
+              dbBrief: "スキーマレスな文書ストアとリアルタイム購読",
+              filesBrief: "画像・PDF などのアップロードと同一オリジン配信",
+              aiBrief: "チャット補完・ストリーム・画像生成のプロキシ",
+              warehouseBrief:
+                "サイトごとの強い整合性を持つキー・バリューと加算",
+              wsBrief: "ルーム単位のリアルタイム中継と参加者一覧",
+              identityBrief: "閲覧者のメールアドレス・ロール・サイト別表示名",
+              philosophyTitle: "カスタムバックエンドや cron には「ノー」と言う",
+              philosophyBody:
+                "小さく固定された能力のセットが、単純さと創造性を生みます。カスタムバックエンドや cron のような要望に「ノー」と言うのが、この基盤の設計そのものです。能力をこの 6 点に固定するからこそ、エージェントが生成するサイトも HTML と JS のフォルダだけで完結し、管理もデプロイも軽く保てます。",
+              specs: {
+                db: {
+                  desc: "D1 上のスキーマレスなドキュメント／コレクションストア。マイグレーション不要で、エージェントが書くページコードから条件検索とリアルタイム購読をそのまま使えます。",
+                  postTitle: "今日のお昼",
+                  foot: "基盤: Cloudflare D1（サイトごとに名前空間を分離。他サイトの文書は読めない）",
+                },
+                files: {
+                  desc: "画像・音声・動画・PDF などを R2 へ保存して同一オリジンの URL で返します。公開範囲どおりに閲覧制御が効き、動画や音声の Range 再生にも対応します。",
+                  foot: "基盤: Cloudflare R2 + D1 メタデータ（HTML や SVG などの危険な形式は安全にサンドボックス化）",
+                },
+                ai: {
+                  desc: "生成したページのブラウザ側から直接 LLM チャット・ストリーム・画像生成を呼び出せます。API キーと許可モデル一覧はサーバー側に閉じ込め、サイト側には一切置きません。",
+                  streamPrompt: "候補を 3 つに要約して",
+                  imagePrompt: "お弁当のシンプルな線画",
+                  foot: "基盤: Workers AI（既定）および Ollama Cloud（閲覧者単位のレート制限つき）",
+                },
+                warehouse: {
+                  desc: "サイトごとの Durable Object（SQLite）に置くキー・バリューストレージ。処理が直列になるため、同時投票の increment でも取りこぼしません。",
+                  foot: "基盤: Cloudflare Durable Objects SQLite（外部 BigQuery 等への接続は設けない方針）",
+                },
+                ws: {
+                  desc: "ルーム単位のリアルタイム双方向通信。共同カーソルやプレゼンス共有を数行で実装でき、接続切れ時の自動再接続も同梱クライアントが処理します。",
+                  foot: "基盤: Cloudflare Durable Objects Hibernation WebSocket（送信元 ID はサーバーが付与）",
+                },
+                identity: {
+                  desc: "Cloudflare Access が保証する閲覧者の身元とサイト内のロールを取得できます。表示名はサイト単位で登録でき、他サイトへは漏れません。",
+                  foot: "基盤: Cloudflare Access JWT + サイト別プロフィール表",
+                },
+              },
+            },
+            arch: {
+              heading:
+                "エージェントの実行から配信・API 応答まで、自分の Cloudflare だけで動く",
+              intro:
+                "フォルダを入れたら URL が返ってくる。フレームワークも、デプロイパイプラインも、設定ファイルも要りません。起点は MCP（<code>yoyou mcp</code>）でつながるエージェント、または手元の CLI。管理 API Worker がフォルダを R2 の不変スナップショットとして保存し、D1 に現行リビジョン・公開範囲・監査ログを記録。配信と同一オリジン API（<code>/_yoyou/api/*</code>）まで自分の Cloudflare だけで完結します。",
+              tablistAria: "仕組みの流れを切り替え",
+              tabDeploy: "デプロイ",
+              tabServe: "配信・API",
+              tabRollback: "ロールバック",
+              caption: "タブを選ぶと該当する経路が強調されます",
+              nodeCliTitle: "MCP エージェント / CLI",
+              nodeCliDesc:
+                "エージェントが生成したフォルダをそのまま送信。人の CLI も同じ経路。",
+              nodeBrowserTitle: "ブラウザ",
+              nodeBrowserPath:
+                'https://agent-lunch.<wbr /><span class="nowrap">&lt;自分のドメイン&gt;/</span>',
+              nodeBrowserDesc:
+                "静的ページの閲覧と、同一オリジン API の呼び出し。",
+              nodeApiTitle: "管理 API Worker",
+              nodeApiPath: "api.<自分のドメイン> / /_yoyou/api/*",
+              nodeApiDesc:
+                "トークン検証・デプロイ・ポインタ切替と、固定 6 点の API を処理。",
+              nodeDeliveryTitle: "配信 Worker",
+              nodeDeliveryPath: "*.<自分のドメイン>/*",
+              nodeDeliveryDesc:
+                "サブドメインからサイトを解決し、公開範囲を判定して R2 から配信。",
+              nodeR2Desc:
+                "デプロイごとの不変スナップショットとアップロードファイルを保存。",
+              nodeD1Path: "現行 rev = 3 / 公開範囲 / 監査ログ",
+              nodeD1Desc:
+                "現行リビジョンのポインタ、招待、DB、WebSocket・Warehouse を保持。",
+              flows: {
+                deploy: {
+                  cmd: 'MCP deploy { site: "agent-lunch" }',
+                  text: "エージェント（または CLI）が管理 API Worker へ送り、R2 に不変リビジョンを作成。D1 の現行ポインタと監査ログを更新して公開 URL を返します。",
+                },
+                serve: {
+                  cmd: "GET https://agent-lunch.<自分のドメイン>/  &  /_yoyou/api/*",
+                  text: "配信 Worker がサブドメインと公開範囲を判定して R2 から静的ファイルを返し、同一オリジンの /_yoyou/api/* への呼び出しを API Worker が処理します。",
+                },
+                rollback: {
+                  cmd: 'MCP rollback { site: "agent-lunch" }  /  $ yoyou rollback agent-lunch',
+                  text: "R2 の過去リビジョンはそのまま残っているため、D1 の現行リビジョンポインタを付け替えるだけでその場でロールバックできます。",
+                },
+              },
+            },
+            start: {
+              heading:
+                "自分の Cloudflare アカウントに立てて、エージェントへ渡す",
+              intro:
+                "yoyou はセルフホスト型の MIT OSS です。R2・D1 の作成から Access の設定、両 Worker のデプロイまでをリポジトリの <code>docs/SETUP.md</code> にまとめています。環境を立てたら <code>yoyou init</code> でプロジェクトにスキルと MCP を置くだけです。",
+              reqTitle: "必要な環境",
+              req1: "自分の Cloudflare アカウントと、Cloudflare DNS で管理している自分のドメイン",
+              req2: "Node.js 24（24.2 以上）。CLI と MCP サーバーを 1 つにまとめた npm パッケージ <code>@upamune/yoyou</code>",
+              req3: "セットアップ手順と管理 API・料金見積もりのドキュメントはリポジトリに同梱",
+              statusNotice:
+                "現在、GitHub リポジトリ（<code>upamune/yoyou</code>）および npm パッケージ（<code>@upamune/yoyou</code>）は公開準備中です。公開後にリポジトリからセットアップ手順を参照できます。",
+              setupLink: "docs/SETUP.md（公開先）↗",
+              copyIdle: "コピー",
+              copyDone: "コピー済み",
+              copyFail: "失敗",
+              cliInit: "# スキルと MCP 定義を配置",
+              cliDeploy: "# フォルダをそのまま公開",
+              cliVis: "# 公開範囲を招待限定へ変更",
+              cliRollback: "# 現行ポインタを 1 つ前へ戻す",
+              cliFoot:
+                "公開前はリポジトリ内の CLI と MCP サーバーを直接実行できます（npm 公開準備中）。",
+            },
+            footer: {
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access<br />GitHub リポジトリおよび npm パッケージ（@upamune/yoyou）は公開準備中",
+            },
+          },
+
+          zh: {
+            meta: {
+              title: "yoyou | 向 Agent 提需求，直接拿回在线 URL",
+              description:
+                "构建本身早已不是瓶颈。运行一次 yoyou init 配齐技能与 MCP 工具，接下来只需交给 Agent。无需框架或配置文件，即刻部署到自己的 Cloudflare 账户（MIT 开源，尚未正式发布）。",
+            },
+            domainPlaceholder: "<你的域名>",
+            versionPlaceholder: "<版本>",
+            skipLink: "跳至正文",
+            brandHomeAria: "yoyou 首页",
+            footerTopAria: "返回 yoyou 顶部",
+            navAria: "页内导航",
+            mobileNavAria: "移动端导航",
+            langSwitchAria: "切换语言",
+            menuOpen: "菜单",
+            menuClose: "关闭",
+            nav: {
+              agents: "Agent",
+              visibility: "访问范围",
+              apis: "平台 API",
+              architecture: "架构原理",
+              start: "开始使用",
+            },
+            hero: {
+              line1: "向 Agent 提需求",
+              line2: "直接拿回在线 URL",
+              sub1: "构建本身早已不是瓶颈，麻烦的一直是部署上线和分享给别人。",
+              sub2: "运行 <code>yoyou init</code> 后直接交给 Agent，即可实时发布到自己的 Cloudflare（MIT 开源，尚未正式发布）。",
+              cta: "查看 GitHub 仓库",
+            },
+            wb: {
+              aria: "Agent 部署流程与生成站点演示",
+              tablistAria: "切换工作台视图",
+              tabAgent: "Agent",
+              noteAgent: "yoyou mcp (stdio) / 作用域令牌 / 审计日志记录",
+              noteFolder: "Agent 生成的目录结构与实时交互（无需构建）",
+              agentLeftTitle: "与 Agent 对话",
+              agentPromptLabel: "用户需求",
+              agentPromptQuote:
+                "“帮我做一个可以给午餐选项投票的网站并发布上线。”",
+              agentCallLabel:
+                "MCP 工具调用（按 <code>SKILL.md</code> 生成 <code>./lunch</code>）",
+              agentRightTitle: "返回的 URL 与审计日志",
+              agentUrlNote:
+                "默认以 <code>private</code> 范围发布。旧版本可通过 <code>/rev/2/</code> 随时预览。",
+              agentAuditHead: "D1 审计日志（自动记录）",
+              agentTrace: "仅允许写入 agent-* 命名空间 / MCP 不提供站点删除",
+              auditCols: ["时间 (UTC)", "令牌", "操作", "目标"],
+              deployPaneTitle: "部署与在线 URL",
+              lunchSummary: "2 个文件（共 2.1 KB）",
+              memoSummary: "2 个文件（共 1.8 KB）",
+              cursorsSummary: "1 个文件（共 1.4 KB）",
+              lunchHead: "午餐投票（点击加票）",
+              voteUnit: (n) => `${n} 票`,
+              voteLabels: ["香料咖喱", "酱油拉面", "烤鱼套餐"],
+              memoHead: "共享备忘（提交即同步）",
+              memoPlaceholder: "写一条备忘（例：傍晚确认发布）",
+              memoInputAria: "输入共享备忘",
+              memoAdd: "添加",
+              memoSeeds: [
+                { text: "周五例会改到 15:00", author: "ken" },
+                { text: "午餐投票站点已上线", author: "mika" },
+              ],
+              cursorsHead: "协作画板（在框内移动指针）",
+            },
+            agents: {
+              heading: "交给 Agent 构建发布，边界与历史仍由你掌控",
+              intro:
+                "只需一条 <code>yoyou init</code>，就能为 Agent 配齐所需技能与 MCP 工具配置，接下来只管告诉它“做好并发布”。通过限定命名空间的令牌、MCP 禁用删除、不可变版本与审计日志，从机制上守住委托边界。",
+              p1Title: "一条 init 命令，配齐技能与工具",
+              p1Body:
+                "<code>yoyou init</code> 会一次性写入 <code>.claude/skills/yoyou/SKILL.md</code>（流程、访问范围与约束）、内置客户端说明以及 <code>.mcp.json</code>。令牌与 URL 不会写入项目文件，配好后直接吩咐即可。",
+              p2Title: "18 个 MCP 工具，刻意不提供站点删除",
+              p2Body:
+                "基于 stdio 的 MCP 服务器（<code>yoyou mcp</code>）提供涵盖 <code>deploy</code>、<code>rollback</code>、访问范围变更与邀请在内的 18 个工具。站点删除不在 MCP 中暴露，仅保留给人工操作，确保安全兜底。",
+              p3Title: "作用域令牌与 D1 审计日志",
+              p3Body:
+                "为每个 Agent 签发限定权限范围（<code>deploy</code> / <code>share</code>）与命名空间（例如 <code>agent-*</code>）的专属令牌。谁在何时发布了什么，都会完整写入 D1 审计日志。",
+              p4Title: "不可变版本快照，随时一键回滚",
+              p4Body:
+                "每次部署都会生成新的不可变快照，绝不覆盖历史文件。回滚只需切回 D1 的当前指针即可完成，任意旧版本都能随时通过 <code>/rev/&lt;n&gt;/</code> 预览。",
+              panelTablistAria: "切换 Agent 集成详情",
+              tabMcp: "MCP 工具与 init",
+              tabAudit: "令牌签发与审计日志",
+              subMcp:
+                "yoyou init 生成的文件与 yoyou mcp（18 个工具）的权限对应",
+              subAudit: "按命名空间限定的令牌签发与 D1 审计日志示例",
+              mcpCmdComments: {
+                top: "# 在项目中写入技能与 MCP 配置",
+                skill: "# 流程与访问范围",
+                client: "# client.js 示例",
+                platform: "# 6 项平台 API 摘要",
+                mcpJson: "# yoyou mcp",
+                config: "# .mcp.json（不写入令牌与 URL）",
+              },
+              mcpTableCols: ["权限", "MCP 工具（共 18 个）"],
+              mcpDeleteLabel: "删除站点",
+              mcpDeleteDesc:
+                "MCP 不包含此操作（仅限 admin 权限 CLI <code>yoyou sites delete --yes</code>）",
+              mcpFoot:
+                "<code>deploy</code> 的 <code>directory</code> 仅限当前工作目录内（自动排除 <code>.env</code> 与 <code>node_modules</code>）。只要令牌有效，无论权限范围如何均可调用 <code>whoami</code>。",
+              auditCmdComments: {
+                step1: "# 1. 签发仅限写入 agent-* 站点的令牌",
+                step2: "# 2. 在审计日志中查看谁在何时发布了什么",
+              },
+              revTitle: "不可变快照，随时回滚并对比旧版",
+              revBody:
+                "无论 Agent 更新多少次，历史版本都会完整保留在 R2 中。回滚只需切换 D1 的当前版本指针即可生效，旧版本随时可通过 <code>/rev/&lt;n&gt;/</code> 路径预览。",
+              revGroupAria: "版本指针切换演示",
+              rev3Meta: "新增午餐候选菜单（codex）",
+              rev2Meta: "新增投票统计条（codex）",
+              rev1Meta: "首次部署（codex）",
+              revCurrent: "当前指针",
+              revPreview: (n) => `通过 /rev/${n}/ 预览`,
+              revPreviewLine: (activeRev, otherRev) =>
+                `在线地址: <strong>https://agent-lunch.&lt;你的域名&gt;/</strong>（rev ${activeRev}） / 预览旧版: <code>/rev/${otherRev}/</code>`,
+            },
+            vis: {
+              heading: "交给 Agent 之前，先由你定好访问范围与受邀名单",
+              intro:
+                "Agent 新建的站点默认保持 <code>private</code>。你可以按站点或按路径设定访问范围与受邀邮箱，访客登录完全交由 Cloudflare Access 邮件验证码（One-time PIN）完成，无需共享密码。",
+              tablistAria: "访问范围类型",
+              dtRead: "可访问对象",
+              dtWrite: "API 写入权限",
+              dtAgent: "与 Agent 的边界",
+              dtLogin: "登录方式",
+              ddLogin:
+                "Cloudflare Access One-time PIN（按邮箱地址精细邀请与撤销）",
+              modes: {
+                private: {
+                  read: "仅所有者及注册为 editor 的成员",
+                  write:
+                    "仅所有者与 editor（对无权限访客返回 404，不暴露站点存在）",
+                  path: "新建部署时的默认值。技能与 MCP 双重约束，未经明确要求不会擅自扩大为 <code>public</code>。",
+                  cmd: "$ yoyou visibility set agent-lunch private",
+                },
+                invited: {
+                  read: "所有者以及按邮箱邀请的 viewer / editor",
+                  write: "受邀访问该站点的访客（已通过 Access 邮箱验证）",
+                  path: "无论在交给 Agent 之前还是之后，都可以按成员或路径规则管理邀请与邀请链接。",
+                  cmd: "$ yoyou visibility set agent-lunch invited && yoyou invites add agent-lunch alice@example.com",
+                },
+                public: {
+                  read: "任何知道 URL 的人（含匿名访客）",
+                  write:
+                    "仅限通过 Cloudflare Access 登录的访客（匿名访客为只读）",
+                  path: "站点整体公开的同时，可将 <code>/drafts/</code> 等子路径单独限制为 <code>private</code> 或 <code>invited</code>。",
+                  cmd: "$ yoyou visibility set agent-lunch public",
+                },
+              },
+              originTitle: "按站点分配独立子域名，实现同源隔离",
+              originBody:
+                "绝不能让 Agent 在某个页面生成的 JS 借用访客权限去读取其他站点的内容或 API。yoyou 为每个站点分配独立子域名，依靠浏览器的同源策略划清隔离边界。",
+              hostLunch:
+                'lunch.<wbr /><span class="nowrap">&lt;你的域名&gt;</span>',
+              hostLunchDetail:
+                "静态文件与 <code>/_yoyou/api/*</code> 仅限当前子域名内部访问。",
+              originWall: "不同源隔离",
+              hostNotes:
+                'notes.<wbr /><span class="nowrap">&lt;你的域名&gt;</span>',
+              hostNotesDetail:
+                "其他站点的 JS 无法读取本站点的页面、数据库或文件。",
+              originFoot:
+                "会话 Cookie 同样限定主机名（<code>__Host-yoyou-access</code>），服务端也会拒绝同一父域名下跨站发起的写入请求。",
+            },
+            apis: {
+              heading: "Agent 生成的页面代码，直接调用固定 6 项 API",
+              intro:
+                "通过 <code>yoyou init</code> 提供的技能文档，Agent 已经了解所有用法；只需直接 import 由分发 Worker 自动提供的内置客户端 <code>/_yoyou/client.js</code>，就能写出可交互的网站。站点侧无需配置任何 API 密钥或自建后端。",
+              tablistAria: "平台 API 列表",
+              dbBrief: "无模式文档存储与实时变更订阅",
+              filesBrief: "图片、PDF 等文件上传与同源分发",
+              aiBrief: "聊天补全、流式输出与图像生成代理",
+              warehouseBrief: "按站点隔离的强一致性键值存储与原子计数",
+              wsBrief: "按房间隔离的实时双向通信与在线成员列表",
+              identityBrief: "访客邮箱、站点角色与按站点隔离的显示名称",
+              philosophyTitle: "对自定义后端和 cron 定时任务明确说“不”",
+              philosophyBody:
+                "小巧且固定的能力集合，才能孕育出简洁与创造力。对自定义后端、cron 定时任务这类诉求果断说“不”，正是这一平台的核心设计。正因为将能力锁定在这 6 项，Agent 生成的站点只需一个 HTML 与 JS 目录即可完整运行，让部署与维护始终轻盈。",
+              specs: {
+                db: {
+                  desc: "构建于 D1 之上的无模式文档与集合存储。无需编写数据库迁移，Agent 生成的页面代码可直接执行条件查询与实时订阅。",
+                  postTitle: "今天吃什么",
+                  foot: "底层支撑：Cloudflare D1（按站点隔离命名空间，无法跨站读取文档）",
+                },
+                files: {
+                  desc: "将图片、音频、视频与 PDF 保存至 R2 并以同源 URL 返回。访问权限与站点设置保持一致，并支持音视频的 Range 分段播放。",
+                  foot: "底层支撑：Cloudflare R2 + D1 元数据（对 HTML、SVG 等高风险格式自动沙箱隔离）",
+                },
+                ai: {
+                  desc: "在生成的页面中直接从浏览器调用大语言模型对话、流式输出与图像生成。API 密钥与可用模型白名单全部收口在服务端，站点代码里绝不留存。",
+                  streamPrompt: "把候选方案总结成 3 个",
+                  imagePrompt: "便当的极简线条插画",
+                  foot: "底层支撑：Workers AI（默认）与 Ollama Cloud（内置按访客维度的速率限制）",
+                },
+                warehouse: {
+                  desc: "基于每站点独立 Durable Object（SQLite）的键值存储。请求按序串行执行，高并发投票累加也不会丢失计数。",
+                  foot: "底层支撑：Cloudflare Durable Objects SQLite（设计上保持自洽，不引入 BigQuery 等外部连接）",
+                },
+                ws: {
+                  desc: "按房间划分的实时双向消息通道。寥寥数行即可实现协作光标或在线状态同步，断线自动重连由内置客户端透明处理。",
+                  foot: "底层支撑：Cloudflare Durable Objects Hibernation WebSocket（发送者 ID 由服务端签发）",
+                },
+                identity: {
+                  desc: "获取经 Cloudflare Access 验证的访客身份与站点内角色。显示名称按站点独立保存，不会泄露到其他站点。",
+                  foot: "底层支撑：Cloudflare Access JWT + 按站点隔离的资料表",
+                },
+              },
+            },
+            arch: {
+              heading:
+                "从 Agent 执行到分发与 API 响应，全部运行在你自己的 Cloudflare 上",
+              intro:
+                "丢进一个文件夹，就能拿回在线 URL。不需要框架、部署流水线，也不需要任何配置文件。起点是通过 MCP（<code>yoyou mcp</code>）接入的 Agent，或是本地 CLI。管理 API Worker 会将目录存为 R2 中的不可变快照，并在 D1 中记录当前版本、访问范围与审计日志。从静态分发到同源 API（<code>/_yoyou/api/*</code>），一切都在你的 Cloudflare 账户内闭环运行。",
+              tablistAria: "切换架构数据流",
+              tabDeploy: "部署",
+              tabServe: "分发与 API",
+              tabRollback: "回滚",
+              caption: "选择标签页以高亮对应链路",
+              nodeCliTitle: "MCP Agent / CLI",
+              nodeCliDesc:
+                "直接上传 Agent 生成的目录，本地 CLI 也走完全相同的通道。",
+              nodeBrowserTitle: "浏览器",
+              nodeBrowserPath:
+                'https://agent-lunch.<wbr /><span class="nowrap">&lt;你的域名&gt;/</span>',
+              nodeBrowserDesc: "浏览静态页面，并调用同源平台 API。",
+              nodeApiTitle: "管理 API Worker",
+              nodeApiPath: "api.<你的域名> / /_yoyou/api/*",
+              nodeApiDesc:
+                "负责令牌校验、部署、指针切换以及固定的 6 项平台 API。",
+              nodeDeliveryTitle: "分发 Worker",
+              nodeDeliveryPath: "*.<你的域名>/*",
+              nodeDeliveryDesc:
+                "根据子域名解析站点、校验访问范围并从 R2 分发文件。",
+              nodeR2Desc: "保存每次部署的不可变快照以及用户上传的文件。",
+              nodeD1Path: "当前 rev = 3 / 访问范围 / 审计日志",
+              nodeD1Desc:
+                "维护当前版本指针、受邀名单、数据库、WebSocket 房间与 Warehouse。",
+              flows: {
+                deploy: {
+                  cmd: 'MCP deploy { site: "agent-lunch" }',
+                  text: "Agent（或 CLI）将目录提交至管理 API Worker，在 R2 中写入不可变版本，更新 D1 的当前指针与审计日志，并立即返回在线 URL。",
+                },
+                serve: {
+                  cmd: "GET https://agent-lunch.<你的域名>/  &  /_yoyou/api/*",
+                  text: "分发 Worker 解析子域名并校验访问范围，从 R2 返回静态文件；发往同源 /_yoyou/api/* 的请求由 API Worker 处理。",
+                },
+                rollback: {
+                  cmd: 'MCP rollback { site: "agent-lunch" }  /  $ yoyou rollback agent-lunch',
+                  text: "由于历史快照原封不动保留在 R2 中，只需将 D1 的当前版本指针切回旧版即可当场完成回滚。",
+                },
+              },
+            },
+            start: {
+              heading: "部署到你自己的 Cloudflare 账户，再交给 Agent 使用",
+              intro:
+                "yoyou 是采用 MIT 协议的自托管开源项目。从创建 R2 与 D1、配置 Access 到部署两个 Worker，完整步骤都整理在仓库的 <code>docs/SETUP.md</code> 中。环境就绪后，只需在项目中运行 <code>yoyou init</code> 即可写入技能与 MCP 配置。",
+              reqTitle: "环境要求",
+              req1: "你自己的 Cloudflare 账户，以及托管在 Cloudflare DNS 上的自有域名",
+              req2: "Node.js 24（24.2 及以上），以及整合了 CLI 与 MCP 服务器的 npm 包 <code>@upamune/yoyou</code>",
+              req3: "仓库内置完整的部署指南、管理 API 文档与费用估算说明",
+              statusNotice:
+                "目前 GitHub 仓库（<code>upamune/yoyou</code>）与 npm 包（<code>@upamune/yoyou</code>）均尚未正式发布。待公开发布后，即可在仓库中查看完整部署步骤。",
+              setupLink: "docs/SETUP.md（发布后可见）↗",
+              copyIdle: "复制",
+              copyDone: "已复制",
+              copyFail: "失败",
+              cliInit: "# 写入技能与 MCP 配置",
+              cliDeploy: "# 直接发布目录上线",
+              cliVis: "# 改为仅受邀邮箱可见",
+              cliRollback: "# 将当前指针回退一版",
+              cliFoot:
+                "正式发布前，可直接从仓库运行 CLI 与 MCP 服务器（尚未发布到 npm）。",
+            },
+            footer: {
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access<br />GitHub 仓库与 npm 包（@upamune/yoyou）尚未正式发布",
+            },
+          },
+        };
+
+        const resolvePath = (obj, path) =>
+          path
+            .split(".")
+            .reduce((acc, part) => (acc ? acc[part] : undefined), obj);
+
+        const escapeHtml = (str) =>
+          str
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+
+        const matchLocale = (raw) => {
+          if (!raw) return null;
+          const lower = String(raw).toLowerCase().trim();
+          if (
+            lower === "ja" ||
+            lower.startsWith("ja-") ||
+            lower.startsWith("ja_")
+          ) {
+            return "ja";
+          }
+          if (
+            lower === "zh" ||
+            lower.startsWith("zh-") ||
+            lower.startsWith("zh_")
+          ) {
+            return "zh";
+          }
+          if (
+            lower === "en" ||
+            lower.startsWith("en-") ||
+            lower.startsWith("en_")
+          ) {
+            return "en";
+          }
+          return null;
+        };
+
+        const detectInitialLang = () => {
+          try {
+            const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+            if (saved && SUPPORTED_LANGS.has(saved)) {
+              return saved;
+            }
+          } catch {
+            // Storage unavailable; fall back to browser locale detection.
+          }
+
+          const candidates = [];
+          if (Array.isArray(navigator.languages)) {
+            candidates.push(...navigator.languages);
+          }
+          if (navigator.language) {
+            candidates.push(navigator.language);
+          }
+          for (const locale of candidates) {
+            const matched = matchLocale(locale);
+            if (matched) return matched;
+          }
+          return "en";
+        };
+
+        const state = {
+          lang: "en",
+          activeSample: "agent",
+          activeAgentTab: "mcp",
+          activeRev: "3",
+          activeVis: "private",
+          activeApi: "db",
+          activeFlow: "deploy",
+          votes: [
+            { key: "votes:curry", count: 7 },
+            { key: "votes:ramen", count: 5 },
+            { key: "votes:teishoku", count: 4 },
+          ],
+          lastVoteTrace: 'yoyou.warehouse.increment("votes:curry") -> 7',
+          customMemos: [],
+          cursor: { x: 64, y: 42 },
+          peer: { x: 28, y: 66 },
+        };
+
+        const metaDescription = document.querySelector(
+          'meta[name="description"]'
+        );
         const header = document.getElementById("site-header");
+        const navToggle = document.getElementById("nav-toggle");
+        const mobileDrawer = document.getElementById("mobile-drawer");
+        const wbLeft = document.getElementById("wb-left");
+        const wbRight = document.getElementById("wb-right");
+        const wbNote = document.getElementById("wb-note");
+        const agentPanelBody = document.getElementById("agent-panel-body");
+        const agentPanelSub = document.getElementById("agent-panel-sub");
+        const revRows = document.querySelectorAll("[data-rev]");
+        const revPreviewLine = document.getElementById("rev-preview-line");
+        const visRead = document.getElementById("vis-read");
+        const visWrite = document.getElementById("vis-write");
+        const visPath = document.getElementById("vis-path");
+        const visCmd = document.getElementById("vis-cmd");
+        const apiTitle = document.getElementById("api-title");
+        const apiEndpoint = document.getElementById("api-endpoint");
+        const apiDesc = document.getElementById("api-desc");
+        const apiCode = document.getElementById("api-code");
+        const apiFoot = document.getElementById("api-foot");
+        const archCmd = document.getElementById("arch-flow-cmd");
+        const archText = document.getElementById("arch-flow-text");
+        const archNodes = document.querySelectorAll("[data-node]");
+        const copyBtn = document.getElementById("copy-cli");
+        let copyResetTimer = null;
+
+        /* 1. Sticky always-dark header surface separation on scroll */
         const syncHeader = () => {
           header.classList.toggle("is-scrolled", window.scrollY > 12);
         };
@@ -3050,53 +4299,34 @@ $ yoyou visibility set agent-lunch private</pre>
         window.addEventListener("scroll", syncHeader, { passive: true });
 
         /* 2. Mobile navigation drawer */
-        const navToggle = document.getElementById("nav-toggle");
-        const mobileDrawer = document.getElementById("mobile-drawer");
-        navToggle.addEventListener("click", () => {
-          const open = mobileDrawer.classList.toggle("is-open");
+        const syncNavToggleLabel = () => {
+          const t = i18n[state.lang];
+          const open = mobileDrawer.classList.contains("is-open");
           navToggle.setAttribute("aria-expanded", String(open));
-          navToggle.textContent = open ? "閉じる" : "メニュー";
+          navToggle.textContent = open ? t.menuClose : t.menuOpen;
+        };
+
+        navToggle.addEventListener("click", () => {
+          mobileDrawer.classList.toggle("is-open");
+          syncNavToggleLabel();
         });
         mobileDrawer.querySelectorAll("a").forEach((link) => {
           link.addEventListener("click", () => {
             mobileDrawer.classList.remove("is-open");
-            navToggle.setAttribute("aria-expanded", "false");
-            navToggle.textContent = "メニュー";
+            syncNavToggleLabel();
           });
         });
 
         /* 3. Hero interactive workbench (Agent flow default + folder demos) */
-        const state = {
-          votes: [
-            { key: "votes:curry", label: "スパイスカレー", count: 7 },
-            { key: "votes:ramen", label: "醤油ラーメン", count: 5 },
-            { key: "votes:teishoku", label: "焼き魚定食", count: 4 },
-          ],
-          lastVoteTrace: 'yoyou.warehouse.increment("votes:curry") -> 7',
-          memos: [
-            { text: "金曜の定例は 15:00 からに変更", author: "ken" },
-            { text: "ランチ投票サイトを公開しました", author: "mika" },
-          ],
-          cursor: { x: 64, y: 42 },
-          peer: { x: 28, y: 66 },
-        };
-
-        const wbLeft = document.getElementById("wb-left");
-        const wbRight = document.getElementById("wb-right");
-        const wbNote = document.getElementById("wb-note");
-
-        const agentInitialLeft = wbLeft.innerHTML;
-        const agentInitialRight = wbRight.innerHTML;
-
-        const samples = {
+        const sampleTemplates = {
           lunch: {
             folder: "./lunch",
-            summary: "2 ファイル（合計 2.1 KB）",
+            summaryKey: "lunchSummary",
             files: ["index.html", "style.css"],
             revMeta: "rev 3 / invited",
             cmd: "yoyou deploy ./lunch lunch",
             upload: "Uploading 2 files -> R2 sites/lunch/revisions/3/",
-            url: "https://lunch.<自分のドメイン>/",
+            site: "lunch",
             code: [
               '<span class="tok-kw">import</span> { yoyou }',
               '  <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
@@ -3110,12 +4340,12 @@ $ yoyou visibility set agent-lunch private</pre>
           },
           memo: {
             folder: "./memo",
-            summary: "2 ファイル（合計 1.8 KB）",
+            summaryKey: "memoSummary",
             files: ["index.html", "app.js"],
             revMeta: "rev 5 / private",
             cmd: "yoyou deploy ./memo memo",
             upload: "Uploading 2 files -> R2 sites/memo/revisions/5/",
-            url: "https://memo.<自分のドメイン>/",
+            site: "memo",
             code: [
               '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
               "",
@@ -3128,12 +4358,12 @@ $ yoyou visibility set agent-lunch private</pre>
           },
           cursors: {
             folder: "./cursors",
-            summary: "1 ファイル（合計 1.4 KB）",
+            summaryKey: "cursorsSummary",
             files: ["index.html"],
             revMeta: "rev 2 / public",
             cmd: "yoyou deploy ./cursors cursors",
             upload: "Uploading 1 file -> R2 sites/cursors/revisions/2/",
-            url: "https://cursors.<自分のドメイン>/",
+            site: "cursors",
             code: [
               '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
               "",
@@ -3148,13 +4378,13 @@ $ yoyou visibility set agent-lunch private</pre>
         };
 
         const renderLunchPreview = (container) => {
+          const wb = i18n[state.lang].wb;
           const total = state.votes.reduce((acc, v) => acc + v.count, 0);
           container.innerHTML = "";
 
           const head = document.createElement("div");
           head.className = "preview-head";
-          head.innerHTML =
-            "<strong>ランチ投票（クリックで加算）</strong><span>Warehouse increment</span>";
+          head.innerHTML = `<strong>${escapeHtml(wb.lunchHead)}</strong><span>Warehouse increment</span>`;
           container.appendChild(head);
 
           const rows = document.createElement("div");
@@ -3167,10 +4397,10 @@ $ yoyou visibility set agent-lunch private</pre>
             btn.className = "demo-vote-row";
             btn.innerHTML = `
               <span class="demo-vote-label">
-                <span>${item.label}</span>
+                <span>${escapeHtml(wb.voteLabels[idx])}</span>
                 <span class="demo-bar-track"><span class="demo-bar-fill" style="width:${pct}%"></span></span>
               </span>
-              <span class="demo-vote-count">${item.count} 票</span>
+              <span class="demo-vote-count">${escapeHtml(wb.voteUnit(item.count))}</span>
             `;
             btn.addEventListener("click", () => {
               state.votes[idx].count += 1;
@@ -3189,12 +4419,12 @@ $ yoyou visibility set agent-lunch private</pre>
         };
 
         const renderMemoPreview = (container) => {
+          const wb = i18n[state.lang].wb;
           container.innerHTML = "";
 
           const head = document.createElement("div");
           head.className = "preview-head";
-          head.innerHTML =
-            "<strong>共有メモ（追加すると即反映）</strong><span>Database collection</span>";
+          head.innerHTML = `<strong>${escapeHtml(wb.memoHead)}</strong><span>Database collection</span>`;
           container.appendChild(head);
 
           const form = document.createElement("form");
@@ -3203,14 +4433,14 @@ $ yoyou visibility set agent-lunch private</pre>
           const input = document.createElement("input");
           input.className = "demo-input";
           input.type = "text";
-          input.placeholder = "メモを書く（例: 夕方にリリース確認）";
+          input.placeholder = wb.memoPlaceholder;
           input.maxLength = 48;
-          input.setAttribute("aria-label", "共有メモを入力");
+          input.setAttribute("aria-label", wb.memoInputAria);
 
           const submit = document.createElement("button");
           submit.className = "demo-submit";
           submit.type = "submit";
-          submit.textContent = "追加";
+          submit.textContent = wb.memoAdd;
 
           form.appendChild(input);
           form.appendChild(submit);
@@ -3218,14 +4448,18 @@ $ yoyou visibility set agent-lunch private</pre>
             event.preventDefault();
             const text = input.value.trim();
             if (!text) return;
-            state.memos.unshift({ text, author: "you" });
-            if (state.memos.length > 3) state.memos.pop();
+            state.customMemos.unshift({ text, author: "you" });
+            if (state.customMemos.length > 3) state.customMemos.pop();
             renderMemoPreview(container);
           });
 
+          const visibleMemos = [...state.customMemos, ...wb.memoSeeds].slice(
+            0,
+            3
+          );
           const list = document.createElement("ul");
           list.className = "demo-memo-list";
-          state.memos.forEach((memo) => {
+          visibleMemos.forEach((memo) => {
             const li = document.createElement("li");
             const txt = document.createElement("span");
             txt.textContent = memo.text;
@@ -3242,12 +4476,12 @@ $ yoyou visibility set agent-lunch private</pre>
         };
 
         const renderCursorsPreview = (container) => {
+          const wb = i18n[state.lang].wb;
           container.innerHTML = "";
 
           const head = document.createElement("div");
           head.className = "preview-head";
-          head.innerHTML =
-            "<strong>共同ボード（枠内でポインタを動かす）</strong><span>WebSocket room</span>";
+          head.innerHTML = `<strong>${escapeHtml(wb.cursorsHead)}</strong><span>WebSocket room</span>`;
           container.appendChild(head);
 
           const board = document.createElement("div");
@@ -3309,18 +4543,93 @@ $ yoyou visibility set agent-lunch private</pre>
           applyPos();
         };
 
+        const renderAgentSample = () => {
+          const t = i18n[state.lang];
+          const wb = t.wb;
+          const domainEsc = escapeHtml(t.domainPlaceholder);
+          const cols = wb.auditCols
+            .map((col) => `<th scope="col">${escapeHtml(col)}</th>`)
+            .join("");
+
+          wbNote.textContent = wb.noteAgent;
+
+          wbLeft.innerHTML = `
+            <div class="pane-title">
+              <strong>${escapeHtml(wb.agentLeftTitle)}</strong>
+              <span class="mono">yoyou mcp (stdio)</span>
+            </div>
+            <div class="agent-step">
+              <div class="agent-step-label">${escapeHtml(wb.agentPromptLabel)}</div>
+              <p class="agent-step-quote">${escapeHtml(wb.agentPromptQuote)}</p>
+            </div>
+            <div class="agent-step">
+              <div class="agent-step-label">${wb.agentCallLabel}</div>
+              <pre class="code-view"><span class="tok-kw">-&gt;</span> <span class="tok-fn">deploy</span> {
+     site: <span class="tok-str">"agent-lunch"</span>,
+     directory: <span class="tok-str">"lunch"</span> }
+<span class="tok-com">&lt;- { revision: 3,
+     visibility: "private",
+     url: "https://agent-lunch.${domainEsc}/" }</span></pre>
+            </div>
+          `;
+
+          wbRight.innerHTML = `
+            <div class="pane-title">
+              <strong>${escapeHtml(wb.agentRightTitle)}</strong>
+              <span class="mono">token: codex (agent-*)</span>
+            </div>
+            <div class="agent-url-block">
+              <div class="agent-url-line">https://agent-lunch.${domainEsc}/</div>
+              <p class="agent-url-note">${wb.agentUrlNote}</p>
+            </div>
+            <div class="preview-stage">
+              <div class="preview-head">
+                <strong>${escapeHtml(wb.agentAuditHead)}</strong>
+                <span class="mono">yoyou audit</span>
+              </div>
+              <div class="audit-scroll">
+                <table class="audit-table">
+                  <thead>
+                    <tr>${cols}</tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>12:04:18</td>
+                      <td>codex</td>
+                      <td>revision.deploy</td>
+                      <td>agent-lunch (rev 3)</td>
+                    </tr>
+                    <tr>
+                      <td>11:58:02</td>
+                      <td>codex</td>
+                      <td>revision.deploy</td>
+                      <td>agent-lunch (rev 2)</td>
+                    </tr>
+                    <tr>
+                      <td>11:42:10</td>
+                      <td>owner</td>
+                      <td>site.create</td>
+                      <td>agent-lunch (private)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="demo-trace">${escapeHtml(wb.agentTrace)}</div>
+            </div>
+          `;
+        };
+
         const renderSample = (key) => {
+          state.activeSample = key;
           if (key === "agent") {
-            wbNote.textContent =
-              "yoyou mcp (stdio) / スコープ付きトークン / 監査ログ記録";
-            wbLeft.innerHTML = agentInitialLeft;
-            wbRight.innerHTML = agentInitialRight;
+            renderAgentSample();
             return;
           }
 
-          const item = samples[key];
-          wbNote.textContent =
-            "エージェントが生成したフォルダ構成とライブ操作（ビルド不要）";
+          const t = i18n[state.lang];
+          const wb = t.wb;
+          const item = sampleTemplates[key];
+          wbNote.textContent = wb.noteFolder;
 
           const filesMarkup = item.files
             .map(
@@ -3332,7 +4641,7 @@ $ yoyou visibility set agent-lunch private</pre>
           wbLeft.innerHTML = `
             <div class="pane-title">
               <strong>${item.folder}</strong>
-              <span>${item.summary}</span>
+              <span>${escapeHtml(wb[item.summaryKey])}</span>
             </div>
             <ul class="file-list">${filesMarkup}</ul>
             <pre class="code-view">${item.code}</pre>
@@ -3340,7 +4649,7 @@ $ yoyou visibility set agent-lunch private</pre>
 
           wbRight.innerHTML = `
             <div class="pane-title">
-              <strong>デプロイと公開 URL</strong>
+              <strong>${escapeHtml(wb.deployPaneTitle)}</strong>
               <span class="mono">${item.revMeta}</span>
             </div>
             <div class="terminal-lines">
@@ -3350,7 +4659,8 @@ $ yoyou visibility set agent-lunch private</pre>
             </div>
             <div class="preview-stage" id="wb-preview"></div>
           `;
-          wbRight.querySelector(".term-url").textContent = item.url;
+          wbRight.querySelector(".term-url").textContent =
+            `https://${item.site}.${t.domainPlaceholder}/`;
 
           const preview = document.getElementById("wb-preview");
           if (key === "lunch") renderLunchPreview(preview);
@@ -3368,241 +4678,275 @@ $ yoyou visibility set agent-lunch private</pre>
         });
 
         /* 4. Agent Governance Panel Switcher (MCP Tools & Init / Tokens & Audit) */
-        const agentPanelBody = document.getElementById("agent-panel-body");
-        const agentPanelSub = document.getElementById("agent-panel-sub");
-        const agentMcpMarkup = agentPanelBody.innerHTML;
-        const agentAuditMarkup = `
-          <div class="agent-cmd-pane">
-            <pre class="code-view"><span class="tok-com"># 1. 書けるサイトを agent-* だけに絞ったトークンを発行</span>
+        const renderAgentPanel = (tabKey) => {
+          state.activeAgentTab = tabKey;
+          const t = i18n[state.lang];
+          const a = t.agents;
+
+          if (tabKey === "mcp") {
+            const c = a.mcpCmdComments;
+            const versionEsc = escapeHtml(t.versionPlaceholder);
+            agentPanelSub.textContent = a.subMcp;
+            agentPanelBody.innerHTML = `
+              <div class="agent-cmd-pane">
+                <pre class="code-view"><span class="tok-com">${escapeHtml(c.top)}</span>
+<span class="term-prompt">$</span>yoyou init
+  .claude/skills/yoyou/
+    SKILL.md         <span class="tok-com">${escapeHtml(c.skill)}</span>
+    client.md        <span class="tok-com">${escapeHtml(c.client)}</span>
+    platform-api.md  <span class="tok-com">${escapeHtml(c.platform)}</span>
+  .mcp.json          <span class="tok-com">${escapeHtml(c.mcpJson)}</span>
+
+<span class="tok-com">${escapeHtml(c.config)}</span>
+{
+  <span class="tok-str">"mcpServers"</span>: {
+    <span class="tok-str">"yoyou"</span>: {
+      <span class="tok-str">"command"</span>: <span class="tok-str">"npx"</span>,
+      <span class="tok-str">"args"</span>: [
+        <span class="tok-str">"-y"</span>,
+        <span class="tok-str">"@upamune/yoyou@${versionEsc}"</span>,
+        <span class="tok-str">"mcp"</span>
+      ]
+    }
+  }
+}</pre>
+              </div>
+              <div class="agent-audit-pane">
+                <table class="mcp-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">${escapeHtml(a.mcpTableCols[0])}</th>
+                      <th scope="col">${escapeHtml(a.mcpTableCols[1])}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="mcp-scope">deploy (6)</td>
+                      <td class="mcp-tools-list">
+                        whoami, list_sites, get_site, create_site, deploy, rollback
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="mcp-scope">share (8)</td>
+                      <td class="mcp-tools-list">
+                        set_visibility, set_path_rule, delete_path_rule, invite,
+                        uninvite, create_invite_link, list_invite_links,
+                        revoke_invite_link
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="mcp-scope">admin (4)</td>
+                      <td class="mcp-tools-list">
+                        list_tokens, issue_token, revoke_token, audit_log
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="mcp-constraint">${escapeHtml(a.mcpDeleteLabel)}</td>
+                      <td>${a.mcpDeleteDesc}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="panel-footnote">${a.mcpFoot}</p>
+              </div>
+            `;
+            return;
+          }
+
+          const ac = a.auditCmdComments;
+          const cols = t.wb.auditCols
+            .map((col) => `<th scope="col">${escapeHtml(col)}</th>`)
+            .join("");
+          agentPanelSub.textContent = a.subAudit;
+          agentPanelBody.innerHTML = `
+            <div class="agent-cmd-pane">
+              <pre class="code-view"><span class="tok-com">${escapeHtml(ac.step1)}</span>
 <span class="term-prompt">$</span>yoyou tokens issue codex \\
     --scope deploy \\
     --namespace <span class="tok-str">'agent-*'</span>
 
-<span class="tok-com"># 2. 誰が・いつ・何を公開したかを監査ログで確認</span>
+<span class="tok-com">${escapeHtml(ac.step2)}</span>
 <span class="term-prompt">$</span>yoyou audit --site agent-lunch --limit 4</pre>
-          </div>
-          <div class="agent-audit-pane">
-            <table class="audit-table">
-              <thead>
-                <tr>
-                  <th scope="col">時刻 (UTC)</th>
-                  <th scope="col">トークン</th>
-                  <th scope="col">操作</th>
-                  <th scope="col">対象</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>12:09:44</td>
-                  <td>owner</td>
-                  <td>revision.rollback</td>
-                  <td>agent-lunch (rev 2)</td>
-                </tr>
-                <tr>
-                  <td>12:06:02</td>
-                  <td>owner</td>
-                  <td>site.inviteLink.create</td>
-                  <td>agent-lunch (viewer)</td>
-                </tr>
-                <tr>
-                  <td>12:04:18</td>
-                  <td>codex</td>
-                  <td>revision.deploy</td>
-                  <td>agent-lunch (rev 3)</td>
-                </tr>
-                <tr>
-                  <td>11:42:10</td>
-                  <td>owner</td>
-                  <td>site.create</td>
-                  <td>agent-lunch (private)</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        `;
+            </div>
+            <div class="agent-audit-pane">
+              <table class="audit-table">
+                <thead>
+                  <tr>${cols}</tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>12:09:44</td>
+                    <td>owner</td>
+                    <td>revision.rollback</td>
+                    <td>agent-lunch (rev 2)</td>
+                  </tr>
+                  <tr>
+                    <td>12:06:02</td>
+                    <td>owner</td>
+                    <td>site.inviteLink.create</td>
+                    <td>agent-lunch (viewer)</td>
+                  </tr>
+                  <tr>
+                    <td>12:04:18</td>
+                    <td>codex</td>
+                    <td>revision.deploy</td>
+                    <td>agent-lunch (rev 3)</td>
+                  </tr>
+                  <tr>
+                    <td>11:42:10</td>
+                    <td>owner</td>
+                    <td>site.create</td>
+                    <td>agent-lunch (private)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          `;
+        };
 
         document.querySelectorAll("[data-agent-tab]").forEach((tab) => {
           tab.addEventListener("click", () => {
             document.querySelectorAll("[data-agent-tab]").forEach((el) => {
               el.setAttribute("aria-selected", String(el === tab));
             });
-            if (tab.dataset.agentTab === "mcp") {
-              agentPanelSub.textContent =
-                "yoyou init の配置ファイルと yoyou mcp（18 ツール）の権限対応";
-              agentPanelBody.innerHTML = agentMcpMarkup;
-            } else {
-              agentPanelSub.textContent =
-                "名前空間を絞ったトークン発行と D1 の監査ログ例";
-              agentPanelBody.innerHTML = agentAuditMarkup;
-            }
+            renderAgentPanel(tab.dataset.agentTab);
           });
         });
 
         /* 5. Revision pointer interactive strip */
-        const revRows = document.querySelectorAll("[data-rev]");
-        const revPreviewLine = document.getElementById("rev-preview-line");
+        const renderRevision = (activeRev) => {
+          state.activeRev = activeRev;
+          const a = i18n[state.lang].agents;
+          const otherRev = activeRev === "3" ? "2" : "3";
+          revRows.forEach((el) => {
+            const isCurrent = el.dataset.rev === activeRev;
+            el.setAttribute("aria-pressed", String(isCurrent));
+            el.querySelector(".rev-state").textContent = isCurrent
+              ? a.revCurrent
+              : a.revPreview(el.dataset.rev);
+          });
+          revPreviewLine.innerHTML = a.revPreviewLine(activeRev, otherRev);
+        };
+
         revRows.forEach((row) => {
           row.addEventListener("click", () => {
-            const activeRev = row.dataset.rev;
-            const otherRev = activeRev === "3" ? "2" : "3";
-            revRows.forEach((el) => {
-              const isCurrent = el === row;
-              el.setAttribute("aria-pressed", String(isCurrent));
-              el.querySelector(".rev-state").textContent = isCurrent
-                ? "現行ポインタ"
-                : `/rev/${el.dataset.rev}/ でプレビュー`;
-            });
-            revPreviewLine.innerHTML = `公開中: <strong>https://agent-lunch.&lt;自分のドメイン&gt;/</strong>（rev ${activeRev}） / 旧版確認: <code>/rev/${otherRev}/</code>`;
+            renderRevision(row.dataset.rev);
           });
         });
 
         /* 6. Visibility switcher */
-        const visData = {
-          private: {
-            read: "所有者と editor として登録されたメンバーのみ",
-            write:
-              "所有者と editor のみ（権限のない相手には 404 を返して存在を漏らさない）",
-            path: "新規デプロイ時の既定値。頼まれていないのに <code>public</code> へ広げないようスキルと MCP の両方で制御",
-            cmd: "$ yoyou visibility set agent-lunch private",
-          },
-          invited: {
-            read: "所有者と、メールアドレス単位で招待した viewer / editor",
-            write: "サイト単位で招待された閲覧者（Access でメール認証済み）",
-            path: "エージェントに渡す前でも後でも、人やパス規則単位で招待と招待リンクを管理できる",
-            cmd: "$ yoyou visibility set agent-lunch invited && yoyou invites add agent-lunch alice@example.com",
-          },
-          public: {
-            read: "URL を知っている人なら誰でも（匿名を含む）",
-            write:
-              "Cloudflare Access でログインした閲覧者のみ（匿名は読み取り専用）",
-            path: "サイト全体を公開しつつ、<code>/drafts/</code> 配下だけ <code>private</code> や <code>invited</code> に絞れる",
-            cmd: "$ yoyou visibility set agent-lunch public",
-          },
+        const renderVisibility = (modeKey) => {
+          state.activeVis = modeKey;
+          const d = i18n[state.lang].vis.modes[modeKey];
+          visRead.textContent = d.read;
+          visWrite.textContent = d.write;
+          visPath.innerHTML = d.path;
+          visCmd.textContent = d.cmd;
         };
-
-        const visRead = document.getElementById("vis-read");
-        const visWrite = document.getElementById("vis-write");
-        const visPath = document.getElementById("vis-path");
-        const visCmd = document.getElementById("vis-cmd");
 
         document.querySelectorAll("[data-vis]").forEach((tab) => {
           tab.addEventListener("click", () => {
             document.querySelectorAll("[data-vis]").forEach((el) => {
               el.setAttribute("aria-selected", String(el === tab));
             });
-            const d = visData[tab.dataset.vis];
-            visRead.textContent = d.read;
-            visWrite.textContent = d.write;
-            visPath.innerHTML = d.path;
-            visCmd.textContent = d.cmd;
+            renderVisibility(tab.dataset.vis);
           });
         });
 
         /* 7. Fixed 6 Platform APIs Inspector */
-        const apiSpecs = {
+        const apiMeta = {
           db: {
             title: "Database",
             endpoint: "/_yoyou/api/db/:collection",
-            desc: "D1 上のスキーマレスなドキュメント／コレクションストア。マイグレーション不要で、エージェントが書くページコードから条件検索とリアルタイム購読をそのまま使えます。",
-            code: [
-              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
-              "",
-              '<span class="tok-kw">const</span> posts = yoyou.db.<span class="tok-fn">collection</span>(<span class="tok-str">"posts"</span>);',
-              '<span class="tok-kw">await</span> posts.<span class="tok-fn">create</span>({ title: <span class="tok-str">"今日のお昼"</span>, status: <span class="tok-str">"open"</span> });',
-              "",
-              'posts.<span class="tok-fn">subscribe</span>({',
-              '  <span class="tok-fn">onReady</span>: <span class="tok-kw">async</span> () =&gt; <span class="tok-fn">render</span>(<span class="tok-kw">await</span> posts.<span class="tok-fn">list</span>()),',
-              '  <span class="tok-fn">onCreate</span>: (doc) =&gt; <span class="tok-fn">append</span>(doc),',
-              "});",
-            ].join("\n"),
-            foot: "基盤: Cloudflare D1（サイトごとに名前空間を分離。他サイトの文書は読めない）",
+            buildCode: (s) =>
+              [
+                '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+                "",
+                '<span class="tok-kw">const</span> posts = yoyou.db.<span class="tok-fn">collection</span>(<span class="tok-str">"posts"</span>);',
+                `<span class="tok-kw">await</span> posts.<span class="tok-fn">create</span>({ title: <span class="tok-str">"${escapeHtml(s.postTitle)}"</span>, status: <span class="tok-str">"open"</span> });`,
+                "",
+                'posts.<span class="tok-fn">subscribe</span>({',
+                '  <span class="tok-fn">onReady</span>: <span class="tok-kw">async</span> () =&gt; <span class="tok-fn">render</span>(<span class="tok-kw">await</span> posts.<span class="tok-fn">list</span>()),',
+                '  <span class="tok-fn">onCreate</span>: (doc) =&gt; <span class="tok-fn">append</span>(doc),',
+                "});",
+              ].join("\n"),
           },
           files: {
             title: "File uploads",
             endpoint: "/_yoyou/api/files",
-            desc: "画像・音声・動画・PDF などを R2 へ保存して同一オリジンの URL で返します。公開範囲どおりに閲覧制御が効き、動画や音声の Range 再生にも対応します。",
-            code: [
-              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
-              "",
-              '<span class="tok-kw">const</span> uploaded = <span class="tok-kw">await</span> yoyou.files.<span class="tok-fn">upload</span>(fileInput.files[0]);',
-              "previewImage.src = uploaded.url;",
-              "",
-              '<span class="tok-kw">const</span> { files } = <span class="tok-kw">await</span> yoyou.files.<span class="tok-fn">list</span>({ limit: 20 });',
-            ].join("\n"),
-            foot: "基盤: Cloudflare R2 + D1 メタデータ（HTML や SVG などの危険な形式は安全にサンドボックス化）",
+            buildCode: () =>
+              [
+                '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+                "",
+                '<span class="tok-kw">const</span> uploaded = <span class="tok-kw">await</span> yoyou.files.<span class="tok-fn">upload</span>(fileInput.files[0]);',
+                "previewImage.src = uploaded.url;",
+                "",
+                '<span class="tok-kw">const</span> { files } = <span class="tok-kw">await</span> yoyou.files.<span class="tok-fn">list</span>({ limit: 20 });',
+              ].join("\n"),
           },
           ai: {
             title: "AI",
             endpoint: "/_yoyou/api/ai/chat & /image",
-            desc: "生成したページのブラウザ側から直接 LLM チャット・ストリーム・画像生成を呼び出せます。API キーと許可モデル一覧はサーバー側に閉じ込め、サイト側には一切置きません。",
-            code: [
-              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
-              "",
-              '<span class="tok-kw">for await</span> (<span class="tok-kw">const</span> delta <span class="tok-kw">of</span> yoyou.ai.<span class="tok-fn">stream</span>(<span class="tok-str">"候補を 3 つに要約して"</span>)) {',
-              "  output.textContent += delta;",
-              "}",
-              "",
-              '<span class="tok-kw">const</span> blob = <span class="tok-kw">await</span> yoyou.ai.<span class="tok-fn">image</span>(<span class="tok-str">"お弁当のシンプルな線画"</span>);',
-            ].join("\n"),
-            foot: "基盤: Workers AI（既定）および Ollama Cloud（閲覧者単位のレート制限つき）",
+            buildCode: (s) =>
+              [
+                '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+                "",
+                `<span class="tok-kw">for await</span> (<span class="tok-kw">const</span> delta <span class="tok-kw">of</span> yoyou.ai.<span class="tok-fn">stream</span>(<span class="tok-str">"${escapeHtml(s.streamPrompt)}"</span>)) {`,
+                "  output.textContent += delta;",
+                "}",
+                "",
+                `<span class="tok-kw">const</span> blob = <span class="tok-kw">await</span> yoyou.ai.<span class="tok-fn">image</span>(<span class="tok-str">"${escapeHtml(s.imagePrompt)}"</span>);`,
+              ].join("\n"),
           },
           warehouse: {
             title: "Data warehouse",
             endpoint: "/_yoyou/api/warehouse/:key",
-            desc: "サイトごとの Durable Object（SQLite）に置くキー・バリューストレージ。処理が直列になるため、同時投票の increment でも取りこぼしません。",
-            code: [
-              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
-              "",
-              '<span class="tok-kw">const</span> { value } = <span class="tok-kw">await</span> yoyou.warehouse.<span class="tok-fn">increment</span>(<span class="tok-str">"votes:curry"</span>);',
-              '<span class="tok-kw">const</span> { entries } = <span class="tok-kw">await</span> yoyou.warehouse.<span class="tok-fn">list</span>({',
-              '  prefix: <span class="tok-str">"votes:"</span>,',
-              "});",
-            ].join("\n"),
-            foot: "基盤: Cloudflare Durable Objects SQLite（外部 BigQuery 等への接続は設けない方針）",
+            buildCode: () =>
+              [
+                '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+                "",
+                '<span class="tok-kw">const</span> { value } = <span class="tok-kw">await</span> yoyou.warehouse.<span class="tok-fn">increment</span>(<span class="tok-str">"votes:curry"</span>);',
+                '<span class="tok-kw">const</span> { entries } = <span class="tok-kw">await</span> yoyou.warehouse.<span class="tok-fn">list</span>({',
+                '  prefix: <span class="tok-str">"votes:"</span>,',
+                "});",
+              ].join("\n"),
           },
           ws: {
             title: "WebSocket",
             endpoint: "wss://<site>/_yoyou/api/rooms/:room",
-            desc: "ルーム単位のリアルタイム双方向通信。共同カーソルやプレゼンス共有を数行で実装でき、接続切れ時の自動再接続も同梱クライアントが処理します。",
-            code: [
-              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
-              "",
-              '<span class="tok-kw">const</span> room = yoyou.rooms.<span class="tok-fn">join</span>(<span class="tok-str">"lobby"</span>, {',
-              '  <span class="tok-fn">onWelcome</span>: ({ peers }) =&gt; <span class="tok-fn">renderPeers</span>(peers),',
-              '  <span class="tok-fn">onMessage</span>: (data, from) =&gt; <span class="tok-fn">onCursor</span>(from.id, data),',
-              "});",
-              'room.<span class="tok-fn">send</span>({ x: 120, y: 84 });',
-            ].join("\n"),
-            foot: "基盤: Cloudflare Durable Objects Hibernation WebSocket（送信元 ID はサーバーが付与）",
+            buildCode: () =>
+              [
+                '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+                "",
+                '<span class="tok-kw">const</span> room = yoyou.rooms.<span class="tok-fn">join</span>(<span class="tok-str">"lobby"</span>, {',
+                '  <span class="tok-fn">onWelcome</span>: ({ peers }) =&gt; <span class="tok-fn">renderPeers</span>(peers),',
+                '  <span class="tok-fn">onMessage</span>: (data, from) =&gt; <span class="tok-fn">onCursor</span>(from.id, data),',
+                "});",
+                'room.<span class="tok-fn">send</span>({ x: 120, y: 84 });',
+              ].join("\n"),
           },
           identity: {
             title: "Identity",
             endpoint: "/_yoyou/api/identity",
-            desc: "Cloudflare Access が保証する閲覧者の身元とサイト内のロールを取得できます。表示名はサイト単位で登録でき、他サイトへは漏れません。",
-            code: [
-              '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
-              "",
-              '<span class="tok-kw">const</span> me = <span class="tok-kw">await</span> yoyou.identity.<span class="tok-fn">get</span>();',
-              '<span class="tok-kw">if</span> (!me.canWrite) {',
-              '  loginButton.<span class="tok-fn">addEventListener</span>(<span class="tok-str">"click"</span>, () =&gt; yoyou.<span class="tok-fn">login</span>());',
-              "}",
-            ].join("\n"),
-            foot: "基盤: Cloudflare Access JWT + サイト別プロフィール表",
+            buildCode: () =>
+              [
+                '<span class="tok-kw">import</span> { yoyou } <span class="tok-kw">from</span> <span class="tok-str">"/_yoyou/client.js"</span>;',
+                "",
+                '<span class="tok-kw">const</span> me = <span class="tok-kw">await</span> yoyou.identity.<span class="tok-fn">get</span>();',
+                '<span class="tok-kw">if</span> (!me.canWrite) {',
+                '  loginButton.<span class="tok-fn">addEventListener</span>(<span class="tok-str">"click"</span>, () =&gt; yoyou.<span class="tok-fn">login</span>());',
+                "}",
+              ].join("\n"),
           },
         };
 
-        const apiTitle = document.getElementById("api-title");
-        const apiEndpoint = document.getElementById("api-endpoint");
-        const apiDesc = document.getElementById("api-desc");
-        const apiCode = document.getElementById("api-code");
-        const apiFoot = document.getElementById("api-foot");
-
         const renderApi = (key) => {
-          const spec = apiSpecs[key];
-          apiTitle.textContent = spec.title;
-          apiEndpoint.textContent = spec.endpoint;
+          state.activeApi = key;
+          const meta = apiMeta[key];
+          const spec = i18n[state.lang].apis.specs[key];
+          apiTitle.textContent = meta.title;
+          apiEndpoint.textContent = meta.endpoint;
           apiDesc.textContent = spec.desc;
-          apiCode.innerHTML = spec.code;
+          apiCode.innerHTML = meta.buildCode(spec);
           apiFoot.textContent = spec.foot;
         };
 
@@ -3614,39 +4958,24 @@ $ yoyou visibility set agent-lunch private</pre>
             renderApi(tab.dataset.api);
           });
         });
-        renderApi("db");
 
         /* 8. Interactive Architecture Diagram */
-        const flows = {
-          deploy: {
-            nodes: ["cli", "api", "r2", "d1"],
-            cmd: 'MCP deploy { site: "agent-lunch" }',
-            text: "エージェント（または CLI）が管理 API Worker へ送り、R2 に不変リビジョンを作成。D1 の現行ポインタと監査ログを更新して公開 URL を返します。",
-          },
-          serve: {
-            nodes: ["browser", "delivery", "api", "r2", "d1"],
-            cmd: "GET https://agent-lunch.<自分のドメイン>/  &  /_yoyou/api/*",
-            text: "配信 Worker がサブドメインと公開範囲を判定して R2 から静的ファイルを返し、同一オリジンの /_yoyou/api/* への呼び出しを API Worker が処理します。",
-          },
-          rollback: {
-            nodes: ["cli", "api", "d1"],
-            cmd: 'MCP rollback { site: "agent-lunch" }  /  $ yoyou rollback agent-lunch',
-            text: "R2 の過去リビジョンはそのまま残っているため、D1 の現行リビジョンポインタを付け替えるだけでその場でロールバックできます。",
-          },
+        const flowNodes = {
+          deploy: ["cli", "api", "r2", "d1"],
+          serve: ["browser", "delivery", "api", "r2", "d1"],
+          rollback: ["cli", "api", "d1"],
         };
 
-        const archCmd = document.getElementById("arch-flow-cmd");
-        const archText = document.getElementById("arch-flow-text");
-        const archNodes = document.querySelectorAll("[data-node]");
-
         const renderFlow = (key) => {
-          const flow = flows[key];
+          state.activeFlow = key;
+          const flow = i18n[state.lang].arch.flows[key];
+          const activeNodes = flowNodes[key];
           archCmd.textContent = flow.cmd;
           archText.textContent = flow.text;
           archNodes.forEach((node) => {
             node.classList.toggle(
               "is-active",
-              flow.nodes.includes(node.dataset.node)
+              activeNodes.includes(node.dataset.node)
             );
           });
         };
@@ -3661,7 +4990,6 @@ $ yoyou visibility set agent-lunch private</pre>
         });
 
         /* 9. Copy representative CLI commands */
-        const copyBtn = document.getElementById("copy-cli");
         const cliText = [
           "yoyou init",
           "yoyou deploy ./site lunch",
@@ -3670,16 +4998,96 @@ $ yoyou visibility set agent-lunch private</pre>
         ].join("\n");
 
         copyBtn.addEventListener("click", async () => {
+          const s = i18n[state.lang].start;
+          if (copyResetTimer) {
+            window.clearTimeout(copyResetTimer);
+            copyResetTimer = null;
+          }
           try {
             await navigator.clipboard.writeText(cliText);
-            copyBtn.textContent = "コピー済み";
-            window.setTimeout(() => {
-              copyBtn.textContent = "コピー";
+            copyBtn.textContent = s.copyDone;
+            copyResetTimer = window.setTimeout(() => {
+              copyBtn.textContent = i18n[state.lang].start.copyIdle;
+              copyResetTimer = null;
             }, 1800);
           } catch {
-            copyBtn.textContent = "失敗";
+            copyBtn.textContent = s.copyFail;
           }
         });
+
+        /* 10. Language application & switcher */
+        const langButtons = document.querySelectorAll("[data-lang]");
+
+        const applyLanguage = (lang, { persist = false } = {}) => {
+          const next = SUPPORTED_LANGS.has(lang) ? lang : "en";
+          state.lang = next;
+          const dict = i18n[next];
+
+          document.documentElement.lang = next;
+          document.title = dict.meta.title;
+          if (metaDescription) {
+            metaDescription.setAttribute("content", dict.meta.description);
+          }
+
+          if (persist) {
+            try {
+              window.localStorage.setItem(LANG_STORAGE_KEY, next);
+            } catch {
+              // Ignore storage errors in private / restricted contexts.
+            }
+          }
+
+          langButtons.forEach((btn) => {
+            btn.setAttribute("aria-pressed", String(btn.dataset.lang === next));
+          });
+
+          document.querySelectorAll("[data-i18n]").forEach((el) => {
+            const val = resolvePath(dict, el.dataset.i18n);
+            if (typeof val === "string") {
+              el.textContent = val;
+            }
+          });
+
+          document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+            const val = resolvePath(dict, el.dataset.i18nHtml);
+            if (typeof val === "string") {
+              el.innerHTML = val;
+            }
+          });
+
+          document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+            el.dataset.i18nAttr.split(",").forEach((entry) => {
+              const [attr, key] = entry.split(":").map((s) => s.trim());
+              if (!attr || !key) return;
+              const val = resolvePath(dict, key);
+              if (typeof val === "string") {
+                el.setAttribute(attr, val);
+              }
+            });
+          });
+
+          if (copyResetTimer) {
+            window.clearTimeout(copyResetTimer);
+            copyResetTimer = null;
+          }
+          copyBtn.textContent = dict.start.copyIdle;
+          syncNavToggleLabel();
+
+          renderSample(state.activeSample);
+          renderAgentPanel(state.activeAgentTab);
+          renderRevision(state.activeRev);
+          renderVisibility(state.activeVis);
+          renderApi(state.activeApi);
+          renderFlow(state.activeFlow);
+        };
+
+        langButtons.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            applyLanguage(btn.dataset.lang, { persist: true });
+          });
+        });
+
+        applyLanguage(detectInitialLang(), { persist: false });
       })();
     </script>
   </body>
