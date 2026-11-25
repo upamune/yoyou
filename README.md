@@ -5,112 +5,115 @@
   </picture>
 </p>
 
+English | [日本語](README.ja.md)
+
 # yoyou
 
-**フォルダを投げると URL が返ってくる**、自分用の小さなホスティング基盤。
-HTML と JS を入れたフォルダを `yoyou deploy` すると、その場で `https://<site>.<自分のドメイン>/` として公開される。
-ページの JS からは DB・ファイル保存・AI・WebSocket などの API を `fetch("/_yoyou/api/...")` で呼べるので、
-サーバーを書かずに「投票アプリ」や「共有メモ」のような動くサイトが作れる。キーも設定ファイルもサイト側には要らない。
+**Drop a folder, get a URL back** — a small personal hosting platform.
+Run `yoyou deploy` on a folder containing HTML and JS, and it is published immediately at `https://<site>.<your-domain>/`.
+From page JS, you can call APIs for a database, file storage, AI, WebSocket, and more with `fetch("/_yoyou/api/...")`,
+so you can build working sites like a voting app or shared notes without writing a server. No keys or config files are needed on the site side.
 
-Shopify の社内基盤 [Quick](https://shopify.engineering/quick) の体験を、自分の Cloudflare アカウント
-（Workers / R2 / D1 / Durable Objects / Access）の上に再構成した OSS。
+An open-source project that rebuilds the experience of Shopify's internal platform [Quick](https://shopify.engineering/quick)
+on top of your own Cloudflare account (Workers / R2 / D1 / Durable Objects / Access).
 
-## どう動くか
+## How it works
 
 ```text
   yoyou deploy ./site lunch
-          │  multipart（フォルダの中身そのまま。ビルド不要）
+          │  multipart (folder contents as-is; no build required)
           ▼
-  api.example.com ── 管理 API Worker ──► R2: sites/lunch/revisions/3/…（不変のスナップショット）
-                                          D1: 現行リビジョン = 3、公開範囲、招待、監査ログ
+  api.example.com ── Management API Worker ──► R2: sites/lunch/revisions/3/… (immutable snapshot)
+                                               D1: current revision = 3, visibility, invites, audit log
           │
-          └─► https://lunch.example.com/ を返す
+          └─► returns https://lunch.example.com/
 
-  ブラウザ ──► lunch.example.com/*             配信 Worker: サブドメイン → サイト、公開範囲を判定して R2 から返す
-          └──► lunch.example.com/_yoyou/api/*  API Worker: サイト側 API（同一オリジン。呼び出し元サイトと閲覧者はサーバーが決める）
+  Browser ──► lunch.example.com/*             Delivery Worker: subdomain → site, checks visibility, serves from R2
+         └──► lunch.example.com/_yoyou/api/*  API Worker: site-side API (same-origin; server determines caller site and viewer)
 ```
 
-- **デプロイ** — フォルダをそのまま送るだけ。デプロイごとにリビジョンが増え、ロールバックはポインタを戻すだけ。
-  旧版は `/rev/<n>/` でプレビューできる
-- **公開範囲** — サイト単位・パス単位で `public`（誰でも）／ `invited`（招待したメールアドレスだけ）／
-  `private`（自分と editor だけ）。閲覧者は Cloudflare Access のメール認証（One-time PIN）でログインする
-- **サイト側 API** — 固定の 6 点だけ: Database / File uploads / AI / Data warehouse / WebSocket / Identity
-  （[docs/PLATFORM.md](docs/PLATFORM.md)）。カスタムバックエンドや cron は足さない。
-  ページからは `import { yoyou } from "/_yoyou/client.js"` で読める同梱クライアントで呼べる（ビルド不要）
-- **エージェント向け** — `yoyou init` でスキルと MCP の定義を置けば、エージェントに「作って公開して」と頼める。
-  エージェントごとに書けるサイトを絞ったトークンを発行し、誰が何を公開したかを監査ログに残す
+- **Deploys** — Just upload a folder as-is. Each deploy increments the revision, and rolling back simply moves the pointer back.
+  Older revisions can be previewed at `/rev/<n>/`.
+- **Visibility** — Per-site and per-path: `public` (anyone), `invited` (invited email addresses only), or
+  `private` (only you and editors). Viewers sign in via Cloudflare Access email authentication (One-time PIN).
+- **Site-side APIs** — Strictly a fixed set of 6: Database / File uploads / AI / Data warehouse / WebSocket / Identity
+  ([docs/PLATFORM.md](docs/PLATFORM.md)). No custom backends or cron jobs will be added.
+  Pages can call them through the bundled client via `import { yoyou } from "/_yoyou/client.js"` (no build required).
+- **For agents** — Run `yoyou init` to place the skills and MCP config, then ask an agent to build and publish a site.
+  Issue per-agent tokens restricted to specific writable sites, and the audit log records who published what.
 
-サイトはサブドメインごとに別オリジンになるので、あるサイトの JS が別のサイトの中身や API を読むことはできない。
-仕様の正は [docs/SPEC.md](docs/SPEC.md)。
+Each site is served on its own subdomain and therefore has its own origin, so JavaScript on one site cannot read another site's contents or APIs.
+The canonical specification is [docs/SPEC.md](docs/SPEC.md).
 
-## はじめる
+## Getting started
 
-自分の Cloudflare アカウントとドメインで立てる手順は **[docs/SETUP.md](docs/SETUP.md)**。
-R2 / D1 の作成、DNS、Access の設定、`.env` と `npm run configure` による wrangler の設定、
-両 Worker のデプロイ、最初の管理トークンの発行までをコマンド付きでたどれる。
+See **[docs/SETUP.md](docs/SETUP.md)** for instructions on setting this up with your own Cloudflare account and domain.
+It walks through creating R2 / D1, configuring DNS and Access, generating wrangler configs via `.env` and `npm run configure`,
+deploying both Workers, and issuing the first admin token, with exact commands for each step.
 
 ```bash
 mise install && npm install
-cp .env.example .env && $EDITOR .env    # ドメイン、D1 の ID、Access の値
-npm run configure                       # → workers/*/wrangler.local.jsonc・apps/admin/wrangler.local.jsonc（コミットしない）
+cp .env.example .env && $EDITOR .env    # domain, D1 ID, Access values
+npm run configure                       # → workers/*/wrangler.local.jsonc and apps/admin/wrangler.local.jsonc (not committed)
 ```
 
-ドメインやアカウント ID などの個人値はリポジトリに書かず、`.env`（と生成される `wrangler.local.jsonc`）で与える。
-どちらも `.gitignore` 済み。トークンなどの秘密はリポジトリに絶対にコミットしない。
+Personal values such as your domain and account ID are never written into the repository; pass them via `.env` (and the generated `wrangler.local.jsonc`).
+Both are already in `.gitignore`. Never commit tokens or other secrets to the repository.
 
-## 使う
+## Usage
 
-CLI は npm の `@upamune/yoyou`（実行には [Node.js](https://nodejs.org/) 24（24.2 以上）が要る）。
+The CLI is `@upamune/yoyou` on npm (requires [Node.js](https://nodejs.org/) 24, version 24.2 or later).
 
 ```bash
-npm install -g @upamune/yoyou     # 公開後。入れずに使うなら npx @upamune/yoyou <コマンド>
+npm install -g @upamune/yoyou     # once published; or run without installing via npx @upamune/yoyou <command>
 ```
 
-npm にはまだ公開していない。それまではリポジトリから動かす（`alias yoyou="node $PWD/packages/cli/src/cli.ts"`、
-ほかの方法は [docs/RELEASE.md](docs/RELEASE.md#公開前に手元で使う)）。
+It has not been published to npm yet. Until then, run it from the repository (`alias yoyou="node $PWD/packages/cli/src/cli.ts"`;
+see [docs/RELEASE.md](docs/RELEASE.md#公開前に手元で使う) for other ways).
 
 ```bash
-yoyou login --api https://api.example.com    # トークンを ~/.config/yoyou/config.json に保存
+yoyou login --api https://api.example.com    # saves the token to ~/.config/yoyou/config.json
 yoyou deploy ./site lunch                     # → https://lunch.example.com/
-yoyou init                                    # エージェント用のスキルと .mcp.json を置く
-yoyou sites                                   # 書けるサイトの一覧（show / create / delete もある）
-yoyou rollback lunch                          # 現行リビジョンを 1 つ前に戻す
-yoyou visibility set lunch invited            # 公開範囲を変える
-yoyou invites add lunch alice@example.com     # 招待する
-yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # トークンを発行する（admin）
+yoyou init                                    # writes agent skills and .mcp.json
+yoyou sites                                   # lists writable sites (also supports show / create / delete)
+yoyou rollback lunch                          # rolls back the current revision by one
+yoyou visibility set lunch invited            # changes visibility
+yoyou invites add lunch alice@example.com     # invites a user
+yoyou tokens issue ci --scope deploy --namespace 'ci-*'   # issues a token (admin)
 ```
 
-ブラウザから管理するなら、`https://admin.example.com/` の管理 Web UI（サイト・リビジョン・公開範囲・招待・招待リンク・
-トークン・監査ログ。⌘K とキーボードショートカット付き）を使う。Access でログインするだけで、トークンは要らない
-（[docs/SETUP.md](docs/SETUP.md) の手順 9）。
+To manage from a browser, use the Admin Web UI at `https://admin.example.com/` (sites, revisions, visibility, invites, invite links,
+tokens, and audit logs, with ⌘K and keyboard shortcuts). Just sign in with Access — no token required
+(Step 9 of [docs/SETUP.md](docs/SETUP.md)).
 
-環境変数（`YOYOU_API_URL` / `YOYOU_TOKEN`）でも設定できる。詳細（管理コマンドと MCP ツールの対応を含む）は [docs/CLI.md](docs/CLI.md)、
-管理 API（公開範囲・招待・トークン・ロールバック）は [docs/API.md](docs/API.md)。
-1 リクエストあたりの D1 / R2 / Durable Object の呼び出し回数と費用の見積もりは [docs/COST.md](docs/COST.md)。
+You can also configure the CLI via environment variables (`YOYOU_API_URL` / `YOYOU_TOKEN`). See [docs/CLI.md](docs/CLI.md) for details
+(including the mapping between management commands and MCP tools), and [docs/API.md](docs/API.md) for the Management API
+(visibility, invites, tokens, and rollbacks).
+See [docs/COST.md](docs/COST.md) for per-request D1 / R2 / Durable Object call counts and cost estimates.
 
-## 構成
+## Structure
 
-| パッケージ | 役割 |
+| Package | Role |
 | --- | --- |
-| `workers/delivery` | 配信 Worker。サブドメインを R2 のサイト／リビジョンへ解決し、公開範囲を判定する（[docs/DELIVERY.md](docs/DELIVERY.md)） |
-| `workers/api` | 管理 API Worker。サイト・リビジョン・トークン管理とプラットフォーム API（[docs/PLATFORM.md](docs/PLATFORM.md)） |
-| `apps/admin` | 管理 Web UI（React + Vite の SPA）と、それを `admin.<ドメイン>` で配る Worker。Access のログインで使う（[docs/SETUP.md](docs/SETUP.md) の手順 9） |
-| `packages/access` | Cloudflare Access の JWT 検証とログイン Cookie（配信 Worker と API Worker で共有） |
-| `packages/client` | ページから使う同梱クライアント。配信 Worker が `/_yoyou/client.js` で配る（[docs/PLATFORM.md](docs/PLATFORM.md)） |
-| `packages/cli` | `@upamune/yoyou` CLI（`yoyou deploy` / `init` と管理コマンド）とエージェント向け MCP サーバー（[docs/CLI.md](docs/CLI.md)） |
+| `workers/delivery` | Delivery Worker. Resolves subdomains to R2 sites/revisions and enforces visibility ([docs/DELIVERY.md](docs/DELIVERY.md)) |
+| `workers/api` | Management API Worker. Site, revision, and token management plus the platform APIs ([docs/PLATFORM.md](docs/PLATFORM.md)) |
+| `apps/admin` | Admin Web UI (React + Vite SPA) and the Worker that serves it on `admin.<domain>`. Uses Access sign-in (Step 9 of [docs/SETUP.md](docs/SETUP.md)) |
+| `packages/access` | Cloudflare Access JWT verification and login cookies (shared by the Delivery Worker and API Worker) |
+| `packages/client` | Bundled client for use from pages, served by the Delivery Worker at `/_yoyou/client.js` ([docs/PLATFORM.md](docs/PLATFORM.md)) |
+| `packages/cli` | `@upamune/yoyou` CLI (`yoyou deploy` / `init` and management commands) and the MCP server for agents ([docs/CLI.md](docs/CLI.md)) |
 
-## 開発
+## Development
 
 ```bash
-mise run dev          # API Worker の dev サーバ
-mise run dev:admin    # 管理 Web UI の dev サーバ（YOYOU_DEV_TOKEN に手元の admin トークン）
-mise run ci           # format / lint / typecheck / test / build の一式
-mise run release:check  # CLI の公開前の確認（パック → インストール → 起動。公開手順は docs/RELEASE.md）
+mise run dev          # API Worker dev server
+mise run dev:admin    # Admin Web UI dev server (set YOYOU_DEV_TOKEN to a local admin token)
+mise run ci           # full format / lint / typecheck / test / build suite
+mise run release:check  # pre-publish CLI check (pack → install → run; see docs/RELEASE.md for publishing)
 ```
 
-タスク管理は backlog（`npm:backlog`）で行う。`backlog task list` で一覧、
-作業の追加は `backlog task add --title "..." --priority P2`。
+Task tracking uses backlog (`npm:backlog`). Run `backlog task list` to list tasks,
+and `backlog task add --title "..." --priority P2` to add one.
 
-## ライセンス
+## License
 
 MIT
