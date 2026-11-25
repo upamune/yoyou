@@ -1,6 +1,6 @@
 # yoyou Landing Page
 
-yoyou の概要・仕組み・公開範囲・固定 6 点のプラットフォーム API・エージェント連携・はじめ方を 1 ページで伝える OSS ランディングページ。
+yoyou の概要・エージェント連携（スキルと MCP）・公開範囲・固定 6 点のプラットフォーム API・仕組み・はじめ方を 1 ページで伝える OSS ランディングページ。
 
 `public/index.html` 単体（CSS / JS インライン、依存ゼロ、ビルド不要）で構成しており、Cloudflare Workers Static Assets でそのまま配信できる。
 
