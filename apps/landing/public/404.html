@@ -1,0 +1,1188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>404 — This page is out for a walk | yoyou</title>
+    <meta
+      name="description"
+      content="We checked under the couch and inside the deploy folder. Not there. An agent might still be building it — or it never existed."
+    />
+    <link rel="icon" href="/face-smug.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/face-smug.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        /* Unified dark monochrome surfaces (#000 base + subtle lifted dark panels) */
+        --bg-base: #000000;
+        --bg-panel: #0a0a0a;
+        --bg-raised: #111111;
+        --bg-active: #202020;
+        --bg-code: #1c1c1c;
+
+        /* High-contrast inks on dark (#a1a1a1 floor, brighter prose for long reading) */
+        --fg-strong: #ffffff;
+        --fg-primary: #ededed;
+        --fg-prose: #c8c8c8;
+        --fg-muted: #a6a6a6;
+        --fg-subtle: #a1a1a1;
+
+        /* 1px architectural hairlines & rail crosshairs */
+        --line: #262626;
+        --line-strong: #333333;
+        --line-hover: #525252;
+        --cross-color: #666666;
+
+        /* Exactly 2 font families: Geist Sans + Geist Mono with localized system fallbacks */
+        --font-sans:
+          "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI",
+          "Hiragino Sans", "Noto Sans JP", "PingFang SC", "Noto Sans SC",
+          sans-serif;
+        --font-mono:
+          "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco,
+          Consolas, "Liberation Mono", monospace;
+
+        /* Display & brand sizes */
+        --text-code: clamp(4.25rem, 11vw, 7rem);
+        --text-brand: 1.25rem;
+
+        /* Strictly 3 body font sizes matching the landing page */
+        --text-heading: clamp(1.625rem, 2.8vw, 2.25rem);
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+
+        /* Motion tokens (140-240ms ease-out) */
+        --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+        --dur-fast: 150ms;
+        --dur-base: 210ms;
+
+        /* Architectural column frame (1120px inner content + 48px x 2 frame padding) */
+        --container: 1216px;
+        --frame-pad: clamp(1.25rem, 4vw, 3rem);
+      }
+
+      html[lang="ja"] {
+        --font-sans:
+          "Geist", -apple-system, BlinkMacSystemFont, "Hiragino Sans",
+          "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP",
+          "Yu Gothic UI", "Segoe UI", sans-serif;
+      }
+
+      html[lang="zh"] {
+        --font-sans:
+          "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC",
+          "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC",
+          "Microsoft YaHei", "WenQuanYi Zen Hei", "Segoe UI", sans-serif;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg-base);
+        color: var(--fg-primary);
+        font-family: var(--font-sans);
+        font-size: 16px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-base);
+        color: var(--fg-primary);
+        font-family: var(--font-sans);
+        font-size: var(--text-body);
+        line-height: 1.75;
+        overflow-x: clip;
+      }
+
+      main {
+        flex: 1 0 auto;
+        display: flex;
+        flex-direction: column;
+      }
+
+      h1,
+      p,
+      figure {
+        margin: 0;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--fg-strong);
+        outline-offset: 2px;
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Framed center column with continuous left/right 1px rails */
+      .wrap {
+        position: relative;
+        width: min(var(--container), calc(100% - 2rem));
+        margin-inline: auto;
+        padding-inline: var(--frame-pad);
+      }
+
+      .not-found > .wrap,
+      .site-footer > .wrap {
+        border-inline: 1px solid var(--line);
+      }
+
+      /* Subtle static "+" intersection crosshairs where footer rule meets column rails */
+      .site-footer > .wrap::before,
+      .site-footer > .wrap::after {
+        content: "";
+        position: absolute;
+        top: -5px;
+        width: 9px;
+        height: 9px;
+        pointer-events: none;
+        background:
+          linear-gradient(var(--cross-color), var(--cross-color)) center / 9px
+            1px no-repeat,
+          linear-gradient(var(--cross-color), var(--cross-color)) center / 1px
+            9px no-repeat;
+      }
+
+      .site-footer > .wrap::before {
+        left: -5px;
+      }
+
+      .site-footer > .wrap::after {
+        right: -5px;
+      }
+
+      /* Skip link */
+      .skip-link {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        z-index: 200;
+        background: var(--fg-strong);
+        color: var(--bg-base);
+        padding: 0.75rem 1.25rem;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .skip-link:focus {
+        left: 1rem;
+        top: 1rem;
+      }
+
+      /* Always-dark sticky single-line header */
+      .site-header {
+        position: fixed;
+        inset-block-start: 0;
+        inset-inline: 0;
+        z-index: 100;
+        background: transparent;
+        color: var(--fg-strong);
+        border-bottom: 1px solid transparent;
+        transition-property: background-color, border-color;
+        transition-duration: var(--dur-base);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .site-header.is-scrolled {
+        background: rgba(0, 0, 0, 0.9);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom-color: var(--line);
+      }
+
+      .header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 4rem;
+        gap: 1.25rem;
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 1.25rem;
+        min-width: 0;
+      }
+
+      .brand-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5625rem;
+        text-decoration: none;
+        color: inherit;
+        flex-shrink: 0;
+      }
+
+      .brand-mark {
+        height: 1.875rem;
+        width: auto;
+        display: block;
+        flex-shrink: 0;
+        user-select: none;
+      }
+
+      .brand-name {
+        font-size: var(--text-brand);
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 1;
+      }
+
+      .site-nav {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        white-space: nowrap;
+      }
+
+      .site-nav a {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--fg-muted);
+        text-decoration: none;
+        padding-block: 0.25rem;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .site-nav a:hover {
+        color: var(--fg-strong);
+      }
+
+      /* Quiet monochrome inline text language switcher */
+      .lang-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        padding-left: 1.25rem;
+        border-left: 1px solid var(--line-strong);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .lang-btn {
+        font-size: var(--text-sm);
+        font-weight: 400;
+        line-height: 1.2;
+        padding: 0.25rem 0.125rem;
+        color: var(--fg-subtle);
+        text-decoration: none;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .lang-btn:hover {
+        color: var(--fg-strong);
+      }
+
+      .lang-btn[aria-pressed="true"] {
+        color: var(--fg-strong);
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        text-decoration-thickness: 1px;
+        text-decoration-color: var(--fg-strong);
+      }
+
+      .lang-sep {
+        font-size: var(--text-sm);
+        color: var(--line-hover);
+        user-select: none;
+      }
+
+      .nav-toggle {
+        display: none;
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: inherit;
+        padding: 0.375rem 0.6875rem;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition-property: border-color, background-color, color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .nav-toggle:hover {
+        border-color: var(--line-hover);
+        background: var(--bg-raised);
+      }
+
+      .mobile-drawer {
+        display: none;
+        background: var(--bg-base);
+        border-bottom: 1px solid var(--line);
+        padding: 0.75rem var(--frame-pad) 1.25rem;
+      }
+
+      .mobile-drawer.is-open {
+        display: block;
+      }
+
+      .mobile-drawer nav {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+      }
+
+      .mobile-drawer a {
+        font-size: var(--text-body);
+        font-weight: 500;
+        color: var(--fg-primary);
+        text-decoration: none;
+        padding: 0.625rem 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .mobile-drawer a:last-child {
+        border-bottom: 0;
+      }
+
+      /* 404 Hero Stage bleeding to y = 0, matching LP hero lighting and grid */
+      .not-found {
+        position: relative;
+        flex: 1 0 auto;
+        display: flex;
+        flex-direction: column;
+        background-color: var(--bg-base);
+        color: var(--fg-primary);
+        overflow-x: clip;
+        background-image: radial-gradient(
+          ellipse 62% 36% at 50% 0%,
+          rgba(255, 255, 255, 0.085) 0%,
+          rgba(255, 255, 255, 0.025) 46%,
+          transparent 74%
+        );
+      }
+
+      /* Quiet architectural grid masked softly inside the frame */
+      .not-found::before {
+        content: "";
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline: 0;
+        height: 36rem;
+        width: min(var(--container), calc(100% - 2rem));
+        margin-inline: auto;
+        pointer-events: none;
+        background-image:
+          linear-gradient(
+            to right,
+            rgba(255, 255, 255, 0.07) 1px,
+            transparent 1px
+          ),
+          linear-gradient(
+            to bottom,
+            rgba(255, 255, 255, 0.07) 1px,
+            transparent 1px
+          );
+        background-size: 64px 64px;
+        background-position: top center;
+        -webkit-mask-image: radial-gradient(
+          ellipse 88% 78% at 50% 18%,
+          #000 14%,
+          transparent 80%
+        );
+        mask-image: radial-gradient(
+          ellipse 88% 78% at 50% 18%,
+          #000 14%,
+          transparent 80%
+        );
+      }
+
+      .not-found > .wrap {
+        flex: 1 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding-block-start: clamp(5.25rem, 9vh, 6.25rem);
+        padding-block-end: clamp(2.75rem, 6vh, 4.25rem);
+      }
+
+      .not-found-inner {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        width: 100%;
+        max-width: 38rem;
+      }
+
+      .not-found-mascot {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: clamp(148px, 22vw, 196px);
+        max-width: 100%;
+        margin-block-end: clamp(1.25rem, 2.5vw, 1.75rem);
+      }
+
+      .not-found-mascot::before {
+        content: "";
+        position: absolute;
+        inset: -14%;
+        pointer-events: none;
+        background: radial-gradient(
+          circle at 50% 52%,
+          rgba(255, 255, 255, 0.075) 0%,
+          rgba(255, 255, 255, 0.02) 46%,
+          transparent 72%
+        );
+      }
+
+      .not-found-mascot img {
+        position: relative;
+        z-index: 1;
+        display: block;
+        width: 100%;
+        height: auto;
+        transform: rotate(-3deg);
+        filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.6));
+        user-select: none;
+      }
+
+      .not-found-code {
+        font-size: var(--text-code);
+        font-weight: 700;
+        line-height: 0.95;
+        letter-spacing: -0.055em;
+        color: var(--fg-strong);
+      }
+
+      .not-found-title {
+        margin-block-start: 1rem;
+        font-size: var(--text-heading);
+        font-weight: 700;
+        line-height: 1.22;
+        letter-spacing: -0.035em;
+        color: var(--fg-strong);
+        text-wrap: balance;
+        overflow-wrap: break-word;
+      }
+
+      .not-found-body {
+        margin-block-start: 0.875rem;
+        max-width: 34rem;
+        font-size: var(--text-body);
+        line-height: 1.75;
+        color: var(--fg-prose);
+        text-wrap: pretty;
+      }
+
+      html[lang="ja"] .not-found-title,
+      html[lang="ja"] .not-found-body {
+        word-break: auto-phrase;
+      }
+
+      .not-found-action {
+        margin-block-start: 1.75rem;
+        display: flex;
+        justify-content: center;
+      }
+
+      /* Sharp monochrome primary CTA matching LP: white fill + pure black text */
+      .cta-primary {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5625rem;
+        background: var(--fg-strong);
+        color: var(--bg-base);
+        border: 1px solid var(--fg-strong);
+        font-size: var(--text-body);
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1;
+        text-decoration: none;
+        padding: 0.875rem 1.5rem;
+        border-radius: 6px;
+        transition-property: background-color, border-color, transform;
+        transition-duration: var(--dur-base);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .cta-primary:hover {
+        background: #e5e5e5;
+        border-color: #e5e5e5;
+        transform: translateY(-1px);
+      }
+
+      .cta-primary:active {
+        transform: scale(0.98);
+      }
+
+      .cta-arrow {
+        width: 1rem;
+        height: 1rem;
+        flex-shrink: 0;
+        transition-property: transform;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .cta-primary:hover .cta-arrow {
+        transform: translateX(-2px);
+      }
+
+      /* Footer: Pure Black with continuous frame rails */
+      .site-footer {
+        background: var(--bg-base);
+        color: var(--fg-primary);
+        border-top: 1px solid var(--line);
+        overflow-x: clip;
+      }
+
+      .footer-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5rem 2.25rem;
+        padding-block: 2.25rem 2.75rem;
+      }
+
+      .footer-main {
+        display: flex;
+        flex-direction: column;
+        gap: 1.125rem;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .footer-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        color: var(--fg-strong);
+      }
+
+      .footer-meta {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--fg-subtle);
+        line-height: 1.65;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.25rem;
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+      }
+
+      .footer-links a {
+        text-decoration: none;
+        transition-property: color;
+        transition-duration: var(--dur-fast);
+        transition-timing-function: var(--ease-out);
+      }
+
+      .footer-links a:hover {
+        color: var(--fg-strong);
+      }
+
+      /* Responsive breakpoints */
+      @media (max-width: 880px) {
+        .site-nav {
+          display: none;
+        }
+
+        .lang-switch {
+          padding-left: 0;
+          border-left: 0;
+        }
+
+        .nav-toggle {
+          display: inline-flex;
+          align-items: center;
+        }
+      }
+
+      @media (max-width: 720px) {
+        .wrap {
+          width: calc(100% - 1rem);
+          padding-inline: 1rem;
+        }
+
+        .not-found::before {
+          width: calc(100% - 1rem);
+        }
+
+        .header-inner {
+          gap: 0.5rem;
+        }
+
+        .header-right {
+          gap: 0.625rem;
+        }
+
+        .lang-switch {
+          gap: 0.25rem;
+        }
+
+        .brand-mark {
+          height: 1.625rem;
+          width: auto;
+        }
+
+        .not-found > .wrap {
+          padding-block-start: 5.5rem;
+          padding-block-end: 3rem;
+        }
+
+        .not-found-mascot {
+          width: clamp(132px, 38vw, 168px);
+        }
+
+        .footer-inner {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 1.5rem;
+          padding-block: 2.25rem 2.5rem;
+        }
+      }
+
+      @media (max-width: 390px) {
+        .brand-link {
+          gap: 0.375rem;
+        }
+
+        .brand-mark {
+          height: 1.375rem;
+        }
+
+        .brand-name {
+          font-size: 1.0625rem;
+        }
+
+        .header-right {
+          gap: 0.375rem;
+        }
+
+        .lang-switch {
+          gap: 0.1875rem;
+        }
+
+        .lang-btn,
+        .lang-sep {
+          font-size: 0.8125rem;
+        }
+
+        .nav-toggle {
+          padding: 0.3125rem 0.5rem;
+          font-size: 0.8125rem;
+        }
+      }
+
+      /* Reduced motion */
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+
+        *,
+        *::before,
+        *::after {
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+        }
+
+        .cta-primary:hover,
+        .cta-primary:active,
+        .cta-primary:hover .cta-arrow {
+          transform: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main" data-i18n="skipLink"
+      >Skip to main content</a
+    >
+
+    <header class="site-header" id="site-header">
+      <div class="wrap header-inner">
+        <a
+          class="brand-link"
+          href="/"
+          aria-label="yoyou home"
+          data-i18n-attr="aria-label:brandHomeAria"
+        >
+          <img
+            class="brand-mark"
+            src="/face-smug.png"
+            width="140"
+            height="132"
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+          />
+          <span class="brand-name">yoyou</span>
+        </a>
+
+        <div class="header-right">
+          <nav
+            class="site-nav"
+            aria-label="Page navigation"
+            data-i18n-attr="aria-label:navAria"
+          >
+            <a href="/#agents" data-i18n="nav.agents">Agents</a>
+            <a href="/#visibility" data-i18n="nav.visibility">Visibility</a>
+            <a href="/#apis" data-i18n="nav.apis">Platform APIs</a>
+            <a href="/#architecture" data-i18n="nav.architecture"
+              >How it works</a
+            >
+            <a href="/#start" data-i18n="nav.start">Get started</a>
+          </nav>
+
+          <div
+            class="lang-switch"
+            role="group"
+            aria-label="Language"
+            data-i18n-attr="aria-label:langSwitchAria"
+          >
+            <button
+              type="button"
+              class="lang-btn"
+              data-lang="en"
+              aria-pressed="true"
+            >
+              EN
+            </button>
+            <span class="lang-sep" aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="lang-btn"
+              data-lang="ja"
+              aria-pressed="false"
+            >
+              日本語
+            </button>
+            <span class="lang-sep" aria-hidden="true">/</span>
+            <button
+              type="button"
+              class="lang-btn"
+              data-lang="zh"
+              aria-pressed="false"
+            >
+              中文
+            </button>
+          </div>
+
+          <button
+            class="nav-toggle"
+            type="button"
+            id="nav-toggle"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+          >
+            Menu
+          </button>
+        </div>
+      </div>
+
+      <div class="mobile-drawer" id="mobile-drawer">
+        <nav
+          aria-label="Mobile navigation"
+          data-i18n-attr="aria-label:mobileNavAria"
+        >
+          <a href="/#agents" data-i18n="nav.agents">Agents</a>
+          <a href="/#visibility" data-i18n="nav.visibility">Visibility</a>
+          <a href="/#apis" data-i18n="nav.apis">Platform APIs</a>
+          <a href="/#architecture" data-i18n="nav.architecture">How it works</a>
+          <a href="/#start" data-i18n="nav.start">Get started</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="not-found" aria-labelledby="not-found-title">
+        <div class="wrap">
+          <div class="not-found-inner">
+            <figure class="not-found-mascot">
+              <img
+                src="/stickers/sticker-thinking.png"
+                width="257"
+                height="325"
+                alt="The yoyou mascot, thinking"
+                data-i18n-attr="alt:mascotAlt"
+                decoding="async"
+                fetchpriority="high"
+              />
+            </figure>
+
+            <p class="not-found-code tabular">404</p>
+            <h1
+              class="not-found-title"
+              id="not-found-title"
+              data-i18n="heading"
+            >
+              This page is out for a walk.
+            </h1>
+            <p class="not-found-body" data-i18n="body">
+              We checked under the couch and inside the deploy folder. Not
+              there. An agent might still be building it — or it never existed.
+            </p>
+            <div class="not-found-action">
+              <a class="cta-primary" href="/">
+                <svg
+                  class="cta-arrow"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M12.5 8H3.5M3.5 8L7.5 4M3.5 8L7.5 12"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span data-i18n="cta">Take me home</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <div class="footer-main">
+          <div class="footer-brand">
+            <a
+              class="brand-link"
+              href="/"
+              aria-label="yoyou home"
+              data-i18n-attr="aria-label:brandHomeAria"
+            >
+              <img
+                class="brand-mark"
+                src="/face-smug.png"
+                width="140"
+                height="132"
+                alt=""
+                aria-hidden="true"
+                decoding="async"
+                loading="lazy"
+              />
+              <span class="brand-name">yoyou</span>
+            </a>
+            <p class="footer-meta" data-i18n="footer.meta">
+              MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access
+            </p>
+          </div>
+
+          <div class="footer-links">
+            <a href="/#agents" data-i18n="nav.agents">Agents</a>
+            <a href="/#visibility" data-i18n="nav.visibility">Visibility</a>
+            <a href="/#apis" data-i18n="nav.apis">Platform APIs</a>
+            <a href="/#architecture" data-i18n="nav.architecture"
+              >How it works</a
+            >
+            <a href="/#start" data-i18n="nav.start">Get started</a>
+            <a
+              href="https://github.com/upamune/yoyou"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub ↗
+            </a>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      (() => {
+        const LANG_STORAGE_KEY = "yoyou-lang";
+        const SUPPORTED_LANGS = new Set(["en", "ja", "zh"]);
+
+        const i18n = {
+          en: {
+            meta: {
+              title: "404 — This page is out for a walk | yoyou",
+              description:
+                "We checked under the couch and inside the deploy folder. Not there. An agent might still be building it — or it never existed.",
+            },
+            skipLink: "Skip to main content",
+            brandHomeAria: "yoyou home",
+            navAria: "Page navigation",
+            mobileNavAria: "Mobile navigation",
+            langSwitchAria: "Language",
+            menuOpen: "Menu",
+            menuClose: "Close",
+            mascotAlt: "The yoyou mascot, thinking",
+            heading: "This page is out for a walk.",
+            body: "We checked under the couch and inside the deploy folder. Not there. An agent might still be building it — or it never existed.",
+            cta: "Take me home",
+            nav: {
+              agents: "Agents",
+              visibility: "Visibility",
+              apis: "Platform APIs",
+              architecture: "How it works",
+              start: "Get started",
+            },
+            footer: {
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access",
+            },
+          },
+
+          ja: {
+            meta: {
+              title: "404 — このページ、おさんぽ中みたい | yoyou",
+              description:
+                "ソファの下も、デプロイしたフォルダの中も探したけど、なかった。エージェントがまだ作ってる途中か、そもそも無かったかも。",
+            },
+            skipLink: "本文へスキップ",
+            brandHomeAria: "yoyou トップ",
+            navAria: "ページ内ナビゲーション",
+            mobileNavAria: "モバイルナビゲーション",
+            langSwitchAria: "言語切替",
+            menuOpen: "メニュー",
+            menuClose: "閉じる",
+            mascotAlt: "考え中の yoyou マスコット",
+            heading: "このページ、おさんぽ中みたい",
+            body: "ソファの下も、デプロイしたフォルダの中も探したけど、なかった。エージェントがまだ作ってる途中か、そもそも無かったかも。",
+            cta: "ホームへもどる",
+            nav: {
+              agents: "エージェント",
+              visibility: "公開範囲",
+              apis: "プラットフォーム API",
+              architecture: "仕組み",
+              start: "はじめ方",
+            },
+            footer: {
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access",
+            },
+          },
+
+          zh: {
+            meta: {
+              title: "404 — 这个页面出门散步了 | yoyou",
+              description:
+                "沙发底下和部署文件夹里都找过了，没有。可能 Agent 还在赶工，也可能它压根不存在。",
+            },
+            skipLink: "跳至正文",
+            brandHomeAria: "yoyou 首页",
+            navAria: "页内导航",
+            mobileNavAria: "移动端导航",
+            langSwitchAria: "切换语言",
+            menuOpen: "菜单",
+            menuClose: "关闭",
+            mascotAlt: "思考中的 yoyou 吉祥物",
+            heading: "这个页面出门散步了",
+            body: "沙发底下和部署文件夹里都找过了，没有。可能 Agent 还在赶工，也可能它压根不存在。",
+            cta: "带我回首页",
+            nav: {
+              agents: "Agent",
+              visibility: "访问范围",
+              apis: "平台 API",
+              architecture: "架构原理",
+              start: "开始使用",
+            },
+            footer: {
+              meta: "MIT License / Cloudflare Workers, R2, D1, Durable Objects, Access",
+            },
+          },
+        };
+
+        const resolvePath = (obj, path) =>
+          path
+            .split(".")
+            .reduce((acc, part) => (acc ? acc[part] : undefined), obj);
+
+        const matchLocale = (raw) => {
+          if (!raw) return null;
+          const lower = String(raw).toLowerCase().trim();
+          if (
+            lower === "ja" ||
+            lower.startsWith("ja-") ||
+            lower.startsWith("ja_")
+          ) {
+            return "ja";
+          }
+          if (
+            lower === "zh" ||
+            lower.startsWith("zh-") ||
+            lower.startsWith("zh_")
+          ) {
+            return "zh";
+          }
+          if (
+            lower === "en" ||
+            lower.startsWith("en-") ||
+            lower.startsWith("en_")
+          ) {
+            return "en";
+          }
+          return null;
+        };
+
+        const detectInitialLang = () => {
+          try {
+            const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+            if (saved && SUPPORTED_LANGS.has(saved)) {
+              return saved;
+            }
+          } catch {
+            // Storage unavailable; fall back to browser locale detection.
+          }
+
+          const candidates = [];
+          if (Array.isArray(navigator.languages)) {
+            candidates.push(...navigator.languages);
+          }
+          if (navigator.language) {
+            candidates.push(navigator.language);
+          }
+          for (const locale of candidates) {
+            const matched = matchLocale(locale);
+            if (matched) return matched;
+          }
+          return "en";
+        };
+
+        const state = { lang: "en" };
+
+        const metaDescription = document.querySelector(
+          'meta[name="description"]'
+        );
+        const header = document.getElementById("site-header");
+        const navToggle = document.getElementById("nav-toggle");
+        const mobileDrawer = document.getElementById("mobile-drawer");
+        const langButtons = document.querySelectorAll("[data-lang]");
+
+        /* 1. Sticky always-dark header surface separation on scroll */
+        const syncHeader = () => {
+          header.classList.toggle("is-scrolled", window.scrollY > 12);
+        };
+        syncHeader();
+        window.addEventListener("scroll", syncHeader, { passive: true });
+
+        /* 2. Mobile navigation drawer */
+        const syncNavToggleLabel = () => {
+          const t = i18n[state.lang];
+          const open = mobileDrawer.classList.contains("is-open");
+          navToggle.setAttribute("aria-expanded", String(open));
+          navToggle.textContent = open ? t.menuClose : t.menuOpen;
+        };
+
+        navToggle.addEventListener("click", () => {
+          mobileDrawer.classList.toggle("is-open");
+          syncNavToggleLabel();
+        });
+        mobileDrawer.querySelectorAll("a").forEach((link) => {
+          link.addEventListener("click", () => {
+            mobileDrawer.classList.remove("is-open");
+            syncNavToggleLabel();
+          });
+        });
+        window.addEventListener("keydown", (event) => {
+          if (
+            event.key === "Escape" &&
+            mobileDrawer.classList.contains("is-open")
+          ) {
+            mobileDrawer.classList.remove("is-open");
+            syncNavToggleLabel();
+            navToggle.focus();
+          }
+        });
+
+        /* 3. Language application & switcher */
+        const applyLanguage = (lang, { persist = false } = {}) => {
+          const next = SUPPORTED_LANGS.has(lang) ? lang : "en";
+          state.lang = next;
+          const dict = i18n[next];
+
+          document.documentElement.lang = next;
+          document.title = dict.meta.title;
+          if (metaDescription) {
+            metaDescription.setAttribute("content", dict.meta.description);
+          }
+
+          if (persist) {
+            try {
+              window.localStorage.setItem(LANG_STORAGE_KEY, next);
+            } catch {
+              // Ignore storage errors in private / restricted contexts.
+            }
+          }
+
+          langButtons.forEach((btn) => {
+            btn.setAttribute("aria-pressed", String(btn.dataset.lang === next));
+          });
+
+          document.querySelectorAll("[data-i18n]").forEach((el) => {
+            const val = resolvePath(dict, el.dataset.i18n);
+            if (typeof val === "string") {
+              el.textContent = val;
+            }
+          });
+
+          document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+            el.dataset.i18nAttr.split(",").forEach((entry) => {
+              const [attr, key] = entry.split(":").map((s) => s.trim());
+              if (!attr || !key) return;
+              const val = resolvePath(dict, key);
+              if (typeof val === "string") {
+                el.setAttribute(attr, val);
+              }
+            });
+          });
+
+          syncNavToggleLabel();
+        };
+
+        langButtons.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            applyLanguage(btn.dataset.lang, { persist: true });
+          });
+        });
+
+        applyLanguage(detectInitialLang(), { persist: false });
+      })();
+    </script>
+  </body>
+</html>
