@@ -32,7 +32,12 @@ import {
   uploadFile,
 } from "./files.ts";
 import { getIdentity, MAX_PROFILE_BODY_BYTES, putProfile } from "./identity.ts";
-import { connectRoom, publishDbEvent } from "./realtime.ts";
+import {
+  connectRoom,
+  MAX_SUBSCRIPTIONS_PER_SITE,
+  MAX_SUBSCRIPTIONS_PER_VIEWER,
+  publishDbEvent,
+} from "./realtime.ts";
 import type { PlatformContext } from "./viewer.ts";
 
 const OWNER = "owner@example.test";
@@ -2068,6 +2073,178 @@ describe("プラットフォーム API", () => {
       }).toStrictEqual({
         pulls: 0,
         status: 413,
+      });
+    });
+  });
+
+  describe("Database 購読登録の期限切れ自動掃除と上限管理", () => {
+    const fakeRooms = {
+      get: () => ({
+        fetch: async () =>
+          await Promise.resolve(new Response(null, { status: 200 })),
+        publish: async () => await Promise.resolve(0),
+      }),
+      idFromName: (name: string) => name,
+    };
+
+    const subscribeStatus = async (
+      site: string,
+      collection: string,
+      ip: string
+    ) => {
+      const res = await app.request(
+        `https://${site}.example.test/_yoyou/api/db/${collection}`,
+        {
+          headers: {
+            "CF-Connecting-IP": ip,
+            Origin: `https://${site}.example.test`,
+            Upgrade: "websocket",
+          },
+        },
+        {
+          ...t.env,
+          // SAFETY: connectRoom は ROOMS の idFromName と get(...).fetch のみ呼ぶ。
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+          ROOMS: fakeRooms as unknown as typeof t.env.ROOMS,
+        }
+      );
+
+      return {
+        retryAfter: res.headers.get("retry-after"),
+        status: res.status,
+      };
+    };
+
+    it("書き込みが起きない未使用コレクションの期限切れ登録は、別コレクションや別サイトの登録時に掃除される", async () => {
+      await seedSite("blog", "public");
+      await seedSite("other", "public");
+
+      const expired = new Date(Date.now() - 60_000).toISOString();
+
+      await t.env.DB.batch([
+        ...Array.from({ length: 15 }, (_, index) =>
+          t.env.DB.prepare(
+            "INSERT INTO db_subscriptions (site, collection, expires_at, viewer) VALUES ('blog', ?, ?, 'ip:198.51.100.1')"
+          ).bind(`unused-${index}`, expired)
+        ),
+        ...Array.from({ length: 5 }, (_, index) =>
+          t.env.DB.prepare(
+            "INSERT INTO db_subscriptions (site, collection, expires_at, viewer) VALUES ('other', ?, ?, 'ip:198.51.100.2')"
+          ).bind(`stale-${index}`, expired)
+        ),
+      ]);
+
+      const res = await subscribeStatus("blog", "active", "198.51.100.1");
+
+      const counts = await t.env.DB.prepare(
+        `SELECT
+           COUNT(*) AS totalCount,
+           SUM(CASE WHEN site = 'blog' THEN 1 ELSE 0 END) AS blogCount,
+           SUM(CASE WHEN site = 'other' THEN 1 ELSE 0 END) AS otherCount
+         FROM db_subscriptions`
+      ).first<{
+        blogCount: number;
+        otherCount: number;
+        totalCount: number;
+      }>();
+
+      expect({ ...counts, status: res.status }).toStrictEqual({
+        blogCount: 1,
+        otherCount: 0,
+        status: 200,
+        totalCount: 1,
+      });
+    });
+
+    it("同一閲覧者の上限を超えた新規コレクション購読は 429 で拒否し、既存の有効な購読や別閲覧者は通す", async () => {
+      await seedSite("blog", "public");
+
+      const active = future();
+
+      await t.env.DB.batch(
+        Array.from({ length: MAX_SUBSCRIPTIONS_PER_VIEWER }, (_, index) =>
+          t.env.DB.prepare(
+            "INSERT INTO db_subscriptions (site, collection, expires_at, viewer) VALUES ('blog', ?, ?, 'ip:198.51.100.1')"
+          ).bind(`c${index}`, active)
+        )
+      );
+
+      const blocked = await subscribeStatus("blog", "extra", "198.51.100.1");
+      const existing = await subscribeStatus("blog", "c0", "198.51.100.1");
+
+      const otherViewer = await subscribeStatus(
+        "blog",
+        "extra",
+        "198.51.100.2"
+      );
+
+      const total = await t.env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM db_subscriptions WHERE site = 'blog'"
+      ).first<{ count: number }>();
+
+      expect({
+        blockedRetryAfter: blocked.retryAfter,
+        blockedStatus: blocked.status,
+        existingStatus: existing.status,
+        otherViewerStatus: otherViewer.status,
+        total: total?.count ?? 0,
+      }).toStrictEqual({
+        blockedRetryAfter: "60",
+        blockedStatus: 429,
+        existingStatus: 200,
+        otherViewerStatus: 200,
+        total: MAX_SUBSCRIPTIONS_PER_VIEWER + 1,
+      });
+    });
+
+    it("サイト全体の上限を超えた新規コレクション購読は 429 で拒否し、期限切れが掃除されれば再び登録できる", async () => {
+      await seedSite("blog", "public");
+
+      const active = future();
+
+      await t.env.DB.batch(
+        Array.from({ length: MAX_SUBSCRIPTIONS_PER_SITE }, (_, index) =>
+          t.env.DB.prepare(
+            "INSERT INTO db_subscriptions (site, collection, expires_at, viewer) VALUES ('blog', ?, ?, ?)"
+          ).bind(`s${index}`, active, `ip:198.51.100.${(index % 10) + 1}`)
+        )
+      );
+
+      const blocked = await subscribeStatus(
+        "blog",
+        "overflow",
+        "198.51.100.99"
+      );
+
+      const existing = await subscribeStatus("blog", "s0", "198.51.100.99");
+
+      // 期限を過ぎさせると次の登録で掃除されて枠が空く。
+      await t.env.DB.prepare(
+        "UPDATE db_subscriptions SET expires_at = ? WHERE site = 'blog' AND collection = 's1'"
+      )
+        .bind(new Date(Date.now() - 1000).toISOString())
+        .run();
+
+      const afterExpiry = await subscribeStatus(
+        "blog",
+        "overflow",
+        "198.51.100.99"
+      );
+
+      const total = await t.env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM db_subscriptions WHERE site = 'blog'"
+      ).first<{ count: number }>();
+
+      expect({
+        afterExpiryStatus: afterExpiry.status,
+        blockedStatus: blocked.status,
+        existingStatus: existing.status,
+        total: total?.count ?? 0,
+      }).toStrictEqual({
+        afterExpiryStatus: 200,
+        blockedStatus: 429,
+        existingStatus: 200,
+        total: MAX_SUBSCRIPTIONS_PER_SITE,
       });
     });
   });

@@ -16,7 +16,12 @@
  */
 import { Effect, Schema } from "effect";
 
-import { NotConfigured, NotFound, StorageError } from "../errors.ts";
+import {
+  NotConfigured,
+  NotFound,
+  StorageError,
+  TooManyRequests,
+} from "../errors.ts";
 import type { Room } from "../objects/room.ts";
 import { ATTACHMENT_HEADER } from "../objects/shared.ts";
 import { batch, d1 } from "../repo.ts";
@@ -29,7 +34,7 @@ import type {
   AttachmentValue,
   SubscriptionFilterValue,
 } from "./room-protocol.ts";
-import { liveSiteSql } from "./viewer.ts";
+import { liveSiteSql, siteIsLive } from "./viewer.ts";
 import type { PlatformContext, SiteAccess } from "./viewer.ts";
 
 const ROOM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
@@ -74,6 +79,18 @@ const SUBSCRIPTION_MARGIN_MS = 60 * 1000;
 /** 登録表の期限の残りがこれより短くなったら延ばす（延ばす書き込みを接続のたびにしない）。 */
 const SUBSCRIPTION_REFRESH_MS = CONNECTION_TTL_MS / 2;
 
+/** 1 サイトで同時に有効な db 購読コレクション数の上限。 */
+export const MAX_SUBSCRIPTIONS_PER_SITE = 100;
+
+/** 1 閲覧者（匿名は IP 単位）が 1 サイトで同時に新規登録できる db 購読コレクション数の上限。 */
+export const MAX_SUBSCRIPTIONS_PER_VIEWER = 20;
+
+/** 1 回の登録処理で掃除する期限切れ行の上限（サイト単位・全体単位それぞれ）。 */
+const SUBSCRIPTION_SWEEP_BATCH = 100;
+
+/** 購読コレクション数の上限を超えたときの Retry-After（秒）。 */
+const SUBSCRIPTION_LIMIT_RETRY_SECONDS = 60;
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** 登録の batch で読む行（D1 の行も形を確かめてから使う）。 */
@@ -89,49 +106,158 @@ const SUBSCRIPTION_EXPIRY_SQL = `SELECT expires_at AS expiresAt
   WHERE site = ?1 AND collection = ?2
     AND ${liveSiteSql("?1", "?3")}`;
 
+const ACTIVE_SUBSCRIPTION_EXPIRY_SQL = `SELECT expires_at AS expiresAt
+   FROM db_subscriptions
+  WHERE site = ?1 AND collection = ?2
+    AND expires_at > ?4
+    AND ${liveSiteSql("?1", "?3")}`;
+
 const PROFILE_SQL = `SELECT display_name AS displayName
    FROM profiles
   WHERE site = ?1 AND email = ?2
     AND ${liveSiteSql("?1", "?3")}`;
 
 /**
- * db の購読: 表示名を読み、登録表の期限を（残りが短ければ）延ばして、その期限を返す。1 往復。
- * 削除中・作り直し済みのサイトには登録しない（期限が読めなければ 404）。
+ * 期限切れの購読登録を書き込みの有無によらず掃除する文（サイト内＋全体、件数上限付き）。
+ * 呼び出し元のサイトと代（incarnation）が生きているときだけ実行し、旧 incarnation からの
+ * 呼び出しが作り直されたサイトの行に触れないようにする。
+ */
+const sweepExpiredStatements = (
+  db: D1Database,
+  site: string,
+  incarnation: string,
+  nowIso: string
+): readonly D1PreparedStatement[] => [
+  db
+    .prepare(
+      `DELETE FROM db_subscriptions
+        WHERE rowid IN (
+          SELECT rowid FROM db_subscriptions
+           WHERE site = ?1 AND expires_at <= ?2
+             AND ${liveSiteSql("?1", "?3")}
+           LIMIT ?4
+        )`
+    )
+    .bind(site, nowIso, incarnation, SUBSCRIPTION_SWEEP_BATCH),
+  db
+    .prepare(
+      `DELETE FROM db_subscriptions
+        WHERE rowid IN (
+          SELECT rowid FROM db_subscriptions
+           WHERE expires_at <= ?1
+             AND ${liveSiteSql("?2", "?3")}
+           LIMIT ?4
+        )`
+    )
+    .bind(nowIso, site, incarnation, SUBSCRIPTION_SWEEP_BATCH),
+];
+
+const upsertSubscriptionStatement = (
+  db: D1Database,
+  params: {
+    readonly site: string;
+    readonly collection: string;
+    readonly incarnation: string;
+    readonly viewer: string;
+    readonly nowIso: string;
+    readonly nextExpiry: string;
+    readonly refreshBefore: string;
+  }
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO db_subscriptions (site, collection, expires_at, viewer)
+       SELECT ?1, ?2, ?3, ?7
+        WHERE ${liveSiteSql("?1", "?5")}
+          AND (
+            EXISTS (
+              SELECT 1 FROM db_subscriptions
+               WHERE site = ?1 AND collection = ?2 AND expires_at > ?6
+            )
+            OR (
+              (SELECT COUNT(*) FROM db_subscriptions
+                WHERE site = ?1 AND expires_at > ?6) < ?8
+              AND (SELECT COUNT(*) FROM db_subscriptions
+                    WHERE site = ?1 AND viewer = ?7 AND expires_at > ?6) < ?9
+            )
+          )
+       ON CONFLICT (site, collection) DO UPDATE
+          SET expires_at = excluded.expires_at,
+              viewer = CASE
+                WHEN db_subscriptions.expires_at <= ?6 THEN excluded.viewer
+                ELSE db_subscriptions.viewer
+              END
+        WHERE db_subscriptions.expires_at < ?4`
+    )
+    .bind(
+      params.site,
+      params.collection,
+      params.nextExpiry,
+      params.refreshBefore,
+      params.incarnation,
+      params.nowIso,
+      params.viewer,
+      MAX_SUBSCRIPTIONS_PER_SITE,
+      MAX_SUBSCRIPTIONS_PER_VIEWER
+    );
+
+/** 登録できなかった理由（サイトの消失・作り直しは 404、上限超過は 429）を返す。 */
+const missingSubscriptionError = (
+  db: D1Database,
+  access: Pick<SiteAccess, "incarnation" | "site">
+) =>
+  siteIsLive(db, access).pipe(
+    Effect.flatMap((live) =>
+      Effect.fail(
+        live
+          ? new TooManyRequests({
+              message: "購読できるコレクション数の上限に達しました",
+              retryAfter: SUBSCRIPTION_LIMIT_RETRY_SECONDS,
+            })
+          : new NotFound({ message: "not found" })
+      )
+    )
+  );
+
+/**
+ * db の購読: 期限切れ行を掃除しつつ登録表の期限を（残りが短ければ）延ばし、表示名と期限を返す。1 往復。
+ * 削除中・作り直し済みのサイトには登録せず（404）、サイト・閲覧者の上限を超えたら 429。
  */
 const registerSubscription = (
   ctx: PlatformContext,
   collection: string,
-  email: string | null
+  email: string | null,
+  viewer: string
 ) => {
   const { DB: db } = ctx.env;
   const { incarnation, site } = ctx.access;
   const now = Date.parse(ctx.now);
+  const nowIso = iso(now);
 
   return batch(db, "subscriptions.register", [
-    db
-      .prepare(
-        `INSERT INTO db_subscriptions (site, collection, expires_at)
-         SELECT ?1, ?2, ?3
-          WHERE ${liveSiteSql("?1", "?5")}
-         ON CONFLICT (site, collection) DO UPDATE SET expires_at = excluded.expires_at
-          WHERE db_subscriptions.expires_at < ?4`
-      )
-      .bind(
-        site,
-        collection,
-        iso(now + CONNECTION_TTL_MS + SUBSCRIPTION_MARGIN_MS),
-        iso(now + SUBSCRIPTION_REFRESH_MS + SUBSCRIPTION_MARGIN_MS),
-        incarnation
+    ...sweepExpiredStatements(db, site, incarnation, nowIso),
+    upsertSubscriptionStatement(db, {
+      collection,
+      incarnation,
+      nextExpiry: iso(now + CONNECTION_TTL_MS + SUBSCRIPTION_MARGIN_MS),
+      nowIso,
+      refreshBefore: iso(
+        now + SUBSCRIPTION_REFRESH_MS + SUBSCRIPTION_MARGIN_MS
       ),
-    db.prepare(SUBSCRIPTION_EXPIRY_SQL).bind(site, collection, incarnation),
+      site,
+      viewer,
+    }),
+    db
+      .prepare(ACTIVE_SUBSCRIPTION_EXPIRY_SQL)
+      .bind(site, collection, incarnation, nowIso),
     ...(email === null
       ? []
       : [db.prepare(PROFILE_SQL).bind(site, email, incarnation)]),
   ]).pipe(
-    Effect.flatMap(([, registered, profile]) =>
+    Effect.flatMap((results) =>
       decodeRegistration({
-        profiles: profile?.results ?? [],
-        subscriptions: registered?.results ?? [],
+        profiles: results[4]?.results ?? [],
+        subscriptions: results[3]?.results ?? [],
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -143,7 +269,7 @@ const registerSubscription = (
       const [row] = subscriptions;
 
       return row === undefined
-        ? Effect.fail(new NotFound({ message: "not found" }))
+        ? missingSubscriptionError(db, ctx.access)
         : Effect.succeed({
             displayName: profiles[0]?.displayName ?? null,
             subscribedUntil: Date.parse(row.expiresAt) - SUBSCRIPTION_MARGIN_MS,
@@ -157,10 +283,11 @@ const peerInfo = (
   ctx: PlatformContext,
   kind: RoomKind,
   name: string,
-  email: string | null
+  email: string | null,
+  viewer: string
 ) => {
   if (kind === "db") {
-    return registerSubscription(ctx, name, email);
+    return registerSubscription(ctx, name, email, viewer);
   }
 
   return (
@@ -185,16 +312,16 @@ const attachmentFor = (
 ) =>
   Effect.gen(function* attach() {
     const { email } = ctx.access;
+    // 匿名は接続元の IP で数える（Cloudflare が付ける。無い環境ではまとめて 1 人とみなす）。
+    const viewer = viewerKey(email, request);
 
     const { displayName, subscribedUntil } = yield* peerInfo(
       ctx,
       kind,
       name,
-      email
+      email,
+      viewer
     );
-
-    // 匿名は接続元の IP で数える（Cloudflare が付ける。無い環境ではまとめて 1 人とみなす）。
-    const viewer = viewerKey(email, request);
 
     const attachment: AttachmentValue = {
       canSend: kind === "room" && ctx.access.canWrite,
