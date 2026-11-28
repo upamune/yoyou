@@ -1,12 +1,19 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
   MAX_FILES,
+  MAX_R2_KEY_BYTES,
   collectFiles,
   contentTypeFor,
   normalizePath,
+  revisionPrefix,
+  validateSnapshotKeys,
+  writeSnapshot,
 } from "./snapshot.ts";
+import type { UploadFile } from "./snapshot.ts";
 
 const formOf = (entries: Record<string, string>): FormData => {
   const form = new FormData();
@@ -93,5 +100,114 @@ describe(collectFiles, () => {
     );
 
     await expect(failureTag(tooMany)).resolves.toContain("PayloadTooLarge");
+  });
+});
+
+const fileOf = (path: string): UploadFile => ({
+  body: new Blob(["x"]),
+  path,
+});
+
+describe(validateSnapshotKeys, () => {
+  const INCARNATION = "2026-11-28T07:00:00.000Z";
+
+  it("マルチバイト文字で完全な R2 キーが 1,024 バイトを超えるパスを BadRequest で拒否する", async () => {
+    // 256 個のサロゲートペア（絵文字）は UTF-16 で 512 文字だが UTF-8 では 1,024 バイト。
+    const emojiPath = "😀".repeat(256);
+
+    expect(normalizePath(emojiPath)).toBe(emojiPath);
+
+    const prefixBytes = new TextEncoder().encode(
+      revisionPrefix("lunch", INCARNATION, 9_999_999_999)
+    ).byteLength;
+
+    const exactFit = "a".repeat(MAX_R2_KEY_BYTES - prefixBytes);
+    const oneOver = `${exactFit}b`;
+
+    const [emojiExit, fitExit, overExit] = await Promise.all([
+      Effect.runPromiseExit(
+        validateSnapshotKeys("lunch", INCARNATION, [fileOf(emojiPath)])
+      ),
+      Effect.runPromiseExit(
+        validateSnapshotKeys("lunch", INCARNATION, [fileOf(exactFit)])
+      ),
+      Effect.runPromiseExit(
+        validateSnapshotKeys("lunch", INCARNATION, [fileOf(oneOver)])
+      ),
+    ]);
+
+    expect({
+      emojiFailed:
+        Exit.isFailure(emojiExit) &&
+        JSON.stringify(emojiExit.cause).includes("BadRequest"),
+      fitOk: Exit.isSuccess(fitExit),
+      overFailed:
+        Exit.isFailure(overExit) &&
+        JSON.stringify(overExit.cause).includes("BadRequest"),
+    }).toStrictEqual({
+      emojiFailed: true,
+      fitOk: true,
+      overFailed: true,
+    });
+  });
+});
+
+describe(writeSnapshot, () => {
+  it("並列 put の 1 件が先に失敗しても、開始済みの全 put の完了を待ってから失敗し未着手ファイルは開始しない", async () => {
+    let inFlight = 0;
+    const started: string[] = [];
+    const settled: string[] = [];
+
+    const fakeBucket = {
+      put: async (key: string) => {
+        started.push(key);
+        inFlight += 1;
+
+        try {
+          if (key.endsWith("/0-fail.txt")) {
+            throw new Error("simulated r2 put failure");
+          }
+
+          await delay(40);
+          settled.push(key);
+
+          return null;
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    };
+
+    const files: UploadFile[] = [
+      { body: new Blob(["boom"]), path: "0-fail.txt" },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        body: new Blob(["ok"]),
+        path: `${index + 1}-file.txt`,
+      })),
+    ];
+
+    const exit = await Effect.runPromiseExit(
+      writeSnapshot(
+        // SAFETY: writeSnapshot は R2Bucket.put のみ呼ぶ。
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+        fakeBucket as unknown as R2Bucket,
+        "lunch",
+        "2026-11-28T07:00:00.000Z",
+        1,
+        files
+      )
+    );
+
+    expect({
+      failed: Exit.isFailure(exit),
+      inFlightAfterExit: inFlight,
+      settledAllSucceededStarted: settled.length === started.length - 1,
+      skippedUnstarted: started.length < files.length,
+    }).toStrictEqual({
+      failed: true,
+      inFlightAfterExit: 0,
+      settledAllSucceededStarted: true,
+      skippedUnstarted: true,
+    });
   });
 });

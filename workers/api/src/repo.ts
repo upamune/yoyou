@@ -442,35 +442,54 @@ export const setCurrentRevisionStatement = (
     .bind(revision, at, site, incarnation);
 
 /**
- * 保持数（keep）を超えた古いリビジョンを failed にして番号と代を返す（スナップショットはこのあと消す）。
- * 新しい ready を keep 件残し、それより古い ready / failed のうち現行ポインタ以外が対象。
+ * 保持数（keep）を超えた古い ready リビジョンと、掃除待ちの failed リビジョンを片付け対象として
+ * 番号と代を返す（スナップショットはこのあと消す）。keep が null（無制限）のときは failed のみ対象。
  * failed にした時点で、プレビューもロールバックもできなくなる（配信 Worker は ready だけを返す）。
  */
 export const retireRevisions = (
   db: D1Database,
   site: string,
   incarnation: string,
-  keep: number
+  keep: number | null
 ) =>
   d1(
     "revisions.retire",
     async () =>
-      await db
-        .prepare(
-          `UPDATE revisions SET status = 'failed'
-            WHERE site = ?1 AND status IN ('ready', 'failed')
-              AND (incarnation = ?3 OR incarnation IS NULL)
-              AND number < (SELECT number FROM revisions
-                             WHERE site = ?1 AND status = 'ready'
-                               AND (incarnation = ?3 OR incarnation IS NULL)
-                             ORDER BY number DESC LIMIT 1 OFFSET ?2)
-              AND number IS NOT (SELECT current_revision FROM sites WHERE name = ?1 AND created_at = ?3)
-              AND EXISTS (SELECT 1 FROM sites
-                           WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)
-           RETURNING number, incarnation`
-        )
-        .bind(site, keep - 1, incarnation)
-        .all<RetiredRevision>()
+      await (
+        keep === null
+          ? db
+              .prepare(
+                `UPDATE revisions SET status = 'failed'
+                WHERE site = ?1 AND status = 'failed'
+                  AND (incarnation = ?2 OR incarnation IS NULL)
+                  AND number IS NOT (SELECT current_revision FROM sites WHERE name = ?1 AND created_at = ?2)
+                  AND EXISTS (SELECT 1 FROM sites
+                               WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NULL)
+               RETURNING number, incarnation`
+              )
+              .bind(site, incarnation)
+          : db
+              .prepare(
+                `UPDATE revisions SET status = 'failed'
+                WHERE site = ?1
+                  AND (incarnation = ?3 OR incarnation IS NULL)
+                  AND (
+                    status = 'failed'
+                    OR (
+                      status = 'ready'
+                      AND number < (SELECT number FROM revisions
+                                     WHERE site = ?1 AND status = 'ready'
+                                       AND (incarnation = ?3 OR incarnation IS NULL)
+                                     ORDER BY number DESC LIMIT 1 OFFSET ?2)
+                    )
+                  )
+                  AND number IS NOT (SELECT current_revision FROM sites WHERE name = ?1 AND created_at = ?3)
+                  AND EXISTS (SELECT 1 FROM sites
+                               WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)
+               RETURNING number, incarnation`
+              )
+              .bind(site, keep - 1, incarnation)
+      ).all<RetiredRevision>()
   ).pipe(Effect.map((result) => result.results));
 
 /**

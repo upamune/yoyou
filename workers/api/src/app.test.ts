@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -1589,6 +1591,104 @@ describe("yoyou-api", () => {
         status: 200,
       });
       await expect(countRows("sites", "lunch")).resolves.toBe(0);
+    });
+  });
+
+  describe("デプロイ失敗時の R2 キー長検証と孤立オブジェクト防止", () => {
+    it("マルチバイト文字で完全な R2 キーが 1,024 バイトを超えるデプロイは採番前に 400 で拒否し R2 に書かない", async () => {
+      const token = await tokenFor();
+
+      await deployTo("lunch", token, { "index.html": "v1" });
+
+      const incarnation = await incarnationOf("lunch");
+      const emojiPath = "😀".repeat(256);
+
+      const res = await call("/v1/sites/lunch/revisions", {
+        form: siteForm({
+          [emojiPath]: "bad",
+          "valid.txt": "payload",
+        }),
+        token,
+      });
+
+      expect({
+        rev2Keys: await keysUnder(revisionPrefix("lunch", incarnation, 2)),
+        revisions: await revisionNumbers(),
+        status: res.status,
+      }).toStrictEqual({
+        rev2Keys: [],
+        revisions: [1],
+        status: 400,
+      });
+    });
+
+    it("並列アップロードで 1 件失敗しても進行中の全 put が完了してから掃除され R2 に孤立オブジェクトも failed 行も残らない", async () => {
+      const token = await tokenFor();
+
+      await deployTo("lunch", token, { "index.html": "v1" });
+
+      const incarnation = await incarnationOf("lunch");
+
+      const faulty = new FaultyBucket(t.env.SITES, {
+        beforePut: async (key) => {
+          if (key.endsWith("/0-fail.txt")) {
+            throw new Error("simulated r2 failure");
+          }
+
+          await delay(50);
+        },
+      });
+
+      const res = await call("/v1/sites/lunch/revisions", {
+        env: { SITES: faulty },
+        form: siteForm({
+          "0-fail.txt": "fail",
+          "1-slow.txt": "slow-1",
+          "2-slow.txt": "slow-2",
+          "3-slow.txt": "slow-3",
+        }),
+        token,
+      });
+
+      expect({
+        rev2Keys: await keysUnder(revisionPrefix("lunch", incarnation, 2)),
+        revisions: await revisionNumbers(),
+        status: res.status,
+      }).toStrictEqual({
+        rev2Keys: [],
+        revisions: [1],
+        status: 500,
+      });
+    });
+
+    it("掃除が一時失敗して残った failed リビジョンと R2 オブジェクトも次のデプロイで確実に掃除される", async () => {
+      const token = await tokenFor();
+
+      await deployTo("lunch", token, { "index.html": "v1" });
+
+      const incarnation = await incarnationOf("lunch");
+      const orphanKey = `${revisionPrefix("lunch", incarnation, 2)}orphan.txt`;
+
+      await t.env.SITES.put(orphanKey, "orphan");
+      await t.env.DB.prepare(
+        `INSERT INTO revisions (site, number, status, file_count, total_bytes, created_at, incarnation)
+         VALUES ('lunch', 2, 'failed', 0, 0, ?, ?)`
+      )
+        .bind(new Date().toISOString(), incarnation)
+        .run();
+
+      // 既定の保持数（30 件）未満でも、残存 failed リビジョンは確実に掃除される。
+      const next = await deployTo("lunch", token, { "index.html": "v3" });
+
+      expect({
+        nextStatus: next.status,
+        rev2Keys: await keysUnder(revisionPrefix("lunch", incarnation, 2)),
+        revisions: await revisionNumbers(),
+      }).toStrictEqual({
+        nextStatus: 201,
+        rev2Keys: [],
+        revisions: [1, 3],
+      });
     });
   });
 });

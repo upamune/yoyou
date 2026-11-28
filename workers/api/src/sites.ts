@@ -43,6 +43,7 @@ import type { AuditDetail, PathRuleRow, SiteRow } from "./repo.ts";
 import {
   deletePointer,
   deleteSnapshot,
+  validateSnapshotKeys,
   writePointer,
   writeSnapshot,
 } from "./snapshot.ts";
@@ -450,19 +451,26 @@ const uploadRevision = (
     Effect.onError(() => abandonRevision(ctx, site, incarnation, revision))
   );
 
-/** 仕上げられなかったリビジョンを failed にして、書きかけのファイルを消す（ベストエフォート）。 */
+/**
+ * 仕上げられなかったリビジョンを failed にして書きかけの R2 オブジェクトをすべて消し、
+ * R2 の削除まで完了したら（サイトが削除中でなければ）failed の行自体も削除する。
+ * R2 の削除に失敗した場合は failed のまま残し、次のデプロイの片付けで再試行する。
+ */
 const abandonRevision = (
   ctx: RequestContext,
   site: string,
   incarnation: string,
   revision: number
 ) =>
-  Effect.all([
-    batch(ctx.env.DB, "revisions.fail", [
+  Effect.gen(function* abandon() {
+    yield* batch(ctx.env.DB, "revisions.fail", [
       abandonRevisionStatement(ctx.env.DB, site, incarnation, revision),
-    ]),
-    deleteSnapshot(ctx.env.SITES, site, incarnation, revision),
-  ]).pipe(Effect.ignore);
+    ]);
+    yield* deleteSnapshot(ctx.env.SITES, site, incarnation, revision);
+    yield* batch(ctx.env.DB, "revisions.dropFailed", [
+      deleteRetiredRevisionStatement(ctx.env.DB, site, incarnation, revision),
+    ]);
+  }).pipe(Effect.ignore);
 
 /** 仕上げの文が効かなかった（アップロードの間にサイトの削除や作り直しが起きた）なら、書いたものを捨てて 409。 */
 const ensureFinished = (
@@ -510,10 +518,6 @@ const pruneRevisions = (
   incarnation: string
 ) => {
   const keep = revisionRetention(ctx.env);
-
-  if (keep === null) {
-    return Effect.succeed<readonly number[]>([]);
-  }
 
   return Effect.gen(function* prune() {
     const retired = yield* retireRevisions(ctx.env.DB, site, incarnation, keep);
@@ -576,6 +580,8 @@ export const deploy = (
 ) =>
   Effect.gen(function* run() {
     const incarnation = yield* ensureDeployableSite(ctx, site);
+
+    yield* validateSnapshotKeys(site, incarnation, files);
 
     const revision = yield* allocateRevision(
       ctx.env.DB,

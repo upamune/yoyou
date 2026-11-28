@@ -12,7 +12,17 @@ export const MAX_FILES = 900;
 /** 1 ファイルの上限（Workers のリクエスト本体上限 100MB より十分小さく）。 */
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_PATH_LENGTH = 512;
+
+/** R2 オブジェクトキーの UTF-8 バイト長の上限。 */
+export const MAX_R2_KEY_BYTES = 1024;
+
+/** 採番前のキー長検証で想定するリビジョン番号の上限（10 桁まで確保）。 */
+const MAX_REVISION_FOR_KEY_CHECK = 9_999_999_999;
+
 const UPLOAD_CONCURRENCY = 8;
+
+const utf8ByteLength = (text: string): number =>
+  new TextEncoder().encode(text).byteLength;
 
 export interface UploadFile {
   /** 先頭スラッシュなしの正規化済みパス（例: "index.html"、"assets/app.js"）。 */
@@ -174,6 +184,32 @@ export const revisionPrefix = (
 ): string =>
   `sites/${site}/${encodeURIComponent(incarnation)}/revisions/${revision}/`;
 
+/**
+ * すべてのファイルの完全な R2 キーが UTF-8 で MAX_R2_KEY_BYTES（1,024 バイト）以内に収まることを
+ * リビジョン採番・R2 書き込みの前に検証する。
+ */
+export const validateSnapshotKeys = (
+  site: string,
+  incarnation: string,
+  files: readonly UploadFile[]
+): Effect.Effect<void, BadRequest> => {
+  const prefixBytes = utf8ByteLength(
+    revisionPrefix(site, incarnation, MAX_REVISION_FOR_KEY_CHECK)
+  );
+
+  for (const file of files) {
+    if (prefixBytes + utf8ByteLength(file.path) > MAX_R2_KEY_BYTES) {
+      return Effect.fail(
+        new BadRequest({
+          message: `パスが長すぎます（R2 キーの上限 ${MAX_R2_KEY_BYTES} バイトを超えています）: ${file.path}`,
+        })
+      );
+    }
+  }
+
+  return Effect.void;
+};
+
 const legacyRevisionPrefix = (site: string, revision: number): string =>
   `sites/${site}/revisions/${revision}/`;
 
@@ -186,7 +222,24 @@ const snapshotPrefix = (
     ? legacyRevisionPrefix(site, revision)
     : revisionPrefix(site, incarnation, revision);
 
-/** リビジョンのファイル群を R2 に書く。サイト・代・番号で一意なので他世代や上書きは起きない。 */
+const putSnapshotFile = (
+  bucket: R2Bucket,
+  prefix: string,
+  file: UploadFile
+): Effect.Effect<void, StorageError> =>
+  r2(
+    "snapshot.put",
+    async () =>
+      await bucket.put(`${prefix}${file.path}`, file.body, {
+        httpMetadata: { contentType: contentTypeFor(file.path) },
+      })
+  ).pipe(Effect.asVoid);
+
+/**
+ * リビジョンのファイル群を R2 に書く。サイト・代・番号で一意なので他世代や上書きは起きない。
+ * 並列 put の途中で 1 件失敗しても、未着手のファイルは打ち切りつつ既に開始した全 put の完了を
+ * 待ってから失敗を返す（cleanup の deleteSnapshot より後に遅れた put が孤立オブジェクトを残さない）。
+ */
 export const writeSnapshot = (
   bucket: R2Bucket,
   site: string,
@@ -194,20 +247,30 @@ export const writeSnapshot = (
   revision: number,
   files: readonly UploadFile[]
 ): Effect.Effect<void, StorageError> =>
-  Effect.forEach(
-    files,
-    (file) =>
-      r2(
-        "snapshot.put",
-        async () =>
-          await bucket.put(
-            `${revisionPrefix(site, incarnation, revision)}${file.path}`,
-            file.body,
-            { httpMetadata: { contentType: contentTypeFor(file.path) } }
+  Effect.gen(function* write() {
+    const prefix = revisionPrefix(site, incarnation, revision);
+    let firstError: StorageError | null = null;
+
+    yield* Effect.forEach(
+      files,
+      (file) => {
+        if (firstError !== null) {
+          return Effect.void;
+        }
+
+        return putSnapshotFile(bucket, prefix, file).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              firstError ??= error;
+            })
           )
-      ),
-    { concurrency: UPLOAD_CONCURRENCY, discard: true }
-  );
+        );
+      },
+      { concurrency: UPLOAD_CONCURRENCY, discard: true }
+    );
+
+    return yield* firstError === null ? Effect.void : Effect.fail(firstError);
+  });
 
 /** 失敗したリビジョンの書きかけを消す（ベストエフォート）。 */
 const deletePage = (
