@@ -15,7 +15,6 @@ import { BadRequest, Forbidden } from "../errors.ts";
 import {
   decode,
   errorResponse,
-  readBody,
   readBoundedBody,
   readBoundedForm,
   readBoundedOptionalBody,
@@ -39,6 +38,7 @@ import {
   DocumentId,
   getDocument,
   listCollections,
+  MAX_DOCUMENT_BYTES,
   patchDocument,
   queryDocuments,
   setDocument,
@@ -271,6 +271,14 @@ const subscriptionFilter = (raw: string | undefined) => {
     : decode(Schema.fromJsonString(SubscriptionFilter))(raw);
 };
 
+const readDocumentBody = (c: PlatformAppContext) =>
+  readBoundedBody(
+    c,
+    DocumentData,
+    MAX_DOCUMENT_BYTES,
+    `ドキュメントは ${MAX_DOCUMENT_BYTES} バイトまで`
+  );
+
 const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
   app.get("/db", async (c) => await respond(c, listCollections(ctxOf(c))));
 
@@ -321,7 +329,7 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
 
           yield* requireWrite(ctx.access);
 
-          const data = yield* readBody(c, DocumentData);
+          const data = yield* readDocumentBody(c);
 
           return yield* createDocument(ctx, collection, data).pipe(
             notifying(c, collection, writtenNotice("create"))
@@ -375,7 +383,7 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
 
           yield* requireWrite(ctx.access);
 
-          const data = yield* readBody(c, DocumentData);
+          const data = yield* readDocumentBody(c);
 
           return yield* setDocument(ctx, collection, id, data).pipe(
             notifying(c, collection, putNotice)
@@ -395,7 +403,7 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
 
           yield* requireWrite(ctx.access);
 
-          const patch = yield* readBody(c, DocumentData);
+          const patch = yield* readDocumentBody(c);
 
           return yield* patchDocument(ctx, collection, id, patch).pipe(
             notifying(c, collection, writtenNotice("update"))

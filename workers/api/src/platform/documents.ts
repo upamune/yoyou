@@ -49,10 +49,10 @@ export const DocumentData = Schema.Record(Schema.String, Schema.Json);
 type Data = typeof DocumentData.Type;
 
 /**
- * 1 文書の上限（JSON にしたときのバイト数）。一覧の上限件数と掛けても
+ * 1 文書の上限（生リクエスト本文および JSON にしたときのバイト数）。一覧の上限件数と掛けても
  * Worker のメモリ（128MB）に収まるよう小さめにする。
  */
-const MAX_DOCUMENT_BYTES = 64 * 1024;
+export const MAX_DOCUMENT_BYTES = 64 * 1024;
 
 /** 1 サイトの文書数の上限。共有の D1 を 1 サイトで使い切らせない。 */
 const MAX_DOCUMENTS_PER_SITE = 20_000;

@@ -19,6 +19,7 @@ import {
   deleteDocument,
   getDocument,
   listCollections,
+  MAX_DOCUMENT_BYTES,
   patchDocument,
   queryDocuments,
   setDocument,
@@ -1951,6 +1952,122 @@ describe("プラットフォーム API", () => {
         pulls: 0,
         retryAfter: "30",
         status: 429,
+      });
+    });
+
+    it("空白で水増しした巨大な JSON 文書（Content-Length 無し）は JSON 解析前にストリーム途中で打ち切って 413 を返す", async () => {
+      await seedSite("blog", "public");
+
+      const token = await jwtFor(STRANGER);
+      const chunkBytes = 8 * 1024;
+      // 末尾に valid な {"a":1} が続く 512 KiB の空白パディング JSON。
+      const tailChunk = new TextEncoder().encode('{"a":1}');
+
+      const makePaddedStream = () => {
+        let pulls = 0;
+        let canceled = false;
+
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            cancel: () => {
+              canceled = true;
+            },
+            pull: (controller) => {
+              if (pulls < 64) {
+                pulls += 1;
+                controller.enqueue(new Uint8Array(chunkBytes).fill(0x20));
+
+                return;
+              }
+
+              if (pulls === 64) {
+                pulls += 1;
+                controller.enqueue(tailChunk);
+
+                return;
+              }
+
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 }
+        );
+
+        return { state: () => ({ canceled, pulls }), stream };
+      };
+
+      const routes = [
+        { method: "POST", path: "/db/posts" },
+        { method: "PUT", path: "/db/posts/doc1" },
+        { method: "PATCH", path: "/db/posts/doc1" },
+      ] as const;
+
+      const results = await Promise.all(
+        routes.map(async ({ method, path }) => {
+          const tracked = makePaddedStream();
+
+          const res = await app.request(
+            requestWithStream(
+              `https://blog.example.test/_yoyou/api${path}`,
+              method,
+              {
+                "Content-Type": "application/json",
+                Cookie: `${SESSION_COOKIE}=${token}`,
+                Origin: "https://blog.example.test",
+              },
+              tracked.stream
+            ),
+            undefined,
+            t.env
+          );
+
+          const { canceled, pulls } = tracked.state();
+
+          return {
+            canceled,
+            stoppedEarly: pulls <= MAX_DOCUMENT_BYTES / chunkBytes + 1,
+            status: res.status,
+          };
+        })
+      );
+
+      expect(results).toStrictEqual(
+        routes.map(() => ({
+          canceled: true,
+          stoppedEarly: true,
+          status: 413,
+        }))
+      );
+    });
+
+    it("Content-Length が文書上限を超える要求はストリームを 1 バイトも読まずに 413 を返す", async () => {
+      await seedSite("blog", "public");
+
+      const tracked = trackedStream(1024, 100);
+      const token = await jwtFor(STRANGER);
+
+      const res = await app.request(
+        requestWithStream(
+          "https://blog.example.test/_yoyou/api/db/posts",
+          "POST",
+          {
+            "Content-Length": String(MAX_DOCUMENT_BYTES + 1),
+            "Content-Type": "application/json",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://blog.example.test",
+          },
+          tracked.stream
+        ),
+        undefined,
+        t.env
+      );
+
+      expect({
+        pulls: tracked.state().pulls,
+        status: res.status,
+      }).toStrictEqual({
+        pulls: 0,
+        status: 413,
       });
     });
   });
