@@ -52,7 +52,7 @@ D1 の公開範囲と招待で閲覧を判定してから R2 のファイルを�
 サイトが無い・削除中（管理 API の `DELETE /v1/sites/:site` が掃除している最中）・現行リビジョンが無い・
 ファイルが無い・閲覧者を同定できない・権限が無い、は
 すべて同じ 404 を返し、サイトやページの存在を漏らさない。public 以外の応答には
-`Cache-Control: private, no-store` を付け、すべての応答に `X-Robots-Tag: noindex` を付ける。
+`Cache-Control: private, no-store` を付け、すべての応答に `X-Robots-Tag: noindex, nofollow` を付ける。
 public の中身には `Cache-Control: no-cache` と `ETag` を付ける（ブラウザは保存してよいが、使う前に毎回確かめる。
 `If-None-Match` が当たれば本文なしの 304）。`max-age` を付けないのは、デプロイ・ロールバック・公開範囲の変更を
 次の表示からすぐ反映させるため。

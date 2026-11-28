@@ -544,7 +544,7 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | --- | --- |
 | 中身 | `packages/client/src` を esbuild で 1 つの ES モジュール（ES2022、minify なし）に束ねたもの。`yoyou`（既定のクライアント。default export も同じ）・`createClient(options)`・`YoyouError` を export する |
 | 配り方 | 束ねた文字列を `workers/delivery/src/client-script.generated.ts` にしてコミットし、配信 Worker のバンドルに入れる。更新は `npm run build -w @yoyou/client`。生成物がずれていると `packages/client/scripts/bundle.test.ts` が落ちる |
-| 応答 | `GET` / `HEAD` に 200、`Content-Type: text/javascript; charset=utf-8`・`ETag`・`Cache-Control: public, max-age=300`・`X-Content-Type-Options: nosniff`・`X-Robots-Tag: noindex`。`If-None-Match` が一致すれば 304 |
+| 応答 | `GET` / `HEAD` に 200、`Content-Type: text/javascript; charset=utf-8`・`ETag`・`Cache-Control: public, max-age=300`・`X-Content-Type-Options: nosniff`・`X-Robots-Tag: noindex, nofollow`。`If-None-Match` が一致すれば 304 |
 | 公開範囲 | 中身はどのサイトでも同じなので D1 を引かず、サイトの有無や公開範囲にかかわらず返す（存在を漏らさない）。サイトのサブドメインとして解釈できないホストは 404 |
 
 | API | メソッド |

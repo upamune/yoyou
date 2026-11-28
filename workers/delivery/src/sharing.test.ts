@@ -346,6 +346,7 @@ describe("yoyou-delivery の共有（パス単位の招待・招待リンク）"
         `${ORIGIN}/_yoyou/login?next=${encodeURIComponent(`/_yoyou/join/${token}`)}`
       );
       expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
       await expect(linkRow(token)).resolves.toStrictEqual({ useCount: 0 });
     });
 
@@ -456,8 +457,15 @@ describe("yoyou-delivery の共有（パス単位の招待・招待リンク）"
 
       expect({
         error: res.headers.get("x-yoyou-join-error"),
+        referrerPolicy: res.headers.get("referrer-policy"),
+        robots: res.headers.get("x-robots-tag"),
         status: res.status,
-      }).toStrictEqual({ error: "exhausted", status: 410 });
+      }).toStrictEqual({
+        error: "exhausted",
+        referrerPolicy: "no-referrer",
+        robots: "noindex, nofollow",
+        status: 410,
+      });
       await expect(res.text()).resolves.toContain("使用回数の上限");
       await expect(siteRoleOf(BOB)).resolves.toBeNull();
       await expect(linkRow(token)).resolves.toStrictEqual({ useCount: 1 });

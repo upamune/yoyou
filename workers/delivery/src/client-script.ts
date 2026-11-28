@@ -9,12 +9,12 @@ import {
   CLIENT_SCRIPT_ETAG,
 } from "./client-script.generated.ts";
 
+/** 共通ヘッダ（X-Robots-Tag 等）は handler.ts で全応答へ一元的に付与する。 */
 const HEADERS = {
   "cache-control": "public, max-age=300",
   "content-type": "text/javascript; charset=utf-8",
   etag: CLIENT_SCRIPT_ETAG,
   "x-content-type-options": "nosniff",
-  "x-robots-tag": "noindex",
 };
 
 /** If-None-Match（カンマ区切り・弱い比較・`*`）が今の ETag に当たるか。 */

@@ -328,7 +328,7 @@ describe("yoyou-delivery", () => {
 
       expect(res).toMatchObject({ body: "v2", status: 200 });
       expect(res.headers.get("x-yoyou-revision")).toBe("2");
-      expect(res.headers.get("x-robots-tag")).toBe("noindex");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
       expect(res.headers.get("cache-control")).toBe("no-cache");
     });
 
@@ -1279,7 +1279,7 @@ describe("yoyou-delivery", () => {
         contentType: "text/javascript; charset=utf-8",
         etag: CLIENT_SCRIPT_ETAG,
         nosniff: "nosniff",
-        robots: "noindex",
+        robots: "noindex, nofollow",
         status: 200,
       });
       await expect(res.text()).resolves.toBe(CLIENT_SCRIPT);
@@ -1580,6 +1580,150 @@ describe("yoyou-delivery", () => {
 
       expect(res.status).toBe(200);
       await expect(res.text()).resolves.toBe("v2");
+    });
+  });
+
+  describe("X-Robots-Tag（全応答への検索避けヘッダ付与）", () => {
+    const ROBOTS_VALUE = "noindex, nofollow";
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      ["public", null],
+      ["invited", VIEWER],
+      ["private", OWNER],
+    ] as const)(
+      "公開範囲 %s のコンテンツ配信（200）に X-Robots-Tag: noindex, nofollow が付く",
+      async (visibility, as) => {
+        await seedLunch(visibility);
+
+        const res = await get("/", { as });
+
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-robots-tag")).toBe(ROBOTS_VALUE);
+      }
+    );
+
+    it("公開ページの 404・無いサイト・不正ホスト・権限なしの 404 すべてに X-Robots-Tag: noindex, nofollow が付く", async () => {
+      await seedLunch("public", { rules: { "/drafts/": "private" } });
+
+      const responses = await Promise.all([
+        get("/missing.html"),
+        get("/", { host: `nope.${BASE_DOMAIN}` }),
+        get("/", { host: `api.${BASE_DOMAIN}` }),
+        get("/drafts/plan.html"),
+      ]);
+
+      expect(
+        responses.map((res) => [res.status, res.headers.get("x-robots-tag")])
+      ).toStrictEqual([
+        [404, ROBOTS_VALUE],
+        [404, ROBOTS_VALUE],
+        [404, ROBOTS_VALUE],
+        [404, ROBOTS_VALUE],
+      ]);
+    });
+
+    it("リダイレクト（301 / 302）とエラー（403 / 405 / 500）にも既存ヘッダを保ったまま付く", async () => {
+      await seedLunch("public");
+
+      const { res: loginRes, state, stateCookie } = await startLogin("/docs/");
+      const code = await seedAuthCode({ email: VIEWER, state });
+
+      const authRes = await get(authCallbackPath(code, state, "/docs/"), {
+        headers: { Cookie: stateCookie },
+      });
+
+      const [revRedirect, logoutRes, forbiddenRes, methodNotAllowedRes] =
+        await Promise.all([
+          get("/rev/1"),
+          get("/_yoyou/logout", {
+            headers: { "Sec-Fetch-Site": "same-origin" },
+          }),
+          get("/_yoyou/logout", {
+            headers: { "Sec-Fetch-Site": "cross-site" },
+          }),
+          get("/", { method: "POST" }),
+        ]);
+
+      const { env: failingEnv } = counted();
+
+      vi.spyOn(console, "error").mockReturnValue();
+      vi.spyOn(failingEnv.DB, "batch").mockRejectedValueOnce(
+        new Error("db down")
+      );
+      const serverErrorRes = await get("/", { env: failingEnv });
+
+      expect([
+        [revRedirect.status, revRedirect.headers.get("x-robots-tag")],
+        [loginRes.status, loginRes.headers.get("x-robots-tag")],
+        [authRes.status, authRes.headers.get("x-robots-tag")],
+        [logoutRes.status, logoutRes.headers.get("x-robots-tag")],
+        [forbiddenRes.status, forbiddenRes.headers.get("x-robots-tag")],
+        [
+          methodNotAllowedRes.status,
+          methodNotAllowedRes.headers.get("x-robots-tag"),
+        ],
+        [serverErrorRes.status, serverErrorRes.headers.get("x-robots-tag")],
+      ]).toStrictEqual([
+        [301, ROBOTS_VALUE],
+        [302, ROBOTS_VALUE],
+        [302, ROBOTS_VALUE],
+        [302, ROBOTS_VALUE],
+        [403, ROBOTS_VALUE],
+        [405, ROBOTS_VALUE],
+        [500, ROBOTS_VALUE],
+      ]);
+      expect(loginRes.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(authRes.headers.get("referrer-policy")).toBe("no-referrer");
+    });
+
+    it("エッジキャッシュヒット（古いヘッダが残ったエントリも含む）と 304 応答にも付く", async () => {
+      await seedLunch("public");
+      const edge = cached();
+      const etag = await firstEtag(edge);
+
+      // デプロイ前のキャッシュ（x-robots-tag: noindex）を模擬しても最新値で上書きされる。
+      for (const [key, entry] of edge.fake.entries) {
+        edge.fake.entries.set(key, {
+          ...entry,
+          headers: [
+            ...entry.headers.filter(([name]) => name !== "x-robots-tag"),
+            ["x-robots-tag", "noindex"],
+          ],
+        });
+      }
+
+      const [hitRes, notModifiedRes, clientNotModifiedRes] = await Promise.all([
+        get("/", edge),
+        get("/", { ...edge, headers: { "If-None-Match": etag } }),
+        get("/_yoyou/client.js", {
+          headers: { "If-None-Match": CLIENT_SCRIPT_ETAG },
+        }),
+      ]);
+
+      expect([
+        [
+          hitRes.status,
+          hitRes.headers.get("x-yoyou-cache"),
+          hitRes.headers.get("x-robots-tag"),
+        ],
+        [
+          notModifiedRes.status,
+          notModifiedRes.headers.get("x-yoyou-cache"),
+          notModifiedRes.headers.get("x-robots-tag"),
+        ],
+        [
+          clientNotModifiedRes.status,
+          clientNotModifiedRes.headers.get("x-robots-tag"),
+        ],
+      ]).toStrictEqual([
+        [200, "hit", ROBOTS_VALUE],
+        [304, "hit", ROBOTS_VALUE],
+        [304, ROBOTS_VALUE],
+      ]);
     });
   });
 });

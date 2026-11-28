@@ -101,8 +101,17 @@ interface RequestContext {
 
 type ContentRoute = Extract<Route, { kind: "current" | "preview" }>;
 
-/** 検索に出さない（SPEC 3.6: 認証の内側＋ noindex）。 */
-const COMMON_HEADERS = { "x-robots-tag": "noindex" };
+/** 検索に出さない（SPEC 3.6: 認証の内側＋ noindex）。配信 Worker の全応答に一元的に付与する。 */
+const COMMON_HEADERS = { "x-robots-tag": "noindex, nofollow" };
+
+/** すべての応答に共通ヘッダを付与する（個別経路やキャッシュヒットでの付け漏れを防ぐ）。 */
+const withCommonHeaders = (response: Response): Response => {
+  for (const [name, value] of Object.entries(COMMON_HEADERS)) {
+    response.headers.set(name, value);
+  }
+
+  return response;
+};
 
 /**
  * public の中身のブラウザ向けの指示。保存してよいが、使う前に毎回確かめる（ETag で 304）。
@@ -111,7 +120,7 @@ const COMMON_HEADERS = { "x-robots-tag": "noindex" };
 const PUBLIC_CACHE_CONTROL = "no-cache";
 
 /** 404・リダイレクト・エラーなど、コンテンツ以外の応答はキャッシュさせない。 */
-const NO_STORE_HEADERS = { ...COMMON_HEADERS, "cache-control": "no-store" };
+const NO_STORE_HEADERS = { "cache-control": "no-store" };
 
 const NOT_FOUND_TITLE = "404 Not Found";
 
@@ -258,7 +267,7 @@ interface ObjectTarget {
 }
 
 const contentHeaders = (ctx: RequestContext, target: ObjectTarget): Headers => {
-  const headers = new Headers(COMMON_HEADERS);
+  const headers = new Headers();
 
   headers.set("x-yoyou-site", ctx.site);
   headers.set("x-yoyou-revision", String(target.revision));
@@ -751,7 +760,7 @@ const resolveAuthOrigin = (
   parseAuthOrigin(env.AUTH_ORIGIN, env.BASE_DOMAIN) ??
   (access === null ? null : `https://admin.${env.BASE_DOMAIN.toLowerCase()}`);
 
-const handle = ({
+const routeRequest = ({
   cache,
   defer,
   env,
@@ -801,6 +810,9 @@ const handle = ({
     )
   );
 };
+
+const handle = (input: HandleInput): Effect.Effect<Response> =>
+  routeRequest(input).pipe(Effect.map(withCommonHeaders));
 
 export interface DeliveryHandler {
   readonly fetch: (
