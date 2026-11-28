@@ -10,9 +10,15 @@ import { identifyLogin, readAccessConfig, sharesAudience } from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
 import { Effect, Schema } from "effect";
 
-import { BadRequest, NotConfigured, Unauthorized } from "./errors.ts";
+import {
+  BadRequest,
+  Forbidden,
+  NotConfigured,
+  Unauthorized,
+} from "./errors.ts";
 import { siteFromHost } from "./platform/viewer.ts";
 import { batch } from "./repo.ts";
+import { isSameOriginRequest } from "./session.ts";
 import type { Bindings } from "./sites.ts";
 import { generateSecret, hashToken } from "./token.ts";
 
@@ -122,6 +128,12 @@ const buildCallbackUrl = (
  */
 export const issueSiteAuthCode = (input: IssueSiteAuthCodeInput) =>
   Effect.gen(function* issue() {
+    if (!isSameOriginRequest(input.request)) {
+      return yield* new Forbidden({
+        message: "別オリジンからの認可コード発行は受け付けません",
+      });
+    }
+
     const config = yield* readAdminAccessConfig(input.env);
     const nowSeconds = Math.floor(Date.parse(input.now) / 1000);
 

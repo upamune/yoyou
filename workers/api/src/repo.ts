@@ -237,14 +237,121 @@ export const listTokens = (db: D1Database, kind: TokenKind) =>
         .all<TokenRow>()
   ).pipe(Effect.map((result) => result.results));
 
-/** 期限を before より前に過ぎた管理セッションの行を消す（交換のたびに片付ける。監査ログは残る）。 */
-export const deleteStaleSessionsStatement = (
+/**
+ * 同一メールの直近ウィンドウ内発行数が上限未満のときだけ管理セッションを INSERT する。
+ * 上限に達していれば 0 行（meta.changes === 0）になり、直後の onlyIfChanged 監査ログも書かれない。
+ */
+export const insertSessionIfUnderLimitStatement = (
   db: D1Database,
-  before: string
+  token: NewToken,
+  windowStart: string,
+  maxPerWindow: number
 ): D1PreparedStatement =>
   db
-    .prepare("DELETE FROM tokens WHERE kind = 'session' AND expires_at < ?")
-    .bind(before);
+    .prepare(
+      `INSERT INTO tokens
+         (id, name, token_hash, owner_email, namespaces, scopes, created_at, expires_at, kind)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'session'
+        WHERE (SELECT COUNT(*) FROM tokens
+                WHERE kind = 'session' AND owner_email = ?4 AND created_at > ?9) < ?10`
+    )
+    .bind(
+      token.id,
+      token.name,
+      token.tokenHash,
+      token.ownerEmail,
+      JSON.stringify(token.namespaces),
+      JSON.stringify(token.scopes),
+      token.createdAt,
+      token.expiresAt,
+      windowStart,
+      maxPerWindow
+    );
+
+/** 同一メールの有効な管理セッション数が maxActive を超えたら古い方から失効させる。 */
+export const evictExcessActiveSessionsStatement = (
+  db: D1Database,
+  ownerEmail: string,
+  now: string,
+  maxActive: number
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `UPDATE tokens SET revoked_at = ?1
+        WHERE kind = 'session'
+          AND owner_email = ?2
+          AND revoked_at IS NULL
+          AND expires_at > ?1
+          AND id NOT IN (
+            SELECT id FROM tokens
+             WHERE kind = 'session'
+               AND owner_email = ?2
+               AND revoked_at IS NULL
+               AND expires_at > ?1
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?3
+          )`
+    )
+    .bind(now, ownerEmail, maxActive);
+
+/** 期限を before より前に過ぎた管理セッションの行を消す（直近レート制限窓の行は残す）。 */
+export const deleteStaleSessionsStatement = (
+  db: D1Database,
+  before: string,
+  windowStart: string
+): D1PreparedStatement =>
+  db
+    .prepare(
+      "DELETE FROM tokens WHERE kind = 'session' AND expires_at < ?1 AND created_at <= ?2"
+    )
+    .bind(before, windowStart);
+
+/** 失効・期限切れの管理セッション行を同一メールあたり上限件数までに抑える（直近レート制限窓の行は残す）。 */
+export const pruneExcessInactiveSessionsStatement = (
+  db: D1Database,
+  ownerEmail: string,
+  now: string,
+  windowStart: string,
+  maxRetained: number
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `DELETE FROM tokens
+        WHERE kind = 'session'
+          AND owner_email = ?1
+          AND (revoked_at IS NOT NULL OR expires_at <= ?2)
+          AND created_at <= ?3
+          AND id NOT IN (
+            SELECT id FROM tokens
+             WHERE kind = 'session' AND owner_email = ?1
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?4
+          )`
+    )
+    .bind(ownerEmail, now, windowStart, maxRetained);
+
+/** 管理セッションの監査ログ（session.issue / session.revoke）を保持期間と最大件数で上限管理する。 */
+export const pruneSessionAuditStatement = (
+  db: D1Database,
+  retainAfter: string,
+  maxRows: number
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `DELETE FROM audit_log
+        WHERE action IN ('session.issue', 'session.revoke')
+          AND (
+            at < ?1
+            OR id <= COALESCE(
+              (SELECT id FROM audit_log
+                WHERE action IN ('session.issue', 'session.revoke')
+                ORDER BY id DESC
+                LIMIT 1 OFFSET ?2),
+              0
+            )
+          )`
+    )
+    .bind(retainAfter, maxRows);
 
 export const findTokenById = (db: D1Database, id: string) =>
   d1(

@@ -1,8 +1,43 @@
 import { describe, expect, it } from "vitest";
 
-import { parseAdminEmails, sessionGrants } from "./session.ts";
+import {
+  isSameOriginRequest,
+  parseAdminEmails,
+  sessionGrants,
+} from "./session.ts";
+
+const sessionRequest = (headers: Record<string, string>) =>
+  new Request("https://api.example.test/v1/session", {
+    headers,
+    method: "POST",
+  });
 
 describe("管理セッションの権限", () => {
+  describe(isSameOriginRequest, () => {
+    it("ヘッダ無し（サービスバインディング・CLI）と同オリジンのブラウザ要求を許す", () => {
+      expect([
+        isSameOriginRequest(sessionRequest({})),
+        isSameOriginRequest(
+          sessionRequest({
+            Origin: "https://api.example.test",
+            "Sec-Fetch-Site": "same-origin",
+          })
+        ),
+      ]).toStrictEqual([true, true]);
+    });
+
+    it("別オリジン・兄弟サイト・same-origin 以外の Sec-Fetch-Site を拒む", () => {
+      expect([
+        isSameOriginRequest(
+          sessionRequest({ Origin: "https://lunch.example.test" })
+        ),
+        isSameOriginRequest(sessionRequest({ "Sec-Fetch-Site": "same-site" })),
+        isSameOriginRequest(sessionRequest({ "Sec-Fetch-Site": "cross-site" })),
+        isSameOriginRequest(sessionRequest({ "Sec-Fetch-Site": "none" })),
+      ]).toStrictEqual([false, false, false, false]);
+    });
+  });
+
   describe("ADMIN_EMAILS の解釈", () => {
     it("カンマ区切りを小文字にし、空白と空要素を落とす", () => {
       expect([

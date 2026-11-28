@@ -201,7 +201,10 @@ curl -X POST -H "Cf-Access-Jwt-Assertion: $JWT" https://api.example.com/v1/sessi
   別サイトがその Cookie を押し込めば、交換の身元が押し込んだ側になりうる（[DELIVERY.md](DELIVERY.md) の
   「ログイン CSRF と `__Host-` Cookie」と同じ性質）。応答の `email` を画面に出して、誰としてログインしているかを見せる
 - セッションの行は D1 の `tokens` に `kind = 'session'` で置く。`GET /v1/tokens` は既定で出さず、
-  `?kind=session` で見られる。期限を 1 日以上過ぎた行は次の交換のときに消す（監査ログは残る）
+  `?kind=session` で見られる。別オリジンのブラウザ要求（`Origin` 不一致・`Sec-Fetch-Site` が `same-origin` 以外）は 403、
+  交換回数はメールアドレス（60 秒 10 回）と接続元 IP（60 秒 30 回）で制限（429）する。
+  同一メールの有効セッションは最大 10 件（超過時は古い方から失効）、期限切れ行とセッション監査ログ
+  （`session.issue` / `session.revoke`、最大 30 日・5,000 件）は交換時に上限内へ片付ける
 
 ## 管理 Web UI からの呼び出し（CORS を付けない）
 

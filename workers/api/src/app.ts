@@ -43,6 +43,7 @@ import {
   revokeInviteLink,
 } from "./invite-links.ts";
 import type { Fetcher } from "./platform/ollama.ts";
+import type { RateCounter } from "./platform/rate-limit.ts";
 import { createPlatformApp, PLATFORM_BASE } from "./platform/routes.ts";
 import { listAudit } from "./repo.ts";
 import { exchangeSession, revokeSession } from "./session.ts";
@@ -405,6 +406,7 @@ const AUTH_CODES_PATH = "/v1/auth/codes";
 export const createApp = (options: AppOptions = {}) => {
   const app = new Hono<Env>();
   const keyStore = options.keyStore ?? makeKeyStore();
+  const sessionRateCounters = new Map<string, RateCounter>();
 
   // サイトのページから使うプラットフォーム API（DB / File / AI / Warehouse / WebSocket / Identity）。
   // Host（<site>.<BASE_DOMAIN>）で呼び出し元サイトを、Access の JWT で閲覧者を決める。
@@ -428,6 +430,7 @@ export const createApp = (options: AppOptions = {}) => {
         exchangeSession({
           env: c.env,
           keyStore,
+          localCounters: sessionRateCounters,
           now: new Date().toISOString(),
           request: c.req.raw,
         }),

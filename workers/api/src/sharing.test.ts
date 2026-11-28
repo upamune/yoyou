@@ -10,6 +10,13 @@ import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createApp } from "./app.ts";
+import { pruneSessionAuditStatement } from "./repo.ts";
+import {
+  MAX_ACTIVE_SESSIONS_PER_EMAIL,
+  SESSION_AUDIT_RETENTION_MS,
+  SESSION_RATE_LIMIT_EMAIL,
+  SESSION_RATE_LIMIT_SOURCE,
+} from "./session.ts";
 import type { Bindings } from "./sites.ts";
 import { seedToken, startTestEnv } from "./testing/env.ts";
 import type { SeedToken, TestEnv } from "./testing/env.ts";
@@ -27,6 +34,19 @@ interface CallResult {
   readonly status: number;
   readonly body: unknown;
 }
+
+const sequential = async <T, R>(
+  items: readonly T[],
+  run: (item: T) => Promise<R>
+): Promise<R[]> => {
+  const [head, ...tail] = items;
+
+  if (head === undefined) {
+    return [];
+  }
+
+  return [await run(head), ...(await sequential(tail, run))];
+};
 
 interface InviteBody {
   readonly email: string;
@@ -1009,6 +1029,213 @@ describe("共有（パス招待・招待リンク・管理セッション）", (
         status: 200,
       });
       expect(anonymous.status).toBe(401);
+    });
+
+    it("兄弟サイトや別オリジンのブラウザからの POST /v1/session は 403 で D1 に何も書かない", async () => {
+      const token = await jwt(ADMIN);
+
+      const results = await Promise.all([
+        call("/v1/session", {
+          env: SESSION_ENV,
+          headers: {
+            "Cf-Access-Jwt-Assertion": token,
+            Origin: "https://lunch.example.test",
+            "Sec-Fetch-Site": "same-site",
+          },
+          method: "POST",
+        }),
+        call("/v1/session", {
+          env: SESSION_ENV,
+          headers: {
+            "Cf-Access-Jwt-Assertion": token,
+            "Sec-Fetch-Site": "cross-site",
+          },
+          method: "POST",
+        }),
+      ]);
+
+      const tokenCount = await t.env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM tokens WHERE kind = 'session'"
+      ).first<{ count: number }>();
+
+      const auditCount = await auditRows("session.issue");
+
+      expect({
+        auditCount: auditCount.length,
+        statuses: results.map((result) => result.status),
+        tokenCount: tokenCount?.count,
+      }).toStrictEqual({
+        auditCount: 0,
+        statuses: [403, 403],
+        tokenCount: 0,
+      });
+    });
+
+    it("同一メールからの連続交換は上限で 429 になり、D1 の tokens と audit_log を増やさない", async () => {
+      const assertion = await jwt("spammer@example.test");
+
+      const statuses = await sequential(
+        Array.from(
+          { length: SESSION_RATE_LIMIT_EMAIL + 2 },
+          (_, index) => index
+        ),
+        async () => {
+          const res = await exchange(assertion);
+
+          return res.status;
+        }
+      );
+
+      const tokenCount = await t.env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM tokens WHERE kind = 'session'"
+      ).first<{ count: number }>();
+
+      const issues = await auditRows("session.issue");
+
+      expect({
+        issues: issues.length,
+        statuses,
+        tokenCount: tokenCount?.count,
+      }).toStrictEqual({
+        issues: SESSION_RATE_LIMIT_EMAIL,
+        statuses: [
+          ...Array.from({ length: SESSION_RATE_LIMIT_EMAIL }, () => 201),
+          429,
+          429,
+        ],
+        tokenCount: SESSION_RATE_LIMIT_EMAIL,
+      });
+    });
+
+    it("同一接続元 IP からの大量交換も複数メールをまたいで 429 で抑止する", async () => {
+      const ip = "203.0.113.77";
+
+      const assertions = await Promise.all(
+        Array.from(
+          { length: SESSION_RATE_LIMIT_SOURCE + 1 },
+          async (_, index) =>
+            await jwt(
+              `user${Math.floor(index / SESSION_RATE_LIMIT_EMAIL)}@example.test`
+            )
+        )
+      );
+
+      const statuses = await sequential(assertions, async (assertion) => {
+        const res = await call("/v1/session", {
+          env: SESSION_ENV,
+          headers: {
+            "CF-Connecting-IP": ip,
+            "Cf-Access-Jwt-Assertion": assertion,
+          },
+          method: "POST",
+        });
+
+        return res.status;
+      });
+
+      const fromOtherIp = await call("/v1/session", {
+        env: SESSION_ENV,
+        headers: {
+          "CF-Connecting-IP": "203.0.113.78",
+          "Cf-Access-Jwt-Assertion": await jwt("fresh@example.test"),
+        },
+        method: "POST",
+      });
+
+      expect({
+        lastFromSameIp: statuses.at(-1),
+        okCount: statuses.filter((status) => status === 201).length,
+        otherIpStatus: fromOtherIp.status,
+      }).toStrictEqual({
+        lastFromSameIp: 429,
+        okCount: SESSION_RATE_LIMIT_SOURCE,
+        otherIpStatus: 201,
+      });
+    });
+
+    it("同一メールの同時有効セッションは上限を超えると古い方から失効する", async () => {
+      const oldestCreatedAt = new Date(
+        Date.now() - 5 * 60 * 1000
+      ).toISOString();
+
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+      await t.env.DB.batch(
+        Array.from({ length: MAX_ACTIVE_SESSIONS_PER_EMAIL }, (_, index) =>
+          t.env.DB.prepare(
+            `INSERT INTO tokens
+               (id, name, token_hash, owner_email, namespaces, scopes, created_at, expires_at, kind)
+             VALUES (?, ?, ?, ?, '["*"]', '["admin"]', ?, ?, 'session')`
+          ).bind(
+            `ses_old_${String(index).padStart(2, "0")}`,
+            `session:${ADMIN}`,
+            `hash_old_${index}`,
+            ADMIN,
+            new Date(Date.parse(oldestCreatedAt) + index * 1000).toISOString(),
+            expiresAt
+          )
+        )
+      );
+
+      const issued = await sessionFor(ADMIN);
+
+      const active = await t.env.DB.prepare(
+        `SELECT id FROM tokens
+          WHERE kind = 'session' AND owner_email = ? AND revoked_at IS NULL AND expires_at > ?
+          ORDER BY created_at`
+      )
+        .bind(ADMIN, new Date().toISOString())
+        .all<{ id: string }>();
+
+      const activeIds = active.results.map((row) => row.id);
+
+      expect({
+        activeCount: activeIds.length,
+        containsNew: activeIds.includes(issued.id),
+        containsOldest: activeIds.includes("ses_old_00"),
+      }).toStrictEqual({
+        activeCount: MAX_ACTIVE_SESSIONS_PER_EMAIL,
+        containsNew: true,
+        containsOldest: false,
+      });
+    });
+
+    it("保持期間・上限件数を超えた管理セッション監査ログだけを掃除し、他操作の監査ログは残す", async () => {
+      const oldAt = new Date(
+        Date.now() - SESSION_AUDIT_RETENTION_MS - 60_000
+      ).toISOString();
+
+      await t.env.DB.batch([
+        t.env.DB.prepare(
+          `INSERT INTO audit_log (at, token_id, actor_email, action, site, detail)
+           VALUES
+             (?1, 'ses_ancient_1', ?2, 'session.issue', NULL, '{}'),
+             (?1, 'ses_ancient_2', ?2, 'session.revoke', NULL, '{}'),
+             (?1, 'tok_keep', ?2, 'site.create', 'lunch', '{}')`
+        ).bind(oldAt, ADMIN),
+      ]);
+
+      await sessionFor(ADMIN);
+
+      const afterAgePrune = await t.env.DB.prepare(
+        "SELECT action, token_id AS tokenId FROM audit_log ORDER BY id"
+      ).all<{ action: string; tokenId: string }>();
+
+      // 件数上限（cap = 1）も session.issue / session.revoke にだけ効く。
+      await sessionFor(ADMIN);
+      await pruneSessionAuditStatement(t.env.DB, oldAt, 1).run();
+
+      const afterCapPrune = await t.env.DB.prepare(
+        "SELECT action FROM audit_log ORDER BY id"
+      ).all<{ action: string }>();
+
+      expect({
+        afterAgeActions: afterAgePrune.results.map((row) => row.action),
+        afterCapActions: afterCapPrune.results.map((row) => row.action),
+      }).toStrictEqual({
+        afterAgeActions: ["site.create", "session.issue"],
+        afterCapActions: ["site.create", "session.issue"],
+      });
     });
   });
 });
