@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -11,6 +18,11 @@ import {
   MAX_FILES,
   toFormData,
 } from "./bundle.ts";
+import {
+  openChildFileNoFollow,
+  openRootDir,
+  readBoundedFile,
+} from "./safe-fs.ts";
 
 const write = async (root: string, file: string, content = "x") => {
   await mkdir(path.dirname(path.join(root, file)), { recursive: true });
@@ -183,6 +195,125 @@ describe(collectDirectory, () => {
     }
 
     await expect(file.text()).resolves.toBe("<h1>hi</h1>");
+  });
+
+  it("収集後にファイルを外部へのシンボリックリンクへ差し替えても、toFormData は外部ファイルを読まない", async () => {
+    await write(root, "index.html", "SAFE_ORIGINAL");
+    await write(base, "secret.txt", "TOP_SECRET_VALUE");
+
+    const bundle = await collect(root);
+
+    // 収集後・toFormData 前に通常ファイルを外部へのシンボリックリンクへ差し替える。
+    await rm(path.join(root, "index.html"));
+    await symlink(path.join(base, "secret.txt"), path.join(root, "index.html"));
+
+    const form = await Effect.runPromise(toFormData(bundle));
+    const file = form.get("index.html");
+
+    if (!(file instanceof Blob)) {
+      throw new TypeError("index.html は Blob で送る");
+    }
+
+    await expect(file.text()).resolves.toBe("SAFE_ORIGINAL");
+  });
+
+  it("フォルダ内のリンク先ファイルを収集後に外部リンクへ差し替えても、toFormData は外部ファイルを読まない", async () => {
+    await write(root, "index.html", "INSIDE_ORIGINAL");
+    await symlink(path.join(root, "index.html"), path.join(root, "alias.html"));
+    await write(base, "secret.txt", "TOP_SECRET_VALUE");
+
+    const bundle = await collect(root);
+
+    await rm(path.join(root, "index.html"));
+    await symlink(path.join(base, "secret.txt"), path.join(root, "index.html"));
+
+    const form = await Effect.runPromise(toFormData(bundle));
+    const alias = form.get("alias.html");
+
+    if (!(alias instanceof Blob)) {
+      throw new TypeError("alias.html は Blob で送る");
+    }
+
+    await expect(alias.text()).resolves.toBe("INSIDE_ORIGINAL");
+  });
+
+  it("フォルダ内の多段シンボリックリンクが外へ出る場合は送らない", async () => {
+    await write(root, "index.html", "ok");
+    await write(base, "secret.txt", "SECRET");
+    await symlink(path.join(base, "secret.txt"), path.join(root, "step2.txt"));
+    await symlink(path.join(root, "step2.txt"), path.join(root, "step1.txt"));
+
+    const bundle = await collect(root);
+
+    expect(bundle.entries.map((entry) => entry.path)).toStrictEqual([
+      "index.html",
+    ]);
+    expect(bundle.skipped).toStrictEqual([
+      "step1.txt（フォルダの外へのリンク）",
+      "step2.txt（フォルダの外へのリンク）",
+    ]);
+  });
+
+  it("1 ファイル上限を超えるファイルは収集時に読み込みを打ち切る", async () => {
+    const oversized = Buffer.alloc(25 * 1024 * 1024 + 1, 0x61);
+
+    await writeFile(path.join(root, "big.bin"), oversized);
+
+    const error = await collectError(root);
+
+    expect(error.message).toContain("大きすぎます");
+  });
+
+  it("openChildFileNoFollow はシンボリックリンクを辿らず、親フォルダ差し替え後も外部を読まない", async () => {
+    const outside = path.join(base, "outside");
+
+    await mkdir(outside);
+    await write(root, "index.html", "PINNED_INSIDE");
+    await write(outside, "index.html", "OUTSIDE_SECRET");
+    await symlink(
+      path.join(outside, "index.html"),
+      path.join(root, "swapped.html")
+    );
+
+    const dir = await openRootDir(root);
+    let afterSwap: string;
+
+    try {
+      await expect(
+        openChildFileNoFollow(dir, "swapped.html")
+      ).rejects.toMatchObject({ code: "ELOOP" });
+
+      await rename(root, path.join(base, "site-moved"));
+      await symlink(outside, root);
+
+      if (dir.useProcFd) {
+        const handle = await openChildFileNoFollow(dir, "index.html");
+
+        try {
+          const result = await readBoundedFile(handle, {
+            maxFileBytes: 1024,
+            remainingTotalBytes: 1024,
+          });
+
+          afterSwap =
+            result.kind === "ok" ? await result.blob.text() : result.kind;
+        } finally {
+          await handle.close();
+        }
+      } else {
+        afterSwap = await openChildFileNoFollow(dir, "index.html")
+          .then(async (handle) => {
+            await handle.close();
+
+            return "UNEXPECTED_OPEN";
+          })
+          .catch(() => "REJECTED_SWAP");
+      }
+    } finally {
+      await dir.close();
+    }
+
+    expect(afterSwap).toBe(dir.useProcFd ? "PINNED_INSIDE" : "REJECTED_SWAP");
   });
 });
 

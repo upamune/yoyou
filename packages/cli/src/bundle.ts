@@ -6,13 +6,30 @@
  * ドットで始まるファイル・ディレクトリ（.git、.env など。.well-known だけは送る）と node_modules。
  * シンボリックリンクはフォルダの中を指すファイルだけをたどる（外のファイルを送らない）。
  *
+ * 走査・検証・読み込みはすべてディレクトリハンドル起点かつ O_NOFOLLOW で行い、
+ * 同じ FileHandle から上限監視しながら不変の Blob へ即座に読み切る（後追い readFile や
+ * 途中のシンボリックリンク差し替えによる外部ファイル流出・上限迂回を防ぐ）。
+ *
  * パスの規則と上限はサーバー（workers/api/src/snapshot.ts）と揃え、送る前に分かるものは手元で断る。
  */
 import type { Dirent } from "node:fs";
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { Data, Effect, Ref } from "effect";
+
+import {
+  errnoOf,
+  lstatChild,
+  openChildDir,
+  openChildFileNoFollow,
+  openRootDir,
+  readBoundedFile,
+  readChildLink,
+  readDirEntries,
+  relativeSegmentsBeneath,
+} from "./safe-fs.ts";
+import type { BoundedReadResult, DirHandle } from "./safe-fs.ts";
 
 export class BundleError extends Data.TaggedError("BundleError")<{
   readonly message: string;
@@ -22,6 +39,7 @@ export class BundleError extends Data.TaggedError("BundleError")<{
 export const MAX_FILES = 900;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_PATH_LENGTH = 512;
+const MAX_SYMLINK_HOPS = 40;
 
 /**
  * 1 回のデプロイの合計。Workers のリクエスト本体の上限（100MB）から
@@ -44,7 +62,7 @@ interface UploadEntry {
   /** サイト内の相対パス（"/" 区切り、先頭スラッシュなし）。 */
   readonly path: string;
   readonly size: number;
-  readonly load: Effect.Effect<Blob, BundleError>;
+  readonly blob: Blob;
 }
 
 export interface Bundle {
@@ -93,6 +111,16 @@ const pathProblem = (sitePath: string): string | null => {
 
 const MB = 1_000_000;
 
+const fileTooLargeError = (sitePath: string) =>
+  new BundleError({
+    message: `${sitePath}: 大きすぎます（1 ファイル ${MAX_FILE_BYTES / 1024 / 1024}MiB まで）`,
+  });
+
+const totalTooLargeError = (total: number) =>
+  new BundleError({
+    message: `合計が大きすぎます（${Math.ceil(total / MB)}MB。1 回 ${MAX_TOTAL_BYTES / MB}MB まで）`,
+  });
+
 const countProblem = (entries: readonly UploadEntry[]): string | null => {
   if (entries.length === 0) {
     return "デプロイするファイルがありません";
@@ -102,7 +130,7 @@ const countProblem = (entries: readonly UploadEntry[]): string | null => {
     return `ファイルが多すぎます（${entries.length} 個。1 回 ${MAX_FILES} 個まで）`;
   }
 
-  const total = entries.reduce((sum, entry) => sum + entry.size, 0);
+  const total = entries.reduce((sum, entry) => sum + entry.blob.size, 0);
 
   return total > MAX_TOTAL_BYTES
     ? `合計が大きすぎます（${Math.ceil(total / MB)}MB。1 回 ${MAX_TOTAL_BYTES / MB}MB まで）`
@@ -117,7 +145,7 @@ const entryProblem = (
     return "同じパスが 2 回指定されています";
   }
 
-  return entry.size > MAX_FILE_BYTES
+  return entry.blob.size > MAX_FILE_BYTES
     ? `大きすぎます（1 ファイル ${MAX_FILE_BYTES / 1024 / 1024}MiB まで）`
     : pathProblem(entry.path);
 };
@@ -149,40 +177,11 @@ const validateEntries = (
   return Effect.void;
 };
 
-const fsError = (message: string) => () => new BundleError({ message });
-
 const fsCall = <A>(message: string, run: () => Promise<A>) =>
-  Effect.tryPromise({ catch: fsError(message), try: run });
-
-/** フォルダの中を指すか。中の除外対象（.env や node_modules の中）を指すものは「中」に数えない。 */
-const linkTargetProblem = (root: string, target: string): string | null => {
-  const relative = path.relative(root, target);
-
-  if (
-    relative === "" ||
-    relative.startsWith("..") ||
-    path.isAbsolute(relative)
-  ) {
-    return "フォルダの外へのリンク";
-  }
-
-  return relative.split(path.sep).some(isIgnoredName)
-    ? "送らないファイルへのリンク"
-    : null;
-};
-
-const fileEntry = (
-  sitePath: string,
-  absolute: string,
-  size: number
-): UploadEntry => ({
-  load: fsCall(
-    `${sitePath} を読めません`,
-    async () => new Blob([await readFile(absolute)])
-  ),
-  path: sitePath,
-  size,
-});
+  Effect.tryPromise({
+    catch: () => new BundleError({ message }),
+    try: run,
+  });
 
 /** 走査で見つけたもの。 */
 interface Found {
@@ -200,58 +199,432 @@ const merge = (found: readonly Found[]): Found => ({
 });
 
 interface Walk {
-  readonly root: string;
+  /** ユーザーが指定したルートの絶対パス（OS の親リンク解決前との照合用）。 */
+  readonly inputRoot: string;
+  readonly rootDir: DirHandle;
   /** 見つけたファイルの数。上限を超えたらそこで打ち切る（ホームディレクトリ全体などを走査しない）。 */
   readonly count: Ref.Ref<number>;
+  /** これまでに読み込んだ実バイト数の合計。 */
+  readonly totalBytes: Ref.Ref<number>;
 }
 
 const tooManyFiles = new BundleError({
   message: `ファイルが多すぎます（1 回 ${MAX_FILES} 個まで）。デプロイするフォルダを確かめてください`,
 });
 
-const found = (walk: Walk, entry: UploadEntry) =>
-  Ref.updateAndGet(walk.count, (count) => count + 1).pipe(
+const reserveSlot = (
+  walk: Walk,
+  sitePath: string
+): Effect.Effect<void, BundleError> => {
+  const problem = pathProblem(sitePath);
+
+  if (problem !== null) {
+    return Effect.fail(new BundleError({ message: `${sitePath}: ${problem}` }));
+  }
+
+  return Ref.updateAndGet(walk.count, (value) => value + 1).pipe(
     Effect.flatMap((count) =>
-      count > MAX_FILES
-        ? Effect.fail(tooManyFiles)
-        : Effect.succeed<Found>({ entries: [entry], skipped: [] })
+      count > MAX_FILES ? Effect.fail(tooManyFiles) : Effect.void
+    )
+  );
+};
+
+const commitCapture = (
+  walk: Walk,
+  sitePath: string,
+  result: BoundedReadResult,
+  currentTotal: number
+): Effect.Effect<UploadEntry | null, BundleError> => {
+  if (result.kind === "not-file") {
+    return Effect.succeed(null);
+  }
+
+  if (result.kind === "file-too-large") {
+    return Effect.fail(fileTooLargeError(sitePath));
+  }
+
+  if (result.kind === "total-too-large") {
+    return Effect.fail(totalTooLargeError(currentTotal + result.size));
+  }
+
+  return Ref.update(walk.totalBytes, (value) => value + result.size).pipe(
+    Effect.as<UploadEntry>({
+      blob: result.blob,
+      path: sitePath,
+      size: result.size,
+    })
+  );
+};
+
+/** 開いた FileHandle を fstat 検証＋上限監視つきで読み切り、必ず閉じる。 */
+const captureHandle = (
+  walk: Walk,
+  sitePath: string,
+  handle: FileHandle
+): Effect.Effect<UploadEntry | null, BundleError> =>
+  Effect.gen(function* capture() {
+    const currentTotal = yield* Ref.get(walk.totalBytes);
+    const remainingTotalBytes = Math.max(0, MAX_TOTAL_BYTES - currentTotal);
+
+    const result = yield* fsCall(
+      `${sitePath} を読めません`,
+      async () =>
+        await readBoundedFile(handle, {
+          maxFileBytes: MAX_FILE_BYTES,
+          remainingTotalBytes,
+        })
+    );
+
+    return yield* commitCapture(walk, sitePath, result, currentTotal);
+  }).pipe(
+    Effect.ensuring(
+      Effect.promise(async () => {
+        await handle.close().catch(() => {
+          // close 時のエラーは無視する。
+        });
+      })
     )
   );
 
-/** シンボリックリンク: フォルダの中の、送ってよいファイルを指すものだけ送る。 */
-const linkEntry = (walk: Walk, sitePath: string, absolute: string) =>
+type LinkResolution =
+  | { readonly kind: "file"; readonly handle: FileHandle }
+  | { readonly kind: "outside" }
+  | { readonly kind: "ignored" }
+  | { readonly kind: "not-file" };
+
+const splitLinkSegments = (target: string): string[] =>
+  target.split(/[\\/]/u).filter((segment) => segment !== "");
+
+const absoluteLinkSegments = (
+  walk: Walk,
+  target: string
+): readonly string[] | null =>
+  relativeSegmentsBeneath(walk.rootDir.realPath, target) ??
+  relativeSegmentsBeneath(walk.inputRoot, target);
+
+interface LinkState {
+  readonly stack: DirHandle[];
+  readonly owned: DirHandle[];
+  readonly queue: string[];
+  hops: number;
+}
+
+const applyLinkTarget = (
+  walk: Walk,
+  state: LinkState,
+  target: string
+): "ok" | "outside" | "too-deep" => {
+  state.hops += 1;
+
+  if (state.hops > MAX_SYMLINK_HOPS) {
+    return "too-deep";
+  }
+
+  if (path.isAbsolute(target)) {
+    const segments = absoluteLinkSegments(walk, target);
+
+    if (segments === null) {
+      return "outside";
+    }
+
+    state.stack.length = 1;
+    state.queue.unshift(...segments);
+
+    return "ok";
+  }
+
+  state.queue.unshift(...splitLinkSegments(target));
+
+  return "ok";
+};
+
+const appliedToResolution = (
+  applied: "ok" | "outside" | "too-deep"
+): LinkResolution | "continue" => {
+  if (applied === "ok") {
+    return "continue";
+  }
+
+  return applied === "outside" ? { kind: "outside" } : { kind: "not-file" };
+};
+
+const followNestedLink = async (
+  walk: Walk,
+  state: LinkState,
+  top: DirHandle,
+  segment: string,
+  error: Error
+): Promise<LinkResolution | "continue"> => {
+  if (errnoOf(error) !== "ELOOP") {
+    return { kind: "not-file" };
+  }
+
+  const nested = await readChildLink(top, segment);
+
+  return appliedToResolution(applyLinkTarget(walk, state, nested));
+};
+
+const stepIntermediateSegment = async (
+  walk: Walk,
+  state: LinkState,
+  top: DirHandle,
+  segment: string
+): Promise<LinkResolution | "continue"> => {
+  try {
+    const child = await openChildDir(top, segment);
+
+    state.owned.push(child);
+    state.stack.push(child);
+
+    return "continue";
+  } catch (error) {
+    return error instanceof Error
+      ? await followNestedLink(walk, state, top, segment, error)
+      : { kind: "not-file" };
+  }
+};
+
+const stepFinalSegment = async (
+  walk: Walk,
+  state: LinkState,
+  top: DirHandle,
+  segment: string
+): Promise<LinkResolution | "continue"> => {
+  try {
+    const handle = await openChildFileNoFollow(top, segment);
+
+    return { handle, kind: "file" };
+  } catch (error) {
+    return error instanceof Error
+      ? await followNestedLink(walk, state, top, segment, error)
+      : { kind: "not-file" };
+  }
+};
+
+const stepLinkSegment = async (
+  walk: Walk,
+  state: LinkState,
+  segment: string
+): Promise<LinkResolution | "continue"> => {
+  if (segment === ".") {
+    return "continue";
+  }
+
+  if (segment === "..") {
+    if (state.stack.length === 1) {
+      return { kind: "outside" };
+    }
+
+    state.stack.pop();
+
+    return "continue";
+  }
+
+  if (isIgnoredName(segment)) {
+    return { kind: "ignored" };
+  }
+
+  const top = state.stack.at(-1);
+
+  if (top === undefined) {
+    return { kind: "outside" };
+  }
+
+  return state.queue.length > 0
+    ? await stepIntermediateSegment(walk, state, top, segment)
+    : await stepFinalSegment(walk, state, top, segment);
+};
+
+const drainLinkQueue = async (
+  walk: Walk,
+  state: LinkState
+): Promise<LinkResolution> => {
+  while (state.queue.length > 0) {
+    const segment = state.queue.shift();
+
+    if (segment === undefined) {
+      break;
+    }
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- 親から子へ順に記述子相対でたどる必要がある
+    const outcome = await stepLinkSegment(walk, state, segment);
+
+    if (outcome !== "continue") {
+      return outcome;
+    }
+  }
+
+  return { kind: "not-file" };
+};
+
+/**
+ * シンボリックリンクを rootDir の内側に限って記述子相対で解決し、
+ * 最終対象を O_NOFOLLOW で開いた FileHandle として返す。
+ */
+const resolveLinkInsideRoot = async (
+  walk: Walk,
+  ancestors: readonly DirHandle[],
+  childName: string
+): Promise<LinkResolution> => {
+  const currentDir = ancestors.at(-1);
+
+  if (currentDir === undefined) {
+    return { kind: "not-file" };
+  }
+
+  const state: LinkState = {
+    hops: 0,
+    owned: [],
+    queue: [],
+    stack: [...ancestors],
+  };
+
+  try {
+    const initial = await readChildLink(currentDir, childName);
+    const applied = appliedToResolution(applyLinkTarget(walk, state, initial));
+
+    return applied === "continue" ? await drainLinkQueue(walk, state) : applied;
+  } catch {
+    return { kind: "not-file" };
+  } finally {
+    await Promise.all(
+      state.owned.map(async (dir) => {
+        await dir.close().catch(() => {
+          // close 時のエラーは無視する。
+        });
+      })
+    );
+  }
+};
+
+/** シンボリックリンク: フォルダの中の、送ってよいファイルを指すものだけ読み込んで送る。 */
+const linkEntry = (
+  walk: Walk,
+  ancestors: readonly DirHandle[],
+  sitePath: string,
+  childName: string
+): Effect.Effect<Found, BundleError> =>
   Effect.gen(function* link() {
-    const target = yield* Effect.promise(
-      async () => await realpath(absolute).catch(() => null)
+    const resolved = yield* Effect.promise(
+      async () => await resolveLinkInsideRoot(walk, ancestors, childName)
     );
 
-    const info =
-      target === null
-        ? null
-        : yield* fsCall(
-            `${sitePath} を読めません`,
-            async () => await stat(target)
-          );
+    if (resolved.kind === "outside") {
+      return skip(`${sitePath}（フォルダの外へのリンク）`);
+    }
 
-    if (target === null || info === null || !info.isFile()) {
+    if (resolved.kind === "ignored") {
+      return skip(`${sitePath}（送らないファイルへのリンク）`);
+    }
+
+    if (resolved.kind === "not-file") {
       return skip(`${sitePath}（リンク）`);
     }
 
-    const problem = linkTargetProblem(walk.root, target);
+    const entry = yield* captureHandle(walk, sitePath, resolved.handle);
 
-    return problem === null
-      ? yield* found(walk, fileEntry(sitePath, target, info.size))
-      : skip(`${sitePath}（${problem}）`);
+    if (entry === null) {
+      return skip(`${sitePath}（リンク）`);
+    }
+
+    yield* reserveSlot(walk, sitePath);
+
+    return { entries: [entry], skipped: [] };
   });
+
+const readRegularEntry = (
+  walk: Walk,
+  currentDir: DirHandle,
+  sitePath: string,
+  childName: string
+): Effect.Effect<Found, BundleError> =>
+  Effect.gen(function* readRegular() {
+    yield* reserveSlot(walk, sitePath);
+
+    const handle = yield* Effect.tryPromise({
+      catch: (error) => {
+        const code = error instanceof Error ? errnoOf(error) : null;
+
+        return new BundleError({
+          message:
+            code === "ELOOP"
+              ? `${sitePath} が走査中にシンボリックリンクへ差し替えられました`
+              : `${sitePath} を読めません`,
+        });
+      },
+      try: async () => await openChildFileNoFollow(currentDir, childName),
+    });
+
+    const entry = yield* captureHandle(walk, sitePath, handle);
+
+    if (entry === null) {
+      return yield* new BundleError({
+        message: `${sitePath} は通常ファイルではありません`,
+      });
+    }
+
+    return { entries: [entry], skipped: [] };
+  });
+
+const visitDirectory = (
+  walk: Walk,
+  ancestors: readonly DirHandle[],
+  currentDir: DirHandle,
+  sitePath: string,
+  childName: string
+): Effect.Effect<Found, BundleError> =>
+  Effect.acquireUseRelease(
+    fsCall(
+      `フォルダを読めません: ${sitePath}/`,
+      async () => await openChildDir(currentDir, childName)
+    ),
+    (subDir) =>
+      // oxlint-disable-next-line typescript/no-use-before-define -- visitDirectory と walkDirectory は相互再帰
+      walkDirectory(walk, [...ancestors, subDir], `${sitePath}/`),
+    (subDir) =>
+      Effect.promise(async () => {
+        await subDir.close().catch(() => {
+          // close 時のエラーは無視する。
+        });
+      })
+  );
+
+const visitUnknownEntry = (
+  walk: Walk,
+  ancestors: readonly DirHandle[],
+  currentDir: DirHandle,
+  sitePath: string,
+  childName: string
+): Effect.Effect<Found, BundleError> =>
+  fsCall(
+    `${sitePath} を読めません`,
+    async () => await lstatChild(currentDir, childName)
+  ).pipe(
+    Effect.flatMap((info) => {
+      if (info.isSymbolicLink()) {
+        return linkEntry(walk, ancestors, sitePath, childName);
+      }
+
+      if (info.isDirectory()) {
+        return visitDirectory(walk, ancestors, currentDir, sitePath, childName);
+      }
+
+      if (info.isFile()) {
+        return readRegularEntry(walk, currentDir, sitePath, childName);
+      }
+
+      return Effect.succeed(NOTHING);
+    })
+  );
 
 const visit = (
   walk: Walk,
+  ancestors: readonly DirHandle[],
+  currentDir: DirHandle,
   child: Dirent,
-  directory: string,
   prefix: string
 ): Effect.Effect<Found, BundleError> => {
   const sitePath = `${prefix}${child.name}`;
-  const absolute = path.join(directory, child.name);
 
   if (isIgnoredName(child.name)) {
     return Effect.succeed(
@@ -260,46 +633,53 @@ const visit = (
   }
 
   if (child.isSymbolicLink()) {
-    return linkEntry(walk, sitePath, absolute);
+    return linkEntry(walk, ancestors, sitePath, child.name);
   }
 
   if (child.isDirectory()) {
-    // oxlint-disable-next-line typescript/no-use-before-define -- visit と walkDirectory は相互再帰
-    return walkDirectory(walk, absolute, `${sitePath}/`);
+    return visitDirectory(walk, ancestors, currentDir, sitePath, child.name);
   }
 
   if (child.isFile()) {
-    return fsCall(
-      `${sitePath} を読めません`,
-      async () => await lstat(absolute)
-    ).pipe(
-      Effect.flatMap((info) =>
-        found(walk, fileEntry(sitePath, absolute, info.size))
-      )
-    );
+    return readRegularEntry(walk, currentDir, sitePath, child.name);
   }
 
-  return Effect.succeed(NOTHING);
+  return visitUnknownEntry(walk, ancestors, currentDir, sitePath, child.name);
 };
+
+const walkEntries = (
+  walk: Walk,
+  ancestors: readonly DirHandle[],
+  currentDir: DirHandle,
+  children: readonly Dirent[],
+  prefix: string
+): Effect.Effect<Found, BundleError> =>
+  Effect.forEach(
+    children.toSorted((a, b) => (a.name < b.name ? -1 : 1)),
+    (child) => visit(walk, ancestors, currentDir, child, prefix)
+  ).pipe(Effect.map(merge));
 
 /** 1 つずつ順に走査する（同時に開くファイルを増やさず、上限を超えたらすぐ止まる）。 */
 const walkDirectory = (
   walk: Walk,
-  directory: string,
+  ancestors: readonly DirHandle[],
   prefix: string
-): Effect.Effect<Found, BundleError> =>
-  fsCall(
+): Effect.Effect<Found, BundleError> => {
+  const currentDir = ancestors.at(-1);
+
+  if (currentDir === undefined) {
+    return Effect.succeed(NOTHING);
+  }
+
+  return fsCall(
     `フォルダを読めません: ${prefix === "" ? "." : prefix}`,
-    async () => await readdir(directory, { withFileTypes: true })
+    async () => await readDirEntries(currentDir)
   ).pipe(
-    Effect.map((children) =>
-      children.toSorted((a, b) => (a.name < b.name ? -1 : 1))
-    ),
     Effect.flatMap((children) =>
-      Effect.forEach(children, (child) => visit(walk, child, directory, prefix))
-    ),
-    Effect.map(merge)
+      walkEntries(walk, ancestors, currentDir, children, prefix)
+    )
   );
+};
 
 /** プロジェクトのルート（リポジトリやパッケージ）らしいのに index.html が無い。 */
 const looksLikeProjectRoot = (names: ReadonlySet<string>): boolean =>
@@ -310,50 +690,85 @@ export interface CollectOptions {
   readonly allowProjectRoot: boolean;
 }
 
-/** フォルダの中身を集める。 */
-export const collectDirectory = (
+const openTargetRoot = (
+  directory: string
+): Effect.Effect<DirHandle, BundleError> =>
+  Effect.tryPromise({
+    catch: (error) => {
+      const code = error instanceof Error ? errnoOf(error) : null;
+
+      if (code === "ENOTDIR") {
+        return new BundleError({
+          message: `フォルダを指定してください: ${directory}`,
+        });
+      }
+
+      return new BundleError({
+        message:
+          code === "ENOENT"
+            ? `フォルダが見つかりません: ${directory}`
+            : `フォルダを読めません: ${directory}`,
+      });
+    },
+    try: async () => await openRootDir(directory),
+  });
+
+const collectFromRootDir = (
+  rootDir: DirHandle,
   directory: string,
   options: CollectOptions
 ): Effect.Effect<Bundle, BundleError> =>
   Effect.gen(function* collect() {
-    const root = yield* fsCall(
-      `フォルダが見つかりません: ${directory}`,
-      async () => await realpath(directory)
-    );
-
-    const info = yield* fsCall(
-      `フォルダを読めません: ${directory}`,
-      async () => await stat(root)
-    );
-
-    if (!info.isDirectory()) {
-      return yield* new BundleError({
-        message: `フォルダを指定してください: ${directory}`,
-      });
-    }
-
     const top = yield* fsCall(
       `フォルダを読めません: ${directory}`,
-      async () => await readdir(root)
+      async () => await readDirEntries(rootDir)
     );
 
-    if (!options.allowProjectRoot && looksLikeProjectRoot(new Set(top))) {
+    if (
+      !options.allowProjectRoot &&
+      looksLikeProjectRoot(new Set(top.map((entry) => entry.name)))
+    ) {
       return yield* new BundleError({
         message: `${directory} はプロジェクトのルートのようです（.git / package.json があり index.html がありません）。ソースや設定まで公開しないよう、サイトのファイルだけを入れたフォルダを指定してください（CLI ではそのまま送るなら --yes）`,
       });
     }
 
-    const walk: Walk = { count: yield* Ref.make(0), root };
-    const result = yield* walkDirectory(walk, root, "");
+    const walk: Walk = {
+      count: yield* Ref.make(0),
+      inputRoot: path.resolve(directory),
+      rootDir,
+      totalBytes: yield* Ref.make(0),
+    };
+
+    const result = yield* walkEntries(walk, [rootDir], rootDir, top, "");
 
     yield* validateEntries(result.entries);
 
     return {
       entries: result.entries,
       skipped: result.skipped,
-      totalBytes: result.entries.reduce((sum, entry) => sum + entry.size, 0),
+      totalBytes: result.entries.reduce(
+        (sum, entry) => sum + entry.blob.size,
+        0
+      ),
     };
   });
+
+/** フォルダの中身を集める。 */
+export const collectDirectory = (
+  directory: string,
+  options: CollectOptions
+): Effect.Effect<Bundle, BundleError> =>
+  Effect.acquireUseRelease(
+    openTargetRoot(directory),
+    (rootDir) => collectFromRootDir(rootDir, directory, options),
+    (rootDir) =>
+      Effect.promise(async () => {
+        await rootDir.close().catch(() => {
+          // close 時のエラーは無視する。
+        });
+      })
+  );
 
 /** 文字列で渡されたファイル群（MCP のツールから）。キーがサイト内の相対パス。 */
 export const collectInline = (
@@ -365,7 +780,7 @@ export const collectInline = (
         const blob = new Blob([content]);
 
         return {
-          load: Effect.succeed(blob),
+          blob,
           path: rawPath.replace(/^(?:\.\/|\/)+/u, ""),
           size: blob.size,
         };
@@ -377,21 +792,19 @@ export const collectInline = (
     return {
       entries,
       skipped: [],
-      totalBytes: entries.reduce((sum, entry) => sum + entry.size, 0),
+      totalBytes: entries.reduce((sum, entry) => sum + entry.blob.size, 0),
     };
   });
 
-/** 管理 API に送る multipart を組み立てる（ファイルの読み込みはここで行う）。 */
+/** 管理 API に送る multipart を組み立てる（ファイルの中身は収集時に固定済み）。 */
 export const toFormData = (
   bundle: Bundle
 ): Effect.Effect<FormData, BundleError> =>
-  Effect.gen(function* build() {
+  Effect.sync(() => {
     const form = new FormData();
 
     for (const entry of bundle.entries) {
-      const blob = yield* entry.load;
-
-      form.append(entry.path, blob, path.posix.basename(entry.path));
+      form.append(entry.path, entry.blob, path.posix.basename(entry.path));
     }
 
     return form;
