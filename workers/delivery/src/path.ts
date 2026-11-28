@@ -84,9 +84,9 @@ export type Route =
     }
   /** /rev/<n> → /rev/<n>/ のように、末尾スラッシュを補うリダイレクト。 */
   | { readonly kind: "redirect"; readonly location: string }
-  /** /_yoyou/login（ログインの入口。Access は掛けない。/_yoyou/auth へ送る）。 */
+  /** /_yoyou/login（ログインの入口。state を Cookie に置き、管理ホストの /auth/site へ送る）。 */
   | { readonly kind: "login" }
-  /** /_yoyou/auth（Access を掛けるパス。通過したら Cookie を発行して元のページへ戻る）。 */
+  /** /_yoyou/auth（管理ホストから認可コードを受け取り、検証・消費してセッション Cookie を発行する）。 */
   | { readonly kind: "auth" }
   /** /_yoyou/logout（このホストの Cookie を消して Access からもログアウトする）。 */
   | { readonly kind: "logout" }
@@ -170,9 +170,6 @@ export const LOGIN_PATH = `/${SYSTEM_DIRECTORY}/login`;
 /** 招待リンクの参加の経路（管理 API が発行する URL は <サイト>/_yoyou/join/<token>）。 */
 export const joinPath = (token: string): string =>
   `/${SYSTEM_DIRECTORY}/${JOIN_SEGMENT}/${token}`;
-
-/** Access のアプリケーションを掛けるパス（ログインの入口から state を付けて送る）。 */
-export const AUTH_PATH = `/${SYSTEM_DIRECTORY}/auth`;
 
 /**
  * ログイン後に戻る先。同じオリジンの URL だけを許し（オープンリダイレクト防止）、

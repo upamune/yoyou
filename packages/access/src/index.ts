@@ -18,10 +18,13 @@
  */
 import { Data, Effect, Option, Schema } from "effect";
 
-import { SESSION_COOKIE } from "./session.ts";
+import { isSiteSessionToken, SESSION_COOKIE } from "./session.ts";
 
 export {
   clearSessionCookie,
+  hashTokenHex,
+  isSiteSessionToken,
+  newSiteSessionToken,
   SESSION_COOKIE,
   sessionCookie,
 } from "./session.ts";
@@ -558,26 +561,58 @@ export const resolveViewer = (
   return cookie === undefined || cookie === header ? header : conflicting();
 };
 
-/**
- * リクエストの閲覧者のメールアドレス（小文字）。Access のヘッダと `__Host-` の Cookie の JWT を
- * すべて検証し、resolveViewer の規則で 1 人に定まるときだけ返す。
- */
-export const identifyViewer = (
-  request: Request,
-  config: AccessConfig,
+/** ホスト限定の不透明サイトセッショントークン（ys_…）からメールアドレスを解決する関数。 */
+export type ResolveSiteSession<E = never> = (
+  token: string
+) => Effect.Effect<string | null, E>;
+
+const resolveCookieToken = <E>(
+  token: string,
+  config: AccessConfig | null,
   keyStore: KeyStore,
-  nowSeconds: number
-): Effect.Effect<string | null> =>
+  nowSeconds: number,
+  resolveSiteSession?: ResolveSiteSession<E>
+): Effect.Effect<string | null, E> => {
+  if (isSiteSessionToken(token)) {
+    return resolveSiteSession === undefined
+      ? Effect.succeed(null)
+      : resolveSiteSession(token).pipe(
+          Effect.map((email) => (email === null ? null : normalizeEmail(email)))
+        );
+  }
+
+  return config === null
+    ? Effect.succeed(null)
+    : verifiedEmail(token, config, keyStore, nowSeconds);
+};
+
+/**
+ * リクエストの閲覧者のメールアドレス（小文字）。Access のヘッダと `__Host-` の Cookie（ホスト限定の
+ * 不透明セッション、または Access JWT）をすべて検証し、resolveViewer の規則で 1 人に定まるときだけ返す。
+ */
+export const identifyViewer = <E = never>(
+  request: Request,
+  config: AccessConfig | null,
+  keyStore: KeyStore,
+  nowSeconds: number,
+  resolveSiteSession?: ResolveSiteSession<E>
+): Effect.Effect<string | null, E> =>
   Effect.gen(function* identify() {
     const assertion = readAccessAssertion(request);
 
     const header =
-      assertion === null
+      assertion === null || config === null
         ? null
         : yield* verifiedEmail(assertion, config, keyStore, nowSeconds);
 
     const cookies = yield* Effect.forEach(readSessionTokens(request), (token) =>
-      verifiedEmail(token, config, keyStore, nowSeconds)
+      resolveCookieToken(
+        token,
+        config,
+        keyStore,
+        nowSeconds,
+        resolveSiteSession
+      )
     );
 
     return resolveViewer(

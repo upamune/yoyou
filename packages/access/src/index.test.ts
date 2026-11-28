@@ -3,9 +3,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   clearSessionCookie,
+  hashTokenHex,
   identifyLogin,
   identifyViewer,
+  isSiteSessionToken,
   makeKeyStore,
+  newSiteSessionToken,
   peekViewerEmail,
   readAccessConfig,
   readCookieValues,
@@ -245,6 +248,67 @@ describe(identifyViewer, () => {
     await expect(
       identify(`${SESSION_COOKIE}=${alice}`, "not-a-jwt")
     ).resolves.toBe("alice@example.test");
+  });
+
+  it("ホスト限定の不透明サイトセッション（ys_…）を resolveSiteSession で同定し、ヘッダとの食い違いを拒む", async () => {
+    const aliceSession = newSiteSessionToken();
+    const bobSession = newSiteSessionToken();
+
+    const sessions = new Map([
+      [aliceSession, "Alice@Example.test"],
+      [bobSession, "bob@example.test"],
+    ]);
+
+    const lookup = (token: string) =>
+      Effect.succeed(sessions.get(token) ?? null);
+
+    expect([
+      isSiteSessionToken(aliceSession),
+      isSiteSessionToken(alice),
+    ]).toStrictEqual([true, false]);
+    await expect(Effect.runPromise(hashTokenHex("abc"))).resolves.toMatch(
+      /^[0-9a-f]{64}$/u
+    );
+
+    const resolved = await Promise.all([
+      // 不透明セッションだけで同定（AccessConfig が null でも機能する）。
+      Effect.runPromise(
+        identifyViewer(
+          requestWith({ Cookie: `${SESSION_COOKIE}=${aliceSession}` }),
+          null,
+          keyStore,
+          NOW,
+          lookup
+        )
+      ),
+      // ヘッダの Access JWT と不透明セッションが別人なら同定しない。
+      Effect.runPromise(
+        identifyViewer(
+          requestWith({
+            "Cf-Access-Jwt-Assertion": bob,
+            Cookie: `${SESSION_COOKIE}=${aliceSession}`,
+          }),
+          testAccessConfig,
+          keyStore,
+          NOW,
+          lookup
+        )
+      ),
+      // 2 つの不透明セッションが別人なら同定しない。
+      Effect.runPromise(
+        identifyViewer(
+          requestWith({
+            Cookie: `${SESSION_COOKIE}=${aliceSession}; ${SESSION_COOKIE}=${bobSession}`,
+          }),
+          testAccessConfig,
+          keyStore,
+          NOW,
+          lookup
+        )
+      ),
+    ]);
+
+    expect(resolved).toStrictEqual(["alice@example.test", null, null]);
   });
 });
 

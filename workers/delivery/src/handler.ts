@@ -11,11 +11,11 @@
  */
 import {
   clearSessionCookie,
-  identifyLogin,
   identifyViewer,
   makeKeyStore,
   peekViewerEmail,
   readAccessConfig,
+  readSessionTokens,
   sessionCookie,
 } from "@yoyou/access";
 import type { AccessConfig, KeyStore } from "@yoyou/access";
@@ -42,14 +42,15 @@ import { join } from "./join.ts";
 import type { JoinError } from "./join.ts";
 import { parseSiteSubdomain } from "./lib.ts";
 import {
+  ADMIN_AUTH_PATH,
   clearLoginStateCookie,
-  clearTossedAccessCookies,
+  isAuthCode,
   loginStateCookie,
   matchesLoginState,
   newLoginState,
+  parseAuthOrigin,
 } from "./login.ts";
 import {
-  AUTH_PATH,
   decodePathPrefix,
   joinPath,
   LOGIN_PATH,
@@ -61,6 +62,11 @@ import {
 import type { Route } from "./path.ts";
 import { findInvitations, loadSite, storage } from "./repo.ts";
 import type { SiteRecord } from "./repo.ts";
+import {
+  consumeSiteAuthCode,
+  findSiteSession,
+  revokeSiteSessions,
+} from "./site-auth.ts";
 
 export interface Env {
   readonly BASE_DOMAIN: string;
@@ -70,6 +76,11 @@ export interface Env {
   readonly ACCESS_TEAM_DOMAIN?: string;
   /** Access アプリケーションの AUD タグ（カンマ区切りで複数可）。 */
   readonly ACCESS_AUD?: string;
+  /**
+   * サイトログインを受け取る管理ホストのオリジン（任意。省略時は Access 設定時に https://admin.<BASE_DOMAIN>）。
+   * ユーザーサイトと別の登録可能ドメインへ管理ホストを置いたときに指定する。
+   */
+  readonly AUTH_ORIGIN?: string;
 }
 
 interface RequestContext {
@@ -78,6 +89,8 @@ interface RequestContext {
   readonly env: Env;
   readonly site: string;
   readonly access: AccessConfig | null;
+  /** サイトログインに使う管理ホストのオリジン。未設定（ログイン無効）なら null。 */
+  readonly authOrigin: string | null;
   readonly keyStore: KeyStore;
   readonly nowSeconds: number;
   /** public の中身のエッジキャッシュ（edge-cache.ts）。使えない環境では null。 */
@@ -103,12 +116,12 @@ const NO_STORE_HEADERS = { ...COMMON_HEADERS, "cache-control": "no-store" };
 const NOT_FOUND_TITLE = "404 Not Found";
 
 /**
- * 404 の本文。Access が設定されていれば、サイトの有無や閲覧者にかかわらず
+ * 404 の本文。ログインが有効なら、サイトの有無や閲覧者にかかわらず
  * 常にログインへの導線を付ける（出し分けると存在が漏れるため）。
  */
-const notFound = (access: AccessConfig | null, url: URL | null): Response => {
+const notFound = (loginEnabled: boolean, url: URL | null): Response => {
   const login =
-    access === null || url === null
+    !loginEnabled || url === null
       ? ""
       : `<p><a href="${LOGIN_PATH}?next=${encodeURIComponent(`${url.pathname}${url.search}`)}">ログインして開く</a></p>`;
 
@@ -130,6 +143,14 @@ const redirect = (location: string, status: 301 | 302): Response =>
     status,
   });
 
+const noReferrerRedirect = (location: string): Response => {
+  const response = redirect(location, 302);
+
+  response.headers.set("referrer-policy", "no-referrer");
+
+  return response;
+};
+
 const plain = (
   status: number,
   body: string,
@@ -141,12 +162,24 @@ const plain = (
   });
 
 /**
- * 閲覧者のメールアドレス（小文字）。JWT が無い・検証に失敗した・Access 未設定なら null。
+ * 閲覧者のメールアドレス（小文字）。ログイン未設定・セッション無し・検証失敗なら null。
  */
-const viewerEmail = (ctx: RequestContext): Effect.Effect<string | null> =>
-  ctx.access === null
+const viewerEmail = (ctx: RequestContext) =>
+  ctx.authOrigin === null
     ? Effect.succeed(null)
-    : identifyViewer(ctx.request, ctx.access, ctx.keyStore, ctx.nowSeconds);
+    : identifyViewer(
+        ctx.request,
+        ctx.access,
+        ctx.keyStore,
+        ctx.nowSeconds,
+        (token) =>
+          findSiteSession(
+            ctx.env.DB,
+            ctx.url.hostname.toLowerCase(),
+            new Date(ctx.nowSeconds * 1000).toISOString(),
+            token
+          )
+      );
 
 /**
  * パス規則（とパス単位の招待）を、書かれたままの形とデコードした形の両方で当てる。アドレスバーから
@@ -344,7 +377,7 @@ const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
     );
 
     if (object === null) {
-      return notFound(ctx.access, ctx.url);
+      return notFound(ctx.authOrigin !== null, ctx.url);
     }
 
     const headers = contentHeaders(ctx, target);
@@ -381,7 +414,7 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
     const revision = record === null ? null : targetRevision(record, preview);
 
     if (record === null || revision === null) {
-      return notFound(ctx.access, ctx.url);
+      return notFound(ctx.authOrigin !== null, ctx.url);
     }
 
     const filePath = resolveFilePath(route.path);
@@ -396,7 +429,7 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
       preview === null ? visibility : previewVisibility(visibility);
 
     if (!(yield* canView(ctx, record, effective, filePath))) {
-      return notFound(ctx.access, ctx.url);
+      return notFound(ctx.authOrigin !== null, ctx.url);
     }
 
     return yield* serveObject(ctx, {
@@ -424,67 +457,80 @@ const nextUrl = (ctx: RequestContext): string =>
 
 /** ログインをやり直す導線を付けた 404（next は保つ）。 */
 const restartLogin = (ctx: RequestContext): Response =>
-  notFound(ctx.access, new URL(nextUrl(ctx)));
+  notFound(ctx.authOrigin !== null, new URL(nextUrl(ctx)));
 
 /**
  * /_yoyou/login: ログインの入口（Access は掛けない。404 のリンクや Identity の loginUrl はここを指す）。
- * 使い捨ての state を `__Host-` の Cookie に置き、別サイトが押し込んだ CF_Authorization を消して、
- * Access を掛けた /_yoyou/auth へ送る（login.ts）。
+ * 使い捨ての state を `__Host-` の Cookie に置き、ユーザーサイトが存在しない管理ホストの
+ * 認証エンドポイント（/auth/site）へ対象サイトホスト・state・next を渡して送る（login.ts）。
  */
-const login = (ctx: RequestContext) =>
-  ctx.access === null
-    ? Effect.succeed(notFound(null, null))
-    : Effect.sync(() => {
-        const state = newLoginState();
-        const target = new URL(AUTH_PATH, ctx.url.origin);
+const login = (ctx: RequestContext) => {
+  const { authOrigin } = ctx;
 
-        target.searchParams.set(
-          "next",
-          ctx.url.searchParams.get("next") ?? "/"
-        );
-        target.searchParams.set("state", state);
+  if (authOrigin === null) {
+    return Effect.succeed(notFound(false, null));
+  }
 
-        return withCookies(redirect(target.href, 302), [
-          loginStateCookie(state),
-          ...clearTossedAccessCookies(ctx.env.BASE_DOMAIN),
-        ]);
-      });
+  return Effect.sync(() => {
+    const state = newLoginState();
+    const next = new URL(nextUrl(ctx));
+    const target = new URL(ADMIN_AUTH_PATH, authOrigin);
+
+    target.searchParams.set("host", ctx.url.hostname.toLowerCase());
+    target.searchParams.set("next", `${next.pathname}${next.search}`);
+    target.searchParams.set("state", state);
+
+    return withCookies(noReferrerRedirect(target.href), [
+      loginStateCookie(state),
+    ]);
+  });
+};
 
 /**
- * /_yoyou/auth: Access のアプリケーションをこのパスに掛けておくと、未ログインなら Access が
- * ログインさせ、通過したリクエストに Cf-Access-Jwt-Assertion ヘッダを付ける。state が入口で
- * 置いた Cookie と一致するときだけ、その JWT をこのホスト専用の `__Host-` Cookie に載せ替えて
- * next へ戻す。以後はその Cookie で他のパス（と同じホストのプラットフォーム API）でも閲覧者を同定する。
- * 閲覧者の Cookie は見ない（別サイトから押し込める Cookie を、このホストの Cookie に昇格させない）。
+ * /_yoyou/auth: 管理ホストから返された短命・単回使用の認可コードを受け取るコールバック。
+ * サイトホスト上で Access アサーションを直接セッション化はしない。
+ * state が入口で置いた `__Host-` Cookie と一致し、D1 上で認可コードを（対象ホスト・state・未消費・
+ * 有効期限の条件付きで）原子的に消費できたときだけ、このホスト専用の不透明セッション（__Host-yoyou-access）を
+ * 発行して next へ戻す。
  */
 const auth = (ctx: RequestContext) => {
-  if (
-    ctx.access === null ||
-    !matchesLoginState(ctx.request, ctx.url.searchParams.get("state"))
-  ) {
+  if (ctx.authOrigin === null) {
+    return Effect.succeed(notFound(false, null));
+  }
+
+  if (ctx.request.method !== "GET") {
+    return Effect.succeed(plain(405, "Method Not Allowed", { allow: "GET" }));
+  }
+
+  const code = ctx.url.searchParams.get("code");
+  const state = ctx.url.searchParams.get("state");
+
+  if (!isAuthCode(code) || !matchesLoginState(ctx.request, state)) {
     return Effect.succeed(restartLogin(ctx));
   }
 
-  return identifyLogin(
-    ctx.request,
-    ctx.access,
-    ctx.keyStore,
-    ctx.nowSeconds
-  ).pipe(
-    Effect.map((verified) => {
-      if (verified === null) {
+  return consumeSiteAuthCode({
+    code,
+    db: ctx.env.DB,
+    host: ctx.url.hostname.toLowerCase(),
+    now: new Date(ctx.nowSeconds * 1000).toISOString(),
+    state,
+  }).pipe(
+    Effect.map((consumed) => {
+      if (consumed === null) {
         return restartLogin(ctx);
       }
 
-      const lifetime = verified.expiresAt - ctx.nowSeconds;
+      const lifetime =
+        Math.floor(Date.parse(consumed.sessionExpiresAt) / 1000) -
+        ctx.nowSeconds;
 
-      // 時計のずれの許容内で期限を過ぎた JWT は検証を通るが、Cookie にしてもすぐ消える。
-      if (lifetime <= 0) {
+      if (!Number.isFinite(lifetime) || lifetime <= 0) {
         return restartLogin(ctx);
       }
 
-      return withCookies(redirect(nextUrl(ctx), 302), [
-        sessionCookie(verified.token, lifetime),
+      return withCookies(noReferrerRedirect(nextUrl(ctx)), [
+        sessionCookie(consumed.sessionToken, lifetime),
         clearLoginStateCookie(),
       ]);
     })
@@ -499,8 +545,8 @@ const isFirstParty = (request: Request): boolean => {
 };
 
 /**
- * /_yoyou/logout: このホストの Cookie を消し、Access のログアウト（Access のセッションと
- * このホストの CF_Authorization を消す）へ送る。Access が未設定ならサイトのトップへ。
+ * /_yoyou/logout: このホストのセッションを D1 から失効して Cookie を消し、管理ホストの
+ * Access ログアウト（/cdn-cgi/access/logout）へ送る。ログイン未設定ならサイトのトップへ。
  * 別サイトの `<img>` などから閲覧者をログアウトさせられないよう、Sec-Fetch-Site が
  * same-origin / none 以外なら 403。
  */
@@ -510,12 +556,18 @@ const logout = (ctx: RequestContext) => {
   }
 
   const location =
-    ctx.access === null
+    ctx.authOrigin === null
       ? `${ctx.url.origin}/`
-      : `${ctx.url.origin}/cdn-cgi/access/logout`;
+      : `${ctx.authOrigin}/cdn-cgi/access/logout`;
 
-  return Effect.succeed(
-    withCookies(redirect(location, 302), [clearSessionCookie()])
+  return revokeSiteSessions(
+    ctx.env.DB,
+    ctx.url.hostname.toLowerCase(),
+    readSessionTokens(ctx.request)
+  ).pipe(
+    Effect.map(() =>
+      withCookies(redirect(location, 302), [clearSessionCookie()])
+    )
   );
 };
 
@@ -601,7 +653,7 @@ const isTopLevelNavigation = (request: Request): boolean => {
  */
 const joinLink = (ctx: RequestContext, token: string) =>
   Effect.gen(function* run() {
-    if (ctx.access === null) {
+    if (ctx.authOrigin === null) {
       return joinError("unavailable");
     }
 
@@ -692,6 +744,13 @@ interface HandleInput {
   readonly defer: (task: Effect.Effect<void>) => void;
 }
 
+const resolveAuthOrigin = (
+  env: Env,
+  access: AccessConfig | null
+): string | null =>
+  parseAuthOrigin(env.AUTH_ORIGIN, env.BASE_DOMAIN) ??
+  (access === null ? null : `https://admin.${env.BASE_DOMAIN.toLowerCase()}`);
+
 const handle = ({
   cache,
   defer,
@@ -701,6 +760,7 @@ const handle = ({
   request,
 }: HandleInput): Effect.Effect<Response> => {
   const access = readAccessConfig(env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD);
+  const authOrigin = resolveAuthOrigin(env, access);
 
   if (request.method !== "GET" && request.method !== "HEAD") {
     return Effect.succeed(
@@ -713,11 +773,14 @@ const handle = ({
   const route = parseRoute(url.pathname);
 
   if (site === null || route === null) {
-    return Effect.succeed(notFound(access, site === null ? null : url));
+    return Effect.succeed(
+      notFound(authOrigin !== null, site === null ? null : url)
+    );
   }
 
   const ctx: RequestContext = {
     access,
+    authOrigin,
     cache,
     defer,
     env,

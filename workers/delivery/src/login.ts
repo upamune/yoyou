@@ -1,27 +1,30 @@
 /**
- * ログインの流れで配信 Worker が扱う Cookie（ログイン CSRF 対策）。
- * 閲覧者の JWT を載せる Cookie そのものは packages/access（API Worker と共有）。
+ * ログインの流れで配信 Worker が扱う Cookie と認可パラメータ（ログイン CSRF・すり替え対策）。
+ * 閲覧者のセッションを載せる Cookie そのものは packages/access（API Worker と共有）。
  *
- * 1. /_yoyou/login（Access は掛けない）: 使い捨ての state を `__Host-` の Cookie に置き、
- *    別サイトが親ドメインに押し込んだ CF_Authorization を消してから /_yoyou/auth?state= へ送る
- * 2. /_yoyou/auth（Access を掛ける）: state が Cookie と一致するときだけ、Access が付けたヘッダの
- *    JWT を閲覧者の Cookie に載せ替える
- *
- * 別サイトが閲覧者を /_yoyou/auth へ直接送っても、state の Cookie はそのホストでしか置けないので通らない。
+ * 1. /_yoyou/login（サイトホスト、Access は掛けない）: 使い捨ての state を `__Host-` の Cookie に置き、
+ *    管理ホスト（admin.<BASE_DOMAIN> または AUTH_ORIGIN）の /auth/site へ送る
+ * 2. 管理ホストの /auth/site（ADMIN_ACCESS_AUD の Access で保護）: Access アサーションからメールを確定し、
+ *    対象サイトホスト・state・メールに結び付けた短命・単回使用の認可コードを D1 に保存して /_yoyou/auth へ戻す
+ * 3. /_yoyou/auth（サイトホスト、Access は掛けない）: state の Cookie を照合し、認可コードを D1 で
+ *    原子的に消費して初めてホスト限定の不透明セッション（__Host-yoyou-access）を発行する
  */
 import { readCookieValues } from "@yoyou/access";
 
-import { AUTH_PATH } from "./path.ts";
+import { parseSiteSubdomain } from "./lib.ts";
 
 export const LOGIN_STATE_COOKIE = "__Host-yoyou-login";
 
-/** ログインを始めてから Access のメール認証を終えるまでの猶予。 */
+/** 管理ホスト側の認証エンドポイント。 */
+export const ADMIN_AUTH_PATH = "/auth/site";
+
+/** ログインを始めてから管理ホストの認証を終えるまでの猶予。 */
 const LOGIN_STATE_TTL_SECONDS = 10 * 60;
 
 const STATE_BYTES = 32;
 
-/** 32 バイトを base64url（パディングなし）にした長さ。 */
-const STATE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+/** 32 バイトを base64url（パディングなし）にした長さ（state と認可コードで共通）。 */
+const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 const STATE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Lax";
 
@@ -40,11 +43,15 @@ export const loginStateCookie = (state: string): string =>
 export const clearLoginStateCookie = (): string =>
   `${LOGIN_STATE_COOKIE}=; Max-Age=0; ${STATE_ATTRIBUTES}`;
 
+/** クエリの認可コードが発行形式（43 文字の base64url）か。 */
+export const isAuthCode = (code: string | null): code is string =>
+  code !== null && SECRET_PATTERN.test(code);
+
 /** クエリの state が、このブラウザに入口で置いたもの（1 つだけ）と一致するか。 */
 export const matchesLoginState = (
   request: Request,
   state: string | null
-): boolean => {
+): state is string => {
   const issued = readCookieValues(
     request.headers.get("Cookie"),
     LOGIN_STATE_COOKIE
@@ -52,23 +59,42 @@ export const matchesLoginState = (
 
   return (
     state !== null &&
-    STATE_PATTERN.test(state) &&
+    SECRET_PATTERN.test(state) &&
     issued.length === 1 &&
     issued[0] === state
   );
 };
 
+const isBareHttpsOrigin = (url: URL): boolean =>
+  url.protocol === "https:" &&
+  url.pathname === "/" &&
+  url.search === "" &&
+  url.hash === "" &&
+  url.username === "" &&
+  url.password === "";
+
 /**
- * 別サイトの JS が親ドメイン（Domain=<BASE_DOMAIN>）に押し込める CF_Authorization のうち、
- * /_yoyou/auth に届くパスのもの。Access はそのパスでこの Cookie を自分で受け付けるので、
- * 送る前に消す。Partitioned の Cookie は別物として扱われるので、そちらも消す。
- * Access 自身の Cookie はホスト限定なので、これでは消えない。
+ * 環境変数 AUTH_ORIGIN を検証してオリジン（https://...）に正規化する。
+ * ユーザーサイトのサブドメインや https 以外、パス・クエリ付きは拒否して null を返す。
  */
-const TOSSABLE_COOKIE_PATHS = ["/", "/_yoyou", "/_yoyou/", AUTH_PATH];
+export const parseAuthOrigin = (
+  raw: string | undefined,
+  baseDomain: string
+): string | null => {
+  const trimmed = raw?.trim() ?? "";
 
-export const clearTossedAccessCookies = (baseDomain: string): string[] =>
-  TOSSABLE_COOKIE_PATHS.flatMap((path) => {
-    const cookie = `CF_Authorization=; Domain=${baseDomain}; Path=${path}; Max-Age=0; Secure`;
+  if (trimmed === "") {
+    return null;
+  }
 
-    return [cookie, `${cookie}; SameSite=None; Partitioned`];
-  });
+  try {
+    const url = new URL(trimmed);
+
+    return isBareHttpsOrigin(url) &&
+      parseSiteSubdomain(url.hostname, baseDomain) === null
+      ? url.origin
+      : null;
+  } catch {
+    return null;
+  }
+};

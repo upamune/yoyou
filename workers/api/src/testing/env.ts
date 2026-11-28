@@ -34,6 +34,8 @@ const TABLES = [
   "db_documents",
   "db_subscriptions",
   "site_files",
+  "site_auth_codes",
+  "site_sessions",
   "profiles",
   "audit_log",
   "site_invite_links",

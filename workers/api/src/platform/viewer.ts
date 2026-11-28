@@ -7,7 +7,7 @@
  * - 閲覧者: 配信 Worker と同じ Cloudflare Access の JWT（ヘッダか、配信 Worker が発行する __Host- の Cookie）
  * - 可否: サイトの公開範囲で「読める」を決め、読める人のうち同定できた人が書ける
  */
-import { identifyViewer, readAccessConfig } from "@yoyou/access";
+import { hashTokenHex, identifyViewer, readAccessConfig } from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
 import { Effect, Option, Schema } from "effect";
 import { flow } from "effect/Function";
@@ -195,16 +195,54 @@ export interface ResolveInput {
   readonly nowSeconds: number;
 }
 
+const findSiteSession = (
+  db: D1Database,
+  host: string,
+  now: string,
+  token: string
+) =>
+  hashTokenHex(token).pipe(
+    Effect.flatMap((tokenHash) =>
+      d1(
+        "siteSessions.find",
+        async () =>
+          await db
+            .prepare(
+              `SELECT email FROM site_sessions
+                WHERE token_hash = ?1 AND host = ?2 AND expires_at > ?3`
+            )
+            .bind(tokenHash, host, now)
+            .first<{ email: string }>()
+      )
+    ),
+    Effect.map((row) => row?.email ?? null)
+  );
+
 /** 閲覧者のメールアドレス。Access が未設定なら誰も同定しない（public だけが読める）。 */
-const viewerEmail = (input: ResolveInput) => {
-  const config = readAccessConfig(
+const viewerEmail = (input: ResolveInput, host: string) => {
+  const siteConfig = readAccessConfig(
     input.env.ACCESS_TEAM_DOMAIN,
     input.env.ACCESS_AUD
   );
 
-  return config === null
-    ? Effect.succeed(null)
-    : identifyViewer(input.request, config, input.keyStore, input.nowSeconds);
+  const adminConfig = readAccessConfig(
+    input.env.ACCESS_TEAM_DOMAIN,
+    input.env.ADMIN_ACCESS_AUD
+  );
+
+  if (siteConfig === null && adminConfig === null) {
+    return Effect.succeed(null);
+  }
+
+  const now = new Date(input.nowSeconds * 1000).toISOString();
+
+  return identifyViewer(
+    input.request,
+    siteConfig,
+    input.keyStore,
+    input.nowSeconds,
+    (token) => findSiteSession(input.env.DB, host, now, token)
+  );
 };
 
 /**
@@ -215,13 +253,14 @@ const viewerEmail = (input: ResolveInput) => {
 export const resolveAccess = (input: ResolveInput) =>
   Effect.gen(function* resolve() {
     const url = new URL(input.request.url);
-    const name = siteFromHost(url.hostname, input.env.BASE_DOMAIN);
+    const host = url.hostname.toLowerCase();
+    const name = siteFromHost(host, input.env.BASE_DOMAIN);
 
     if (name === null) {
       return yield* siteNotFound();
     }
 
-    const email = yield* viewerEmail(input);
+    const email = yield* viewerEmail(input, host);
     const { invited, site } = yield* loadSiteAccess(input.env.DB, name, email);
 
     // 削除中のサイトは無いものとして扱う（削除が掃除している最中に書かせない）。

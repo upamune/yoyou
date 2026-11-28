@@ -46,6 +46,7 @@ import type { Fetcher } from "./platform/ollama.ts";
 import { createPlatformApp, PLATFORM_BASE } from "./platform/routes.ts";
 import { listAudit } from "./repo.ts";
 import { exchangeSession, revokeSession } from "./session.ts";
+import { issueSiteAuthCode, IssueSiteAuthCodeBody } from "./site-auth.ts";
 import {
   createSite,
   deleteInvitation,
@@ -397,8 +398,9 @@ export interface AppOptions {
   readonly upstreamFetch?: Fetcher;
 }
 
-/** Bearer を求めない /v1 の経路（管理セッションの交換。Access の JWT で認証する）。 */
+/** Bearer を求めない /v1 の経路（Access の JWT で認証する管理セッション交換とサイトログイン認可コード発行）。 */
 const SESSION_PATH = "/v1/session";
+const AUTH_CODES_PATH = "/v1/auth/codes";
 
 export const createApp = (options: AppOptions = {}) => {
   const app = new Hono<Env>();
@@ -430,6 +432,33 @@ export const createApp = (options: AppOptions = {}) => {
           request: c.req.raw,
         }),
         201
+      )
+  );
+
+  // サイトログインの認可コード発行: 管理ホスト（/auth/site）が管理用 Access アサーションを渡し、
+  // 対象サイトホスト・state・メールに結び付いた短命・単回使用のコードを得る（site-auth.ts）。
+  app.post(
+    AUTH_CODES_PATH,
+    async (c) =>
+      await respondRaw(
+        c,
+        readBody(c, IssueSiteAuthCodeBody).pipe(
+          Effect.flatMap((body) =>
+            issueSiteAuthCode({
+              body,
+              env: c.env,
+              keyStore,
+              now: new Date().toISOString(),
+              request: c.req.raw,
+            })
+          ),
+          Effect.map((result) =>
+            Response.json(result, {
+              headers: { "cache-control": "no-store" },
+              status: 201,
+            })
+          )
+        )
       )
   );
 

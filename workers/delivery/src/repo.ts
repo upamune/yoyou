@@ -1,7 +1,7 @@
 /**
  * 配信に必要な D1 の読み取り（スキーマは workers/api/migrations）。
- * 配信 Worker は D1 を読むだけで、書き込みは管理 API に限る。
- * 例外は招待リンクの参加（join.ts。使用回数を進めて招待を加える 1 つの batch）だけ。
+ * 配信 Worker は通常の配信では D1 を読むだけで、書き込みは招待リンクの参加（join.ts）と
+ * サイトログインの認可コード消費・セッション失効（site-auth.ts）に限る。
  */
 import { Data, Effect, Schema } from "effect";
 import { flow } from "effect/Function";

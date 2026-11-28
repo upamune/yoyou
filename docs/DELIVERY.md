@@ -10,8 +10,8 @@ D1 の公開範囲と招待で閲覧を判定してから R2 のファイルを�
 | `/<path>` | 現行リビジョン（D1 の `sites.current_revision`）のファイル。末尾 `/` は `index.html` |
 | `/rev/<n>/<path>` | リビジョン `n` のプレビュー。`ready` のリビジョンだけ（`uploading` / `failed` は 404） |
 | `/rev/<n>` | `/rev/<n>/` へ 301（クエリは保つ） |
-| `/_yoyou/login?next=<path>` | ログインの入口（後述。Access は掛けない） |
-| `/_yoyou/auth?next=<path>&state=<state>` | Access を掛けるパス。入口から送られてくる（後述） |
+| `/_yoyou/login?next=<path>` | ログインの入口（後述。Access は掛けず、管理ホストの `/auth/site` へ送る） |
+| `/_yoyou/auth?code=<code>&state=<state>&next=<path>` | 管理ホストから単回使用の認可コードを受け取り、セッションを発行するコールバック（後述） |
 | `/_yoyou/logout` | ログアウト（後述） |
 | `/_yoyou/join/<token>` | 招待リンクの参加（後述「招待リンクの参加」）。GET だけ（HEAD は 405） |
 | `/_yoyou/client.js` | 同梱クライアント（[PLATFORM.md](PLATFORM.md) の「同梱クライアント」）。どのサイトでも同じ中身で、D1 を引かずに返す（`ETag` / `Cache-Control: public, max-age=300`、`If-None-Match` が一致すれば 304） |
@@ -80,108 +80,114 @@ public の現行の中身（R2 のオブジェクト）は、Cache API（デー�
 
 ## 閲覧者の同定（Cloudflare Access）
 
-閲覧者は Cloudflare Access の JWT で同定する。実装は配信 Worker と API Worker で共有する `packages/access`。
+閲覧者は Cloudflare Access の認証結果から発行するホスト限定セッション（`__Host-yoyou-access` Cookie）、または
+ホスト全体を Access の後ろに置く構成での `Cf-Access-Jwt-Assertion` ヘッダで同定する。
+実装は配信 Worker と API Worker で共有する `packages/access`。
 
-- **`Cf-Access-Jwt-Assertion` ヘッダを優先する。** Access のアプリを通ったリクエストに Access が付けるもので、
-  あれば先に検証し、通ればその身元を使う
+- **`Cf-Access-Jwt-Assertion` ヘッダを優先する。** ホスト全体を Access で守る構成など、Access のアプリを
+  通ったリクエストに Access が付けるヘッダがあれば先に検証し、通ればその身元を使う
 - ヘッダが無い（空も含む）・検証に通らないなら、ログイン導線で配信 Worker が発行した
-  **`__Host-yoyou-access` Cookie** を同じ検証にかける
+  **`__Host-yoyou-access` Cookie** を検証する（管理ホスト経由のログインが発行するホスト限定の不透明
+  セッション `ys_…` を D1 の `site_sessions` で対象ホスト・有効期限付きで照合する。Access JWT が
+  入っている場合は署名とクレームを検証する）
 - ヘッダと Cookie がどちらも通って**別人を指すときは同定しない**（未ログイン扱い。理由は下記「ヘッダの経路と Cookie の経路」）
 - Access 自身の `CF_Authorization` Cookie は**使わない**（下記「ログイン CSRF」）
 - 同名の Cookie が複数あればすべて（4 つまで。超えたら 1 つも使わない）検証し、通ったものが
-  1 人に定まるときだけ同定する（別人の JWT が混ざっていたら、ヘッダがあっても未ログイン扱い）
-- 署名（RS256。公開鍵はチームの `/cdn-cgi/access/certs` から取り、10 分キャッシュ）、
+  1 人に定まるときだけ同定する（別人のセッションや JWT が混ざっていたら、ヘッダがあっても未ログイン扱い）
+- Access JWT の検証では、署名（RS256。公開鍵はチームの `/cdn-cgi/access/certs` から取り、10 分キャッシュ）、
   発行者（`https://<チームドメイン>`）、AUD、有効期限（60 秒のずれまで許容）を確かめる
 - 未知の kid（鍵のローテーション直後）なら公開鍵を取り直す（30 秒に 1 回まで）。取得に失敗したら
   5 秒空けて再試行し、その間は手持ちの鍵で検証を続ける
 - メールアドレスを持たない JWT（サービストークン）は閲覧者として扱わない
 - 検証に失敗したら未ログインと同じ扱い（public 以外は 404）
 
-### ログイン CSRF と `__Host-` Cookie
+### ログイン CSRF と管理ホスト経由の認可コード発行
 
 全サイトが同じ親ドメインの下にあるため、あるサイトの JS は `Domain=<BASE_DOMAIN>` を付けて
-別のサイトにも届く Cookie を置ける（cookie tossing）。Access の `CF_Authorization` を信じると、
-悪意のあるサイトが自分の（正規に発行された）JWT を押し込むだけで、閲覧者を押し込んだ側の身元で
-ログインさせられる。閲覧者は自分のつもりで DB やファイルに書き込み、それが相手の名前で残る（ログイン CSRF）。
-Access のアプリは全サイトで 1 つ（AUD も 1 つ）なので、どのサイトで得た JWT も全サイトで通る。
+別のサイトにも届く Cookie を置ける（cookie tossing）。サイトホスト上のパスを Access で保護して
+`CF_Authorization` を受け取ると、入口で親ドメイン Cookie を消しても、悪意のある兄弟サイトが
+リダイレクトの直後に攻撃者の `Domain=<BASE_DOMAIN>` Cookie を再設置でき、サイト側コールバックが
+攻撃者の Access アサーションをそのまま `__Host-yoyou-access` に昇格させてしまう（ログイン CSRF /
+身元すり替え）。`next` が招待リンクだった場合は攻撃者のメールアドレスに招待が付与されうる。
 
-そこで次のようにする。
+そこで Access 認証の受け取りをサイトホストから切り離し、**ユーザーサイトが存在しない管理ホスト**
+（既定は `admin.<BASE_DOMAIN>`。別の登録可能ドメインへ置く場合は配信 Worker の `AUTH_ORIGIN` で指定）へ移す。
 
-- **閲覧者の Cookie は `__Host-yoyou-access`。** ログインの最後に、Access が付けたヘッダの JWT を
-  この Cookie に載せ替え、以後はこの Cookie だけを見る。`__Host-` で始まる Cookie は Secure・`Path=/`・
-  Domain 属性なしのときしかブラウザが受け付けないので、別のホストからは置けない。属性は
-  `Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=<JWT の残り秒数>`
+- **サイトホスト上で Access アサーションを直接セッション化しない。** `/_yoyou/auth` は
+  `Cf-Access-Jwt-Assertion` を受け取ってもセッションを発行しない（旧来の直接昇格経路は廃止）
+- **管理用 Access アプリ（`ADMIN_ACCESS_AUD`）で身元を確定する。** 管理ホストの `GET /auth/site`
+  （`apps/admin`）が管理用 Access の `Cf-Access-Jwt-Assertion` だけをサービスバインディング経由で
+  API Worker の `POST /v1/auth/codes` に渡す。API Worker は `ADMIN_ACCESS_AUD`（`ACCESS_AUD` と重複
+  しないこと）で署名を検証し、対象サイトホスト（予約名を除く有効な `<site>.<BASE_DOMAIN>` のみ）・
+  `state`・メールアドレスに結び付けた**短命（60 秒、最大でも JWT の期限まで）・単回使用の認可コード**を
+  D1（`site_auth_codes`）に保存する
+- **サイト側コールバックで原子的に消費してホスト限定セッションを発行する。** `/_yoyou/auth`（GET のみ）は
+  入口で置いた `__Host-yoyou-login` Cookie とクエリの `state` が一致することを確かめ、D1 の 1 つの batch
+  （トランザクション）で `code_hash`・`host`・`state_hash`・未消費・有効期限を条件に認可コードを消費し、
+  同時にそのホスト限定の不透明セッション（`ys_…`、ハッシュを D1 の `site_sessions` に保存）を発行して
+  `__Host-yoyou-access` Cookie（`Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=<Access セッションの残り秒数>`）を返す。
+  `state` が結び付かないコード・再利用コード・別ホスト宛コード・期限切れコードはいずれも拒否する
+- **セッションはホストに束縛され、ログアウトで即時に失効する。** 配信 Worker とプラットフォーム API は
+  `site_sessions` を `token_hash`・リクエストの `host`・`expires_at` で照合するため、別サイトへ持ち回せない。
+  `/_yoyou/logout` は D1 の該当セッションを削除して Cookie を消し、管理ホストの `/cdn-cgi/access/logout` へ送る
 - **Cookie の名前は厳密に比べる。** 区切りの空白は ASCII の SP / HTAB だけを落とす。`\u2000__Host-…` のように
   Unicode の空白を前に付けた名前（ブラウザの `__Host-` の検査をすり抜ける）を `__Host-…` と読まない
-- **ログインは state で入口と結び付ける。** 入口 `/_yoyou/login`（Access は掛けない）が使い捨ての state を
-  `__Host-yoyou-login` Cookie（10 分）に置き、Access を掛けた `/_yoyou/auth?state=…` へ送る。
-  `/_yoyou/auth` は state が Cookie と一致するときだけ閲覧者の Cookie を発行する。別サイトが閲覧者を
-  `/_yoyou/auth` へ直接送り込んでも（Access が押し込まれた `CF_Authorization` を受け付けたとしても）通らない
-- **入口で押し込まれた `CF_Authorization` を消す。** `/_yoyou/auth` に届くもの（`Domain=<BASE_DOMAIN>` で
-  `Path` が `/`・`/_yoyou`・`/_yoyou/`・`/_yoyou/auth`。それぞれ Partitioned の有無の 2 通り）を、
-  Access に届く前に入口の応答で消す。Access 自身の Cookie はホスト限定なので消えない
-- **`/_yoyou/auth` は Cookie を見ない。** Access が付けたヘッダだけで判定する（押し込まれた Cookie を
-  このホストの Cookie に昇格させない）。時計のずれの許容内で期限を過ぎた JWT は Cookie にせず、やり直させる
 
 ### ヘッダの経路と Cookie の経路
 
 **ヘッダは別サイトから押し込めない。** ブラウザで動く別オリジンのページが `Cf-Access-Jwt-Assertion` のような
 独自のヘッダを付けて送るには CORS のプリフライトが要り、配信 Worker（`OPTIONS` は 405）もプラットフォーム API も
-許可を返さない。`<img>`・フォーム・ページの遷移ではヘッダを付けられない。Cookie の押し込み（cookie tossing）の
-ように「別サイトから、閲覧者のリクエストに他人の身元を載せる」手口は、ヘッダそのものには効かない
-（ヘッダを自分で付けられるブラウザ以外のクライアントは、その人自身の JWT を送るだけ）。
+許可を返さない。`<img>`・フォーム・ページの遷移ではヘッダを付けられない。
 
-**ただし、ヘッダは Access が自分の `CF_Authorization` Cookie から作る。** Access を掛けたパスでは、別サイトから
-`Domain=<BASE_DOMAIN>` の `CF_Authorization` が押し込まれ、Access がそれを受け付ければ、Access が付けるヘッダも
-押し込まれた身元になる。下の「残る弱点」の窓はまさにこの経路（`/_yoyou/auth` で Access が押し込まれた
-Cookie からヘッダを作る）で、ヘッダを優先しても閉じない。ヘッダを優先したうえで `__Host-` Cookie と
-食い違えば同定しないのは、Access をホスト全体に掛けた構成（下記）で、押し込みでヘッダの身元が変わっても、
-押し込めない `__Host-` Cookie をすでに持つ閲覧者を押し込んだ側の身元にしないため。
-
-**Cookie の経路が要る理由。** public のページは誰でも見られる必要があるので、Access のアプリは
-ログイン導線の `/_yoyou/auth` だけに掛ける。ふつうのページ（`/<path>`）とプラットフォーム API
-（`/_yoyou/api/*`）のリクエストは Access を通らずヘッダが無いので、ログインの結果をこのホストに持ち越す
-`__Host-yoyou-access` Cookie が無いと閲覧者を同定できない。Cookie の経路は全廃しない。
+**Cookie の経路が要る理由。** public のページは誰でも見られる必要があるので、サイトのホスト全体を Access の
+後ろには置かない。ふつうのページ（`/<path>`）とプラットフォーム API（`/_yoyou/api/*`）のリクエストには Access の
+ヘッダが付かないため、管理ホストで認証した結果をこのホストに持ち越す `__Host-yoyou-access` Cookie で閲覧者を同定する。
 
 - 全サイトを private で使うなどで、サイトのホスト全体を Access の後ろに置く構成もとれる。そのときは
-  すべてのリクエストにヘッダが付き、ヘッダが優先される。`__Host-` Cookie を持たない閲覧者の身元は
-  Access が受け付けた `CF_Authorization` のとおりになり、押し込まれた Cookie の扱いは Access 次第になる
+  すべてのリクエストにヘッダが付き、ヘッダが優先される。ヘッダと `__Host-yoyou-access` Cookie が別人を
+  指すときは同定しない（押し込みでヘッダの身元が変わっても、既存の `__Host-` セッションを上書きしない）
 
-残る弱点:
+残存リスク:
 
-- 入口の応答で消してから Access に届くまでの間に、別のタブで動く悪意のあるページが `CF_Authorization` を
-  押し込み直せば、`/_yoyou/auth` で Access がそれを受け付け、押し込まれた身元のヘッダを付けうる。
-  `/_yoyou/auth` はヘッダだけで判定するので、その 1 回は押し込まれた身元の `__Host-` Cookie が発行される
-  （タイミングを合わせる必要がある）。`/_yoyou/auth` では手持ちの `__Host-` Cookie との照合はしない
-  （別のアカウントでログインし直す正当な操作と区別できないため）
-- Access が Cookie の名前をどう解釈するか（Unicode の空白を落とすかなど）は yoyou からは制御できず、
-  消しきれない名前の変種を Access が受け付ければ、同じく押し込まれた身元で通りうる
-- どちらも、押し込む側が Access のポリシーで許可された人（招待した人）であることが前提になる。
-  ページは Identity API（[PLATFORM.md](PLATFORM.md)）の `email` を表示して、誰としてログインしているかを見せるとよい
+- **管理ホストをユーザーサイトと同じ登録可能ドメイン（`admin.<BASE_DOMAIN>`）に置く場合:**
+  サイト用の `ACCESS_AUD` と管理用の `ADMIN_ACCESS_AUD` を分離したことで、サイト用 Access JWT の押し込みでは
+  管理ホストを騙せない。ただし攻撃者が「兄弟サイトで JS を実行できる」かつ「管理ホスト側の `ADMIN_ACCESS_AUD` の
+  Access ポリシーでも許可されている」場合、ブラウザ仕様上は兄弟サイトから `Domain=<BASE_DOMAIN>` の
+  `CF_Authorization`（`ADMIN_ACCESS_AUD` 発行のもの）を `admin.<BASE_DOMAIN>/auth/site` へ送る余地が残る
+  （Access がホスト限定 Cookie と親ドメイン Cookie をどう扱うかに依存する）。
+  **この残存リスクまで完全に閉じるには、管理ホスト（`apps/admin`）をユーザーサイトとは別の登録可能ドメインに
+  配置し、配信 Worker の環境変数 `AUTH_ORIGIN` にそのオリジンを設定する。**
+- ページ側では Identity API（[PLATFORM.md](PLATFORM.md)）の `email` を表示して、誰としてログインしているかを
+  見せるとよい
 
 `__Host-` の Cookie はホストごとなので、サイトごとに 1 回ログインの入口を通る
-（Access のセッションが残っていればメール認証はやり直さず、すぐ戻ってくる）。
+（管理ホストの Access セッションが残っていればメール認証はやり直さず、すぐ戻ってくる）。
 
 ### Access の設定とログイン導線
 
 public のページは誰でも見られる必要があるので、サイトのホスト全体を Access の後ろには置かない。
-代わりに Access のアプリケーション（self-hosted）を **`*.<BASE_DOMAIN>/_yoyou/auth` のパスだけ**に掛け、
-許可ポリシーに閲覧を許す人（自分と招待する友人のメールアドレス）を入れる。手順は [SETUP.md](SETUP.md)。
-入口の `/_yoyou/login` には掛けない（掛けると、押し込まれた Cookie を消す前に Access が受け付けてしまう）。
+Access のアプリケーション（self-hosted）は**管理ホスト**（既定は `admin.<BASE_DOMAIN>`、または `AUTH_ORIGIN` の
+別ドメイン）に掛け、API Worker の `ADMIN_ACCESS_AUD`（`ACCESS_AUD` とは別アプリ）を設定する。
 
 1. 閲覧者が招待されたページを開く → 未ログインなので 404。本文に「ログインして開く」リンクがある
    （リンクはサイトの有無や閲覧者にかかわらず常に付くので、存在は漏れない）
-2. リンク先の `/_yoyou/login?next=<元のパス>` が state の Cookie を置き、押し込まれた Cookie を消して
-   `/_yoyou/auth?next=<元のパス>&state=<state>` へ 302
-3. `/_yoyou/auth` で Access がログインさせる（Access のセッションがあればすぐ通る）
-4. 通過したリクエストを配信 Worker が受け、state を照合し、Access が付けたヘッダの JWT を検証して
-   `__Host-yoyou-access` Cookie を発行し（state の Cookie は消す）、`next` へ 302。`Location` は同じオリジンの
-   絶対 URL にし、外部や別ホストに解釈されうるもの（`//evil.example`、正規化で `//` 始まりになるパスなど）は
-   サイトのトップに倒す。state が合わない・JWT が無いなどは、やり直しのリンクを付けた 404
-5. 以後はブラウザがその Cookie を送るので、他のパスでも、同じホストのプラットフォーム API でも閲覧者を同定できる
+2. リンク先の `/_yoyou/login?next=<元のパス>` が使い捨ての `state` を `__Host-yoyou-login` Cookie（10 分）に置き、
+   管理ホストの `/auth/site?host=<サイトホスト>&state=<state>&next=<元のパス>` へ 302（`Referrer-Policy: no-referrer`）
+3. 管理ホストで Access がログインさせる（Access のセッションがあればすぐ通る）。通過したリクエストを
+   `apps/admin` Worker の `/auth/site`（トップレベル遷移の GET のみ許可）が受け、Access の
+   `Cf-Access-Jwt-Assertion` だけをサービスバインディングで API Worker の `POST /v1/auth/codes` へ渡す
+4. API Worker が `ADMIN_ACCESS_AUD` でアサーションを検証して短命（60 秒）・単回使用の認可コードを D1 に保存し、
+   管理ホストが `https://<サイトホスト>/_yoyou/auth?code=<code>&state=<state>&next=<元のパス>` へ 302
+   （`Referrer-Policy: no-referrer`）
+5. サイト側の `/_yoyou/auth`（GET のみ）が `state` Cookie を照合し、D1 で認可コードを原子的に検証・消費して
+   このホスト専用の不透明セッション（`__Host-yoyou-access` Cookie）を発行し（`__Host-yoyou-login` は消す）、
+   `next` へ 302。`Location` は同じオリジンの絶対 URL にし、外部や別ホストに解釈されうるものはサイトのトップに倒す。
+   state 不一致・コード不正／使用済み／別ホスト宛／期限切れは、やり直しのリンクを付けた 404
+6. 以後はブラウザがその Cookie を送るので、同じホストの他パスでもプラットフォーム API（`/_yoyou/api/*`）でも
+   閲覧者を同定できる
 
-`/_yoyou/logout` は `__Host-yoyou-access` を消し、Access のログアウト（`/cdn-cgi/access/logout`。
-Access のセッションとそのホストの `CF_Authorization` を消す）へ 302 する。Access が未設定ならサイトのトップへ。
+`/_yoyou/logout` は D1 の該当セッションを削除して `__Host-yoyou-access` Cookie を消し、管理ホストの
+Access ログアウト（`/cdn-cgi/access/logout`）へ 302 する。ログイン未設定ならサイトのトップへ。
 別サイトの `<img>` などから閲覧者をログアウトさせられないよう、`Sec-Fetch-Site` が `same-origin` / `none`
 （直接開いた）以外なら 403 にする（ヘッダの無いブラウザ以外のクライアントは通す）。
 
@@ -214,7 +220,7 @@ Access のアプリケーション設定では Cookie の HttpOnly を有効の�
 
 - 回数・期限・失効・対象の有無は、回数を進める文の条件にも入れてある。同時に参加しても上限を超えず、
   読んでから書くまでの間に失効・期限切れ・対象の消失が起きれば書かずにその理由を返す
-- **配信 Worker が D1 に書くのはこの参加だけ**（ほかは読むだけ）
+- **配信 Worker が D1 に書くのは招待リンクの参加とサイトログインの認可コード消費・セッション管理だけ**（通常の配信は読むだけ）
 - 応答はすべて `Cache-Control: no-store` と `Referrer-Policy: no-referrer`（URL のトークンを Referer で外に出さない）
 - **画面の遷移として開いたときだけ参加させる。** `Sec-Fetch-Mode` が `navigate` で `Sec-Fetch-Dest` が `document` でなければ
   403（ヘッダの無いブラウザ以外のクライアントは通す）。全サイトは同じ親ドメインの下（same-site）にあり、
