@@ -29,6 +29,7 @@ import type {
   AttachmentValue,
   SubscriptionFilterValue,
 } from "./room-protocol.ts";
+import { liveSiteSql } from "./viewer.ts";
 import type { PlatformContext, SiteAccess } from "./viewer.ts";
 
 const ROOM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
@@ -83,15 +84,19 @@ const decodeRegistration = Schema.decodeUnknownEffect(
   })
 );
 
-const SUBSCRIPTION_EXPIRY_SQL =
-  "SELECT expires_at AS expiresAt FROM db_subscriptions WHERE site = ? AND collection = ?";
+const SUBSCRIPTION_EXPIRY_SQL = `SELECT expires_at AS expiresAt
+   FROM db_subscriptions
+  WHERE site = ?1 AND collection = ?2
+    AND ${liveSiteSql("?1", "?3")}`;
 
-const PROFILE_SQL =
-  "SELECT display_name AS displayName FROM profiles WHERE site = ? AND email = ?";
+const PROFILE_SQL = `SELECT display_name AS displayName
+   FROM profiles
+  WHERE site = ?1 AND email = ?2
+    AND ${liveSiteSql("?1", "?3")}`;
 
 /**
  * db の購読: 表示名を読み、登録表の期限を（残りが短ければ）延ばして、その期限を返す。1 往復。
- * 削除中のサイトには登録しない（期限が読めなければ 404）。
+ * 削除中・作り直し済みのサイトには登録しない（期限が読めなければ 404）。
  */
 const registerSubscription = (
   ctx: PlatformContext,
@@ -99,7 +104,7 @@ const registerSubscription = (
   email: string | null
 ) => {
   const { DB: db } = ctx.env;
-  const { site } = ctx.access;
+  const { incarnation, site } = ctx.access;
   const now = Date.parse(ctx.now);
 
   return batch(db, "subscriptions.register", [
@@ -107,7 +112,7 @@ const registerSubscription = (
       .prepare(
         `INSERT INTO db_subscriptions (site, collection, expires_at)
          SELECT ?1, ?2, ?3
-          WHERE EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND deleting_at IS NULL)
+          WHERE ${liveSiteSql("?1", "?5")}
          ON CONFLICT (site, collection) DO UPDATE SET expires_at = excluded.expires_at
           WHERE db_subscriptions.expires_at < ?4`
       )
@@ -115,10 +120,13 @@ const registerSubscription = (
         site,
         collection,
         iso(now + CONNECTION_TTL_MS + SUBSCRIPTION_MARGIN_MS),
-        iso(now + SUBSCRIPTION_REFRESH_MS + SUBSCRIPTION_MARGIN_MS)
+        iso(now + SUBSCRIPTION_REFRESH_MS + SUBSCRIPTION_MARGIN_MS),
+        incarnation
       ),
-    db.prepare(SUBSCRIPTION_EXPIRY_SQL).bind(site, collection),
-    ...(email === null ? [] : [db.prepare(PROFILE_SQL).bind(site, email)]),
+    db.prepare(SUBSCRIPTION_EXPIRY_SQL).bind(site, collection, incarnation),
+    ...(email === null
+      ? []
+      : [db.prepare(PROFILE_SQL).bind(site, email, incarnation)]),
   ]).pipe(
     Effect.flatMap(([, registered, profile]) =>
       decodeRegistration({
@@ -158,7 +166,7 @@ const peerInfo = (
   return (
     email === null
       ? Effect.succeed(null)
-      : findDisplayName(ctx.env.DB, ctx.access.site, email)
+      : findDisplayName(ctx.env.DB, ctx.access, email)
   ).pipe(
     Effect.map((displayName) => ({
       displayName,
@@ -257,20 +265,24 @@ export interface DbNotice {
   readonly data: unknown;
 }
 
-/** 登録表の期限（無ければ null）。 */
-const subscriptionExpiry = (env: Bindings, site: string, collection: string) =>
+/** 登録表の期限（無ければ null。サイトの代が一致しない場合も null）。 */
+const subscriptionExpiry = (
+  env: Bindings,
+  access: Pick<SiteAccess, "incarnation" | "site">,
+  collection: string
+) =>
   d1(
     "subscriptions.find",
     async () =>
       await env.DB.prepare(SUBSCRIPTION_EXPIRY_SQL)
-        .bind(site, collection)
+        .bind(access.site, collection, access.incarnation)
         .first<{ expiresAt: string }>()
   ).pipe(Effect.map((row) => row?.expiresAt ?? null));
 
-/** 期限の過ぎた登録を消す（その間に新しい購読が期限を延ばしていたら消さない）。 */
+/** 期限の過ぎた登録を消す（その間に新しい購読が期限を延ばしたりサイトを作り直していたら消さない）。 */
 const dropExpiredSubscription = (
   env: Bindings,
-  site: string,
+  access: Pick<SiteAccess, "incarnation" | "site">,
   collection: string,
   seen: string
 ) =>
@@ -278,9 +290,11 @@ const dropExpiredSubscription = (
     "subscriptions.drop",
     async () =>
       await env.DB.prepare(
-        "DELETE FROM db_subscriptions WHERE site = ? AND collection = ? AND expires_at = ?"
+        `DELETE FROM db_subscriptions
+          WHERE site = ?1 AND collection = ?2 AND expires_at = ?3
+            AND ${liveSiteSql("?1", "?4")}`
       )
-        .bind(site, collection, seen)
+        .bind(access.site, collection, seen, access.incarnation)
         .run()
   );
 
@@ -305,7 +319,7 @@ export const publishDbEvent = (
   }
 
   return Effect.gen(function* publish() {
-    const expiresAt = yield* subscriptionExpiry(env, access.site, collection);
+    const expiresAt = yield* subscriptionExpiry(env, access, collection);
 
     if (expiresAt === null) {
       return;
@@ -322,7 +336,7 @@ export const publishDbEvent = (
     });
 
     if (Date.parse(expiresAt) <= Date.parse(now)) {
-      yield* dropExpiredSubscription(env, access.site, collection, expiresAt);
+      yield* dropExpiredSubscription(env, access, collection, expiresAt);
     }
   }).pipe(
     Effect.tapError((failure) =>

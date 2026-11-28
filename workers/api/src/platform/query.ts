@@ -244,18 +244,24 @@ const DOCUMENT_COLUMNS =
 
 /**
  * コレクションの文書を探す SQL。hasMore を判定するため limit + 1 件取る。
- * バインド変数が上限を超えるなら null。
+ * 同じ文の中でサイトの代（sites.created_at と deleting_at IS NULL）を原子的に確かめ、
+ * サイトが生きていれば live = 0 の番兵行を先頭に返す。バインド変数が上限を超えるなら null。
  */
 export const buildQuery = (
   site: string,
+  incarnation: string,
   collection: string,
   query: Query
 ): SqlQuery | null => {
   const params = makeParams();
+  const siteParam = params.add(site);
+  const incarnationParam = params.add(incarnation);
+  const collectionParam = params.add(collection);
 
   const conditions = [
-    `site = ${params.add(site)}`,
-    `collection = ${params.add(collection)}`,
+    `site = ${siteParam}`,
+    `collection = ${collectionParam}`,
+    "EXISTS (SELECT 1 FROM live)",
     ...(query.where ?? []).map((filter) => filterSql(filter, params)),
   ];
 
@@ -269,7 +275,16 @@ export const buildQuery = (
 
   return {
     params: params.values,
-    sql: `SELECT ${DOCUMENT_COLUMNS} FROM db_documents WHERE ${conditions.join(" AND ")} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`,
+    sql: `WITH live AS (SELECT 1 FROM sites WHERE name = ${siteParam} AND created_at = ${incarnationParam} AND deleting_at IS NULL)
+      SELECT 0 AS live, NULL AS id, NULL AS data, NULL AS createdAt, NULL AS updatedAt FROM live
+      UNION ALL
+      SELECT * FROM (
+        SELECT 1 AS live, ${DOCUMENT_COLUMNS}
+          FROM db_documents
+         WHERE ${conditions.join(" AND ")}
+         ORDER BY ${order}
+         LIMIT ${limit} OFFSET ${offset}
+      )`,
   };
 };
 

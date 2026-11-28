@@ -15,7 +15,7 @@ import { flow } from "effect/Function";
 import { isReservedSiteName, SiteName, VisibilitySchema } from "../domain.ts";
 import type { Visibility } from "../domain.ts";
 import { NotFound, StorageError, Unauthorized } from "../errors.ts";
-import { batch } from "../repo.ts";
+import { batch, d1 } from "../repo.ts";
 import type { Bindings } from "../sites.ts";
 
 /** サイトに対する閲覧者の立場。null は所有者でも招待されてもいない（匿名を含む）。 */
@@ -83,8 +83,37 @@ export const canRead = (
   return allowed === null || (role !== null && allowed.includes(role));
 };
 
-/** サイトが無い・読めないは同じ 404 にして、サイトの存在を漏らさない（配信 Worker と同じ）。 */
-const notFound = () => new NotFound({ message: "not found" });
+/** サイトが無い・読めない・削除や作り直しで失効したは同じ 404 にして、サイトの存在を漏らさない（配信 Worker と同じ）。 */
+export const siteNotFound = () => new NotFound({ message: "not found" });
+
+/**
+ * 認可の時点で読んだサイト（名前と代）が、削除されず・作り直されず生きていることを
+ * 同じ SQL 文の中で原子的に確かめる条件。
+ */
+export const liveSiteSql = (
+  siteParam: string,
+  incarnationParam: string
+): string =>
+  `EXISTS (SELECT 1 FROM sites WHERE name = ${siteParam} AND created_at = ${incarnationParam} AND deleting_at IS NULL)`;
+
+/**
+ * 原子的な書き込みが 0 行で弾かれたあと、エラーの種類（404 失効 vs 413 上限超過）を
+ * 決めるためだけに呼ぶ。書き込み自体の成否は常に書き込み SQL の liveSiteSql で守る。
+ */
+export const siteIsLive = (
+  db: D1Database,
+  access: Pick<SiteAccess, "incarnation" | "site">
+) =>
+  d1(
+    "sites.isLive",
+    async () =>
+      await db
+        .prepare(
+          "SELECT 1 AS found FROM sites WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NULL"
+        )
+        .bind(access.site, access.incarnation)
+        .first<{ found: number }>()
+  ).pipe(Effect.map((row) => row !== null));
 
 const roleOf = (
   ownerEmail: string | null,
@@ -189,7 +218,7 @@ export const resolveAccess = (input: ResolveInput) =>
     const name = siteFromHost(url.hostname, input.env.BASE_DOMAIN);
 
     if (name === null) {
-      return yield* notFound();
+      return yield* siteNotFound();
     }
 
     const email = yield* viewerEmail(input);
@@ -197,13 +226,13 @@ export const resolveAccess = (input: ResolveInput) =>
 
     // 削除中のサイトは無いものとして扱う（削除が掃除している最中に書かせない）。
     if (site === null || site.deletingAt !== null) {
-      return yield* notFound();
+      return yield* siteNotFound();
     }
 
     const role = roleOf(site.ownerEmail, email, invited);
 
     if (!canRead(site.visibility, role)) {
-      return yield* notFound();
+      return yield* siteNotFound();
     }
 
     return {

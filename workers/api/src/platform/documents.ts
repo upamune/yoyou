@@ -16,7 +16,12 @@ import { d1 } from "../repo.ts";
 import { buildQuery, limitOf } from "./query.ts";
 import type { Query } from "./query.ts";
 import { randomId } from "./random.ts";
-import { requireWrite } from "./viewer.ts";
+import {
+  liveSiteSql,
+  requireWrite,
+  siteIsLive,
+  siteNotFound,
+} from "./viewer.ts";
 import type { PlatformContext } from "./viewer.ts";
 
 const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
@@ -104,9 +109,11 @@ const documentExists = (ctx: PlatformContext, collection: string, id: string) =>
     "documents.exists",
     async () =>
       await ctx.env.DB.prepare(
-        "SELECT 1 AS found FROM db_documents WHERE site = ? AND collection = ? AND id = ?"
+        `SELECT 1 AS found FROM db_documents
+          WHERE site = ?1 AND collection = ?2 AND id = ?3
+            AND ${liveSiteSql("?1", "?4")}`
       )
-        .bind(ctx.access.site, collection, id)
+        .bind(ctx.access.site, collection, id, ctx.access.incarnation)
         .first<{ found: number }>()
   ).pipe(Effect.map((row) => row !== null));
 
@@ -114,6 +121,13 @@ const quotaExceeded = () =>
   new PayloadTooLarge({
     message: `サイトの文書数の上限（${MAX_DOCUMENTS_PER_SITE}）に達しました`,
   });
+
+const rejectStaleOrQuota = (ctx: PlatformContext) =>
+  siteIsLive(ctx.env.DB, ctx.access).pipe(
+    Effect.flatMap((live) =>
+      Effect.fail(live ? quotaExceeded() : siteNotFound())
+    )
+  );
 
 const tooLarge = () =>
   new PayloadTooLarge({
@@ -123,7 +137,7 @@ const tooLarge = () =>
 interface DocumentWrite {
   readonly operation: string;
   /**
-   * ?1 site, ?2 collection, ?3 id, ?4 data（JSON）, ?5 now, ?6 書いた人, ?7 上限
+   * ?1 site, ?2 collection, ?3 id, ?4 data（JSON）, ?5 now, ?6 書いた人, ?7 上限, ?8 incarnation
    * を参照する文。条件に合わなければ何も書かず、RETURNING が 0 行になる。
    */
   readonly sql: string;
@@ -156,7 +170,8 @@ const writeDocument = (ctx: PlatformContext, write: DocumentWrite) =>
             json,
             ctx.now,
             ctx.access.email,
-            write.limit
+            write.limit,
+            ctx.access.incarnation
           )
           .first<DocumentRow>()
     );
@@ -164,11 +179,14 @@ const writeDocument = (ctx: PlatformContext, write: DocumentWrite) =>
     return row === null ? yield* write.rejected : yield* toView(row);
   });
 
-/** 文書を足す INSERT。サイトの文書数が上限に達していれば何もしない。 */
+const LIVE_SITE_WRITE = liveSiteSql("?1", "?8");
+
+/** 文書を足す INSERT。サイトの代が一致しなければ、または上限に達していれば何もしない。 */
 const INSERT_DOCUMENT = `INSERT INTO db_documents
   (site, collection, id, data, created_at, updated_at, created_by, updated_by)
   SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6
-  WHERE (SELECT COUNT(*) FROM db_documents WHERE site = ?1) < ?7`;
+  WHERE ${LIVE_SITE_WRITE}
+    AND (SELECT COUNT(*) FROM db_documents WHERE site = ?1) < ?7`;
 
 /** 新しい ID で文書を作る。 */
 export const createDocument = (
@@ -182,7 +200,7 @@ export const createDocument = (
     id: randomId(),
     limit: MAX_DOCUMENTS_PER_SITE,
     operation: "documents.create",
-    rejected: Effect.fail(quotaExceeded()),
+    rejected: rejectStaleOrQuota(ctx),
     sql: INSERT_DOCUMENT,
   });
 
@@ -196,9 +214,11 @@ export const getDocument = (
     async () =>
       await ctx.env.DB.prepare(
         `SELECT id, data, created_at AS createdAt, updated_at AS updatedAt
-           FROM db_documents WHERE site = ? AND collection = ? AND id = ?`
+           FROM db_documents
+          WHERE site = ?1 AND collection = ?2 AND id = ?3
+            AND ${liveSiteSql("?1", "?4")}`
       )
-        .bind(ctx.access.site, collection, id)
+        .bind(ctx.access.site, collection, id, ctx.access.incarnation)
         .first<DocumentRow>()
   ).pipe(
     Effect.flatMap(
@@ -222,9 +242,15 @@ export const setDocument = (
     id,
     limit: MAX_DOCUMENTS_PER_SITE,
     operation: "documents.set",
-    rejected: Effect.fail(quotaExceeded()),
-    sql: `${INSERT_DOCUMENT}
-      OR EXISTS (SELECT 1 FROM db_documents WHERE site = ?1 AND collection = ?2 AND id = ?3)
+    rejected: rejectStaleOrQuota(ctx),
+    sql: `INSERT INTO db_documents
+      (site, collection, id, data, created_at, updated_at, created_by, updated_by)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6
+      WHERE ${LIVE_SITE_WRITE}
+        AND (
+          (SELECT COUNT(*) FROM db_documents WHERE site = ?1) < ?7
+          OR EXISTS (SELECT 1 FROM db_documents WHERE site = ?1 AND collection = ?2 AND id = ?3)
+        )
       ON CONFLICT (site, collection, id) DO UPDATE SET
         data = excluded.data, updated_at = excluded.updated_at,
         updated_by = excluded.updated_by`,
@@ -255,6 +281,7 @@ export const patchDocument = (
     sql: `UPDATE db_documents
       SET data = json_patch(data, ?4), updated_at = ?5, updated_by = ?6
       WHERE site = ?1 AND collection = ?2 AND id = ?3
+        AND ${LIVE_SITE_WRITE}
         AND length(CAST(json_patch(data, ?4) AS BLOB)) <= ?7`,
   });
 
@@ -271,10 +298,12 @@ export const deleteDocument = (
       "documents.delete",
       async () =>
         await ctx.env.DB.prepare(
-          `DELETE FROM db_documents WHERE site = ? AND collection = ? AND id = ?
+          `DELETE FROM db_documents
+            WHERE site = ?1 AND collection = ?2 AND id = ?3
+              AND ${liveSiteSql("?1", "?4")}
            RETURNING data`
         )
-          .bind(ctx.access.site, collection, id)
+          .bind(ctx.access.site, collection, id, ctx.access.incarnation)
           .first<{ data: string }>()
     );
 
@@ -287,6 +316,16 @@ export const deleteDocument = (
     return { data, id };
   });
 
+type QueryDocumentRow =
+  | {
+      readonly live: 0;
+      readonly id: null;
+      readonly data: null;
+      readonly createdAt: null;
+      readonly updatedAt: null;
+    }
+  | ({ readonly live: 1 } & DocumentRow);
+
 /** コレクションの文書を条件・並び順・件数で探す。 */
 export const queryDocuments = (
   ctx: PlatformContext,
@@ -294,7 +333,12 @@ export const queryDocuments = (
   query: Query
 ) =>
   Effect.gen(function* run() {
-    const built = buildQuery(ctx.access.site, collection, query);
+    const built = buildQuery(
+      ctx.access.site,
+      ctx.access.incarnation,
+      collection,
+      query
+    );
 
     if (built === null) {
       return yield* new BadRequest({
@@ -307,18 +351,29 @@ export const queryDocuments = (
       async () =>
         await ctx.env.DB.prepare(built.sql)
           .bind(...built.params)
-          .all<DocumentRow>()
+          .all<QueryDocumentRow>()
+    );
+
+    if (!rows.results.some((row) => row.live === 0)) {
+      return yield* siteNotFound();
+    }
+
+    const matched = rows.results.filter(
+      (row): row is { readonly live: 1 } & DocumentRow => row.live === 1
     );
 
     const limit = limitOf(query);
 
-    const documents = yield* Effect.forEach(
-      rows.results.slice(0, limit),
-      toView
-    );
+    const documents = yield* Effect.forEach(matched.slice(0, limit), toView);
 
-    return { documents, hasMore: rows.results.length > limit };
+    return { documents, hasMore: matched.length > limit };
   });
+
+interface CollectionRow {
+  readonly live: 0 | 1;
+  readonly name: string;
+  readonly count: number;
+}
 
 /** サイトのコレクション名と文書数。 */
 export const listCollections = (ctx: PlatformContext) =>
@@ -326,9 +381,25 @@ export const listCollections = (ctx: PlatformContext) =>
     "documents.collections",
     async () =>
       await ctx.env.DB.prepare(
-        `SELECT collection AS name, COUNT(*) AS count
-           FROM db_documents WHERE site = ? GROUP BY collection ORDER BY collection`
+        `WITH live AS (SELECT 1 FROM sites WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NULL)
+         SELECT 0 AS live, '' AS name, 0 AS count FROM live
+         UNION ALL
+         SELECT 1 AS live, collection AS name, COUNT(*) AS count
+           FROM db_documents
+          WHERE site = ?1 AND EXISTS (SELECT 1 FROM live)
+          GROUP BY collection
+          ORDER BY live, name`
       )
-        .bind(ctx.access.site)
-        .all<{ name: string; count: number }>()
-  ).pipe(Effect.map((result) => ({ collections: result.results })));
+        .bind(ctx.access.site, ctx.access.incarnation)
+        .all<CollectionRow>()
+  ).pipe(
+    Effect.flatMap((result) =>
+      result.results.some((row) => row.live === 0)
+        ? Effect.succeed({
+            collections: result.results
+              .filter((row) => row.live === 1)
+              .map(({ count, name }) => ({ count, name })),
+          })
+        : Effect.fail(siteNotFound())
+    )
+  );

@@ -100,14 +100,16 @@ describe(sanitizeContentType, () => {
 });
 
 describe(buildQuery, () => {
-  it("フィールド名と値はバインド変数で渡す", () => {
-    const built = buildQuery("lunch", "posts", {
+  it("フィールド名と値・サイトの代はバインド変数で渡す", () => {
+    const built = buildQuery("lunch", "2026-01-01T00:00:00.000Z", "posts", {
       where: [{ field: "title", op: "eq", value: "x' OR 1=1" }],
     });
 
     expect(built?.sql).not.toContain("OR 1=1");
+    expect(built?.sql).toContain("created_at = ?2 AND deleting_at IS NULL");
     expect(built?.params).toStrictEqual([
       "lunch",
+      "2026-01-01T00:00:00.000Z",
       "posts",
       "$.title",
       "x' OR 1=1",
@@ -124,7 +126,9 @@ describe(buildQuery, () => {
     }));
 
     expect(4 * 31).toBeGreaterThan(MAX_PARAMS);
-    expect(buildQuery("lunch", "posts", { where })).toBeNull();
+    expect(
+      buildQuery("lunch", "2026-01-01T00:00:00.000Z", "posts", { where })
+    ).toBeNull();
   });
 });
 

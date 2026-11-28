@@ -15,7 +15,12 @@ import {
   StorageError,
 } from "../errors.ts";
 import { randomId } from "./random.ts";
-import { requireWrite } from "./viewer.ts";
+import {
+  liveSiteSql,
+  requireWrite,
+  siteIsLive,
+  siteNotFound,
+} from "./viewer.ts";
 import type { PlatformContext } from "./viewer.ts";
 
 /** 1 ファイルの上限（デプロイと同じ。Workers のリクエスト本体の上限より十分小さく）。 */
@@ -148,25 +153,33 @@ const quotaExceeded = () =>
 const USAGE_SQL =
   "SELECT COALESCE(SUM(size), 0) FROM site_files WHERE site = ?1";
 
-/** 置く前に今の使用量で断る（上限を超えるなら R2 に送らない）。 */
+/** 置く前にサイトの代と今の使用量で断る（失効または上限超過なら R2 に送らない）。 */
 const checkQuota = (ctx: PlatformContext, size: number) =>
   storage(
     "files.usage",
     async () =>
-      await ctx.env.DB.prepare(`SELECT (${USAGE_SQL}) AS used`)
-        .bind(ctx.access.site)
+      await ctx.env.DB.prepare(
+        `SELECT (${USAGE_SQL}) AS used
+           FROM sites
+          WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NULL`
+      )
+        .bind(ctx.access.site, ctx.access.incarnation)
         .first<{ used: number }>()
   ).pipe(
-    Effect.filterOrFail(
-      (row) => (row?.used ?? 0) + size <= MAX_SITE_UPLOAD_BYTES,
-      quotaExceeded
-    ),
-    Effect.asVoid
+    Effect.flatMap((row): Effect.Effect<void, NotFound | PayloadTooLarge> => {
+      if (row === null) {
+        return Effect.fail(siteNotFound());
+      }
+
+      return row.used + size <= MAX_SITE_UPLOAD_BYTES
+        ? Effect.void
+        : Effect.fail(quotaExceeded());
+    })
   );
 
 /**
- * D1 に記録する。同時にアップロードされても上限を超えないよう、
- * 使用量の確認と INSERT を 1 文にする。上限で断ったら false。
+ * D1 に記録する。同時にアップロードされても上限を超えず、削除・作り直し済みのサイトにも書けないよう、
+ * サイトの代（incarnation）・使用量の確認・INSERT を 1 文にする。条件で断ったら false。
  */
 const recordFile = (ctx: PlatformContext, row: FileRow) =>
   storage(
@@ -175,7 +188,8 @@ const recordFile = (ctx: PlatformContext, row: FileRow) =>
       await ctx.env.DB.prepare(
         `INSERT INTO site_files (site, id, name, content_type, size, created_at, created_by)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-         WHERE (${USAGE_SQL}) + ?5 <= ?8`
+         WHERE ${liveSiteSql("?1", "?9")}
+           AND (${USAGE_SQL}) + ?5 <= ?8`
       )
         .bind(
           ctx.access.site,
@@ -185,12 +199,13 @@ const recordFile = (ctx: PlatformContext, row: FileRow) =>
           row.size,
           row.createdAt,
           ctx.access.email,
-          MAX_SITE_UPLOAD_BYTES
+          MAX_SITE_UPLOAD_BYTES,
+          ctx.access.incarnation
         )
         .run()
   ).pipe(Effect.map((result) => result.meta.changes > 0));
 
-/** R2 に置いてから D1 に記録する。D1 に書けなければ R2 の本体を消す（ベストエフォート）。 */
+/** R2 に置いてから D1 に記録する。D1 に書けなければ（上限超過・サイトの削除や作り直しを含む）R2 の本体を消す。 */
 export const uploadFile = (ctx: PlatformContext, file: File) =>
   Effect.gen(function* upload() {
     yield* requireWrite(ctx.access);
@@ -226,11 +241,24 @@ export const uploadFile = (ctx: PlatformContext, file: File) =>
     if (!recorded) {
       yield* removeObject;
 
-      return yield* quotaExceeded();
+      const live = yield* siteIsLive(ctx.env.DB, ctx.access);
+
+      return yield* live ? quotaExceeded() : siteNotFound();
     }
 
     return toView(row);
   });
+
+type ListFileRow =
+  | {
+      readonly live: 0;
+      readonly id: null;
+      readonly name: null;
+      readonly contentType: null;
+      readonly size: null;
+      readonly createdAt: null;
+    }
+  | ({ readonly live: 1 } & FileRow);
 
 /** サイトのファイル一覧（新しい順）。 */
 export const listFiles = (
@@ -243,16 +271,39 @@ export const listFiles = (
     "files.list",
     async () =>
       await ctx.env.DB.prepare(
-        `SELECT ${FILE_COLUMNS} FROM site_files WHERE site = ?
-          ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`
+        `WITH live AS (SELECT 1 FROM sites WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NULL)
+         SELECT 0 AS live, NULL AS id, NULL AS name, NULL AS contentType, NULL AS size, NULL AS createdAt FROM live
+         UNION ALL
+         SELECT * FROM (
+           SELECT 1 AS live, ${FILE_COLUMNS}
+             FROM site_files
+            WHERE site = ?1 AND EXISTS (SELECT 1 FROM live)
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?3 OFFSET ?4
+         )`
       )
-        .bind(ctx.access.site, limit + 1, params.offset ?? 0)
-        .all<FileRow>()
+        .bind(
+          ctx.access.site,
+          ctx.access.incarnation,
+          limit + 1,
+          params.offset ?? 0
+        )
+        .all<ListFileRow>()
   ).pipe(
-    Effect.map((result) => ({
-      files: result.results.slice(0, limit).map(toView),
-      hasMore: result.results.length > limit,
-    }))
+    Effect.flatMap((result) => {
+      if (!result.results.some((row) => row.live === 0)) {
+        return Effect.fail(siteNotFound());
+      }
+
+      const files = result.results.filter(
+        (row): row is { readonly live: 1 } & FileRow => row.live === 1
+      );
+
+      return Effect.succeed({
+        files: files.slice(0, limit).map(toView),
+        hasMore: files.length > limit,
+      });
+    })
   );
 };
 
@@ -264,9 +315,12 @@ const findFile = (ctx: PlatformContext, id: string) =>
     "files.find",
     async () =>
       await ctx.env.DB.prepare(
-        `SELECT ${FILE_COLUMNS} FROM site_files WHERE site = ? AND id = ?`
+        `SELECT ${FILE_COLUMNS}
+           FROM site_files
+          WHERE site = ?1 AND id = ?2
+            AND ${liveSiteSql("?1", "?3")}`
       )
-        .bind(ctx.access.site, id)
+        .bind(ctx.access.site, id, ctx.access.incarnation)
         .first<FileRow>()
   ).pipe(
     Effect.filterOrFail(
@@ -529,9 +583,11 @@ export const deleteFile = (ctx: PlatformContext, id: string) =>
       "files.delete",
       async () =>
         await ctx.env.DB.prepare(
-          "DELETE FROM site_files WHERE site = ? AND id = ?"
+          `DELETE FROM site_files
+            WHERE site = ?1 AND id = ?2
+              AND ${liveSiteSql("?1", "?3")}`
         )
-          .bind(ctx.access.site, id)
+          .bind(ctx.access.site, id, ctx.access.incarnation)
           .run()
     );
 

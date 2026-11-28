@@ -8,8 +8,8 @@ import { Effect, Schema } from "effect";
 
 import { Unauthorized } from "../errors.ts";
 import { d1 } from "../repo.ts";
-import { LOGIN_PATH } from "./viewer.ts";
-import type { PlatformContext } from "./viewer.ts";
+import { liveSiteSql, LOGIN_PATH, siteNotFound } from "./viewer.ts";
+import type { PlatformContext, SiteAccess } from "./viewer.ts";
 
 const MAX_DISPLAY_NAME = 64;
 const CONTROL_CHARACTER = /\p{Cc}/u;
@@ -27,17 +27,31 @@ export const ProfileBody = Schema.Struct({
   ),
 });
 
-export const findDisplayName = (db: D1Database, site: string, email: string) =>
+export const findDisplayName = (
+  db: D1Database,
+  access: Pick<SiteAccess, "incarnation" | "site">,
+  email: string
+) =>
   d1(
     "profiles.find",
     async () =>
       await db
         .prepare(
-          "SELECT display_name AS displayName FROM profiles WHERE site = ? AND email = ?"
+          `SELECT p.display_name AS displayName
+             FROM sites AS s
+             LEFT JOIN profiles AS p
+               ON p.site = s.name AND p.email = ?3
+            WHERE s.name = ?1 AND s.created_at = ?2 AND s.deleting_at IS NULL`
         )
-        .bind(site, email)
-        .first<{ displayName: string }>()
-  ).pipe(Effect.map((row) => row?.displayName ?? null));
+        .bind(access.site, access.incarnation, email)
+        .first<{ displayName: string | null }>()
+  ).pipe(
+    Effect.flatMap((row) =>
+      row === null
+        ? Effect.fail(siteNotFound())
+        : Effect.succeed(row.displayName)
+    )
+  );
 
 /**
  * 閲覧者の身元と、このサイトでの立場。匿名なら email は null で、
@@ -52,7 +66,7 @@ export const getIdentity = (ctx: PlatformContext) =>
       displayName:
         email === null
           ? null
-          : yield* findDisplayName(ctx.env.DB, ctx.access.site, email),
+          : yield* findDisplayName(ctx.env.DB, ctx.access, email),
       email,
       loginUrl: LOGIN_PATH,
       role: ctx.access.role,
@@ -74,17 +88,30 @@ export const putProfile = (
       });
     }
 
-    yield* d1(
+    const row = yield* d1(
       "profiles.put",
       async () =>
         await ctx.env.DB.prepare(
-          `INSERT INTO profiles (site, email, display_name, updated_at) VALUES (?, ?, ?, ?)
+          `INSERT INTO profiles (site, email, display_name, updated_at)
+           SELECT ?1, ?2, ?3, ?4
+            WHERE ${liveSiteSql("?1", "?5")}
            ON CONFLICT (site, email) DO UPDATE SET
-             display_name = excluded.display_name, updated_at = excluded.updated_at`
+             display_name = excluded.display_name, updated_at = excluded.updated_at
+           RETURNING email`
         )
-          .bind(ctx.access.site, email, body.displayName, ctx.now)
-          .run()
+          .bind(
+            ctx.access.site,
+            email,
+            body.displayName,
+            ctx.now,
+            ctx.access.incarnation
+          )
+          .first<{ email: string }>()
     );
+
+    if (row === null) {
+      return yield* siteNotFound();
+    }
 
     return { displayName: body.displayName, email };
   });

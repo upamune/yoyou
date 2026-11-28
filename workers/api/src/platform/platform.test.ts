@@ -1,7 +1,9 @@
+import { once } from "node:events";
+
 import { SESSION_COOKIE } from "@yoyou/access";
 import { accessClaims, createSigner, fakeJwks } from "@yoyou/access/testing";
 import type { TestSigner } from "@yoyou/access/testing";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -12,6 +14,19 @@ import { createApp } from "../app.ts";
 import type { Visibility } from "../domain.ts";
 import { startTestEnv } from "../testing/env.ts";
 import type { TestEnv } from "../testing/env.ts";
+import {
+  createDocument,
+  deleteDocument,
+  getDocument,
+  listCollections,
+  patchDocument,
+  queryDocuments,
+  setDocument,
+} from "./documents.ts";
+import { deleteFile, listFiles, serveFile, uploadFile } from "./files.ts";
+import { getIdentity, putProfile } from "./identity.ts";
+import { connectRoom, publishDbEvent } from "./realtime.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 const OWNER = "owner@example.test";
 const VIEWER = "viewer@example.test";
@@ -68,6 +83,64 @@ const requestBody = (options: PlatformCall) => {
 
 /** 10 分後（購読の登録の期限に使う）。 */
 const future = () => new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+const delayedBody = (payload: Uint8Array) => {
+  const events = new EventTarget();
+  const reading = once(events, "pull");
+  const gate = once(events, "release");
+
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull: async (controller) => {
+        events.dispatchEvent(new Event("pull"));
+        await gate;
+        controller.enqueue(payload);
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  return {
+    reading,
+    release: () => {
+      events.dispatchEvent(new Event("release"));
+    },
+    stream,
+  };
+};
+
+const failureTag = async <A, E extends { readonly _tag: string }>(
+  effect: Effect.Effect<A, E>
+) => {
+  const result = await Effect.runPromise(Effect.result(effect));
+
+  return result._tag === "Failure" ? result.failure._tag : "Success";
+};
+
+/** R2 の put 完了直後に hook を差し込む薄い包み（アップロード途中の競合を再現する）。 */
+const interceptingPut = (
+  bucket: R2Bucket,
+  afterPut: (key: string) => Promise<void>
+): R2Bucket => ({
+  createMultipartUpload: async (key, options) =>
+    await bucket.createMultipartUpload(key, options),
+  delete: async (keys) => {
+    await bucket.delete(keys);
+  },
+  get: async (key, options) => await bucket.get(key, options),
+  head: async (key) => await bucket.head(key),
+  list: async (options) => await bucket.list(options),
+  put: async (key, value, options) => {
+    const result = await bucket.put(key, value, options);
+
+    await afterPut(key);
+
+    return result;
+  },
+  resumeMultipartUpload: (key, uploadId) =>
+    bucket.resumeMultipartUpload(key, uploadId),
+});
 
 describe("プラットフォーム API", () => {
   let t: TestEnv;
@@ -1250,6 +1323,405 @@ describe("プラットフォーム API", () => {
 
       await write();
       expect(published).toHaveLength(1);
+    });
+  });
+
+  const seedSiteAt = async (
+    name: string,
+    visibility: Visibility,
+    createdAt: string
+  ) => {
+    await t.env.DB.prepare(
+      `INSERT INTO sites (name, visibility, owner_email, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+      .bind(name, visibility, OWNER, createdAt, createdAt)
+      .run();
+  };
+
+  const streamedRequest = async (
+    site: string,
+    path: string,
+    method: string,
+    payload: Uint8Array,
+    contentType: string,
+    as?: string
+  ) => {
+    const headers = await buildHeaders(site, { as, method });
+
+    headers.set("Content-Type", contentType);
+
+    const { reading, release, stream } = delayedBody(payload);
+
+    const init: RequestInit & { duplex: "half" } = {
+      body: stream,
+      duplex: "half",
+      headers,
+      method,
+    };
+
+    const req = new Request(
+      `https://${site}.example.test/_yoyou/api${path}`,
+      init
+    );
+
+    const response = app.request(req, undefined, t.env);
+
+    await reading;
+
+    return { release, response };
+  };
+
+  describe("サイトの削除と作り直しを挟む認可の失効（incarnation の原子的検証）", () => {
+    const OLD_INCARNATION = "2026-01-01T00:00:00.000Z";
+    const NEW_INCARNATION = "2026-01-02T00:00:00.000Z";
+
+    const recreatePrivate = async (name: string) => {
+      await t.env.DB.batch([
+        t.env.DB.prepare("DELETE FROM sites WHERE name = ?").bind(name),
+        t.env.DB.prepare(
+          `INSERT INTO sites (name, visibility, owner_email, created_at, updated_at)
+           VALUES (?, 'private', ?, ?, ?)`
+        ).bind(name, OWNER, NEW_INCARNATION, NEW_INCARNATION),
+      ]);
+    };
+
+    const staleContext = (
+      site: string,
+      email: string | null = STRANGER
+    ): PlatformContext => ({
+      access: {
+        canWrite: email !== null,
+        email,
+        incarnation: OLD_INCARNATION,
+        role: null,
+        site,
+        visibility: "public",
+      },
+      env: t.env,
+      now: NEW_INCARNATION,
+    });
+
+    it("認可後に本文を遅らせた匿名 POST /db/:collection/query は、作り直された private サイトの文書を読めない", async () => {
+      await seedSiteAt("race", "public", OLD_INCARNATION);
+
+      const pending = await streamedRequest(
+        "race",
+        "/db/posts/query",
+        "POST",
+        new TextEncoder().encode("{}"),
+        "application/json"
+      );
+
+      await recreatePrivate("race");
+      await call("race", "/db/posts/secret", {
+        as: OWNER,
+        json: { secret: "new-tenant-only" },
+        method: "PUT",
+      });
+
+      pending.release();
+
+      const res = await pending.response;
+
+      expect(res.status).toBe(404);
+    });
+
+    const MULTIPART_UPLOAD = [
+      "------yoyouboundary",
+      'Content-Disposition: form-data; name="file"; filename="evil.txt"',
+      "Content-Type: text/plain",
+      "",
+      "EVIL",
+      "------yoyouboundary--",
+      "",
+    ].join("\r\n");
+
+    it.each([
+      [
+        "POST /db/posts",
+        "POST",
+        "/db/posts",
+        JSON.stringify({ evil: true }),
+        "application/json",
+      ],
+      [
+        "PUT /db/posts/shared",
+        "PUT",
+        "/db/posts/shared",
+        JSON.stringify({ evil: true }),
+        "application/json",
+      ],
+      [
+        "PATCH /db/posts/shared",
+        "PATCH",
+        "/db/posts/shared",
+        JSON.stringify({ evil: true }),
+        "application/json",
+      ],
+      [
+        "PUT /identity/profile",
+        "PUT",
+        "/identity/profile",
+        JSON.stringify({ displayName: "hijacked" }),
+        "application/json",
+      ],
+      [
+        "POST /files",
+        "POST",
+        "/files",
+        MULTIPART_UPLOAD,
+        "multipart/form-data; boundary=----yoyouboundary",
+      ],
+    ] as const)(
+      "認可後に本文を遅らせた %s は作り直されたサイトに書けず R2 にも残らない",
+      async (_label, method, path, rawBody, contentType) => {
+        await seedSiteAt("race", "public", OLD_INCARNATION);
+
+        const pending = await streamedRequest(
+          "race",
+          path,
+          method,
+          new TextEncoder().encode(rawBody),
+          contentType,
+          STRANGER
+        );
+
+        await recreatePrivate("race");
+        await call("race", "/db/posts/shared", {
+          as: OWNER,
+          json: { owner: "new" },
+          method: "PUT",
+        });
+
+        pending.release();
+
+        const res = await pending.response;
+
+        expect(res.status).toBe(404);
+        await expect(
+          call("race", "/db/posts", { as: OWNER })
+        ).resolves.toMatchObject({
+          body: { documents: [{ data: { owner: "new" }, id: "shared" }] },
+        });
+        await expect(
+          t.env.DB.prepare(
+            "SELECT display_name AS displayName FROM profiles WHERE site = 'race' AND email = ?"
+          )
+            .bind(STRANGER)
+            .first<{ displayName: string }>()
+        ).resolves.toBeNull();
+        await expect(
+          call("race", "/files", { as: OWNER })
+        ).resolves.toMatchObject({ body: { files: [] } });
+        await expect(
+          t.env.SITES.list({ prefix: "uploads/race/" })
+        ).resolves.toMatchObject({ objects: [] });
+      }
+    );
+
+    it("旧 incarnation の認可スナップショットでは D1 の全読み書きと削除（documents / profiles / files / subscriptions）が 404 で拒まれる", async () => {
+      await seedSiteAt("race", "public", OLD_INCARNATION);
+      await recreatePrivate("race");
+
+      await call("race", "/db/posts/doc1", {
+        as: OWNER,
+        json: { secret: "v2" },
+        method: "PUT",
+      });
+      await t.env.DB.prepare(
+        "INSERT INTO profiles (site, email, display_name, updated_at) VALUES ('race', ?, 'new-name', ?)"
+      )
+        .bind(STRANGER, NEW_INCARNATION)
+        .run();
+
+      const uploadedId = idOf(
+        await call("race", "/files", {
+          as: OWNER,
+          form: fileForm("secret.txt", "TOPSECRET", "text/plain"),
+        })
+      );
+
+      const ctx = staleContext("race", STRANGER);
+
+      const tags = await Promise.all([
+        failureTag(listCollections(ctx)),
+        failureTag(queryDocuments(ctx, "posts", {})),
+        failureTag(getDocument(ctx, "posts", "doc1")),
+        failureTag(createDocument(ctx, "posts", { a: 1 })),
+        failureTag(setDocument(ctx, "posts", "doc1", { a: 1 })),
+        failureTag(patchDocument(ctx, "posts", "doc1", { a: 1 })),
+        failureTag(deleteDocument(ctx, "posts", "doc1")),
+        failureTag(getIdentity(ctx)),
+        failureTag(putProfile(ctx, { displayName: "old-name" })),
+        failureTag(listFiles(ctx, {})),
+        failureTag(
+          serveFile(ctx, uploadedId, {
+            ifNoneMatch: undefined,
+            ifRange: undefined,
+            range: undefined,
+          })
+        ),
+        failureTag(deleteFile(ctx, uploadedId)),
+        failureTag(
+          uploadFile(
+            ctx,
+            new File(["stale"], "stale.txt", { type: "text/plain" })
+          )
+        ),
+      ]);
+
+      expect(tags).toStrictEqual(
+        Array.from({ length: tags.length }, () => "NotFound")
+      );
+
+      // 新サイトの文書・プロフィール・ファイル本体がすべて無傷で残っている。
+      await expect(
+        call("race", "/db/posts/doc1", { as: OWNER })
+      ).resolves.toMatchObject({
+        body: { data: { secret: "v2" } },
+        status: 200,
+      });
+      await expect(
+        call("race", `/files/${uploadedId}`, { as: OWNER })
+      ).resolves.toMatchObject({ body: "TOPSECRET", status: 200 });
+      await expect(
+        t.env.DB.prepare(
+          "SELECT display_name AS displayName FROM profiles WHERE site = 'race' AND email = ?"
+        )
+          .bind(STRANGER)
+          .first<{ displayName: string }>()
+      ).resolves.toStrictEqual({ displayName: "new-name" });
+    });
+
+    it("R2 へのアップロード途中にサイトが作り直された場合、記録は失敗（404）し R2 オブジェクトも削除される", async () => {
+      await seedSiteAt("race", "public", OLD_INCARNATION);
+
+      let uploadedKey: string | null = null;
+
+      const racingSites = interceptingPut(t.env.SITES, async (key) => {
+        uploadedKey = key;
+        // checkQuota と SITES.put のあとに削除→再作成が完了した状態を再現する。
+        await recreatePrivate("race");
+      });
+
+      const ctx: PlatformContext = {
+        ...staleContext("race", STRANGER),
+        env: { ...t.env, SITES: racingSites },
+      };
+
+      const tag = await failureTag(
+        uploadFile(
+          ctx,
+          new File(["mid-race"], "mid.txt", { type: "text/plain" })
+        )
+      );
+
+      expect(tag).toBe("NotFound");
+      expect(uploadedKey).not.toBeNull();
+      await expect(t.env.SITES.head(uploadedKey ?? "")).resolves.toBeNull();
+      await expect(
+        call("race", "/files", { as: OWNER })
+      ).resolves.toMatchObject({ body: { files: [] } });
+    });
+
+    it("deleting_at が立ったサイトに対して旧 incarnation の操作は 404 で拒まれる", async () => {
+      await seedSiteAt("race", "public", OLD_INCARNATION);
+      await t.env.DB.prepare(
+        "UPDATE sites SET deleting_at = ? WHERE name = 'race'"
+      )
+        .bind(NEW_INCARNATION)
+        .run();
+
+      const ctx = staleContext("race", STRANGER);
+
+      const tags = await Promise.all([
+        failureTag(queryDocuments(ctx, "posts", {})),
+        failureTag(createDocument(ctx, "posts", { a: 1 })),
+        failureTag(putProfile(ctx, { displayName: "x" })),
+        failureTag(listFiles(ctx, {})),
+      ]);
+
+      expect(tags).toStrictEqual([
+        "NotFound",
+        "NotFound",
+        "NotFound",
+        "NotFound",
+      ]);
+    });
+
+    it("旧 incarnation の db 購読登録・期限切れ掃除は、作り直されたサイトの db_subscriptions に触れない", async () => {
+      await seedSiteAt("race", "public", OLD_INCARNATION);
+      await recreatePrivate("race");
+
+      const expired = new Date(Date.now() - 1000).toISOString();
+
+      await t.env.DB.prepare(
+        "INSERT INTO db_subscriptions (site, collection, expires_at) VALUES ('race', 'posts', ?)"
+      )
+        .bind(expired)
+        .run();
+
+      const published: string[] = [];
+
+      const fakeRooms = {
+        get: () => ({
+          fetch: async () =>
+            await Promise.resolve(new Response(null, { status: 200 })),
+          publish: async (payload: string) => {
+            published.push(payload);
+
+            return await Promise.resolve(0);
+          },
+        }),
+        idFromName: (name: string) => name,
+      };
+
+      // SAFETY: connectRoom / publishDbEvent は idFromName と get(...).fetch / publish しか呼ばない（realtime.ts）。
+      const env = {
+        ...t.env,
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+        ROOMS: fakeRooms as unknown as typeof t.env.ROOMS,
+      };
+
+      const staleCtx: PlatformContext = {
+        ...staleContext("race", STRANGER),
+        env,
+      };
+
+      const connectTag = await failureTag(
+        connectRoom(
+          staleCtx,
+          new Request("https://race.example.test/_yoyou/api/db/posts", {
+            headers: { Upgrade: "websocket" },
+          }),
+          "db",
+          "posts"
+        )
+      );
+
+      expect(connectTag).toBe("NotFound");
+
+      await Effect.runPromise(
+        publishDbEvent(
+          env,
+          { incarnation: OLD_INCARNATION, site: "race" },
+          "posts",
+          {
+            data: {},
+            event: { deletedAt: NEW_INCARNATION, id: "1", type: "delete" },
+          },
+          NEW_INCARNATION
+        )
+      );
+
+      expect(published).toStrictEqual([]);
+
+      const sub = await t.env.DB.prepare(
+        "SELECT expires_at AS expiresAt FROM db_subscriptions WHERE site = 'race' AND collection = 'posts'"
+      ).first<{ expiresAt: string }>();
+
+      expect(sub).toStrictEqual({ expiresAt: expired });
     });
   });
 });
