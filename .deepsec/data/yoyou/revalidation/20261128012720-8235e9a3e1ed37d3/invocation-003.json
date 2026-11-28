@@ -1,0 +1,96 @@
+{
+  "batchIndex": 4,
+  "label": "initial",
+  "timestamp": "2026-11-28T01:34:57.849Z",
+  "files": [
+    "apps/admin/src/routes/site/access.tsx",
+    "apps/admin/src/routes/sites.tsx",
+    "apps/admin/src/routes/tokens.tsx",
+    "apps/admin/src/lib/api/session.ts"
+  ],
+  "requested": [
+    {
+      "findingId": "finding_8f6e49eeefe7af3c",
+      "filePath": "apps/admin/src/routes/site/access.tsx",
+      "title": "Concurrent ACL changes can commit in the opposite order",
+      "alias": "F1"
+    },
+    {
+      "findingId": "finding_5729fc9bd6bdd3e5",
+      "filePath": "apps/admin/src/routes/sites.tsx",
+      "title": "Rapid visibility changes can leave a site publicly exposed",
+      "alias": "F2"
+    },
+    {
+      "findingId": "finding_0b1f25bb7934889d",
+      "filePath": "apps/admin/src/routes/tokens.tsx",
+      "title": "Revoking the current session does not log the user out",
+      "alias": "F3"
+    },
+    {
+      "findingId": "finding_25b8eabc4ea8747a",
+      "filePath": "apps/admin/src/lib/api/session.ts",
+      "title": "An in-flight session exchange can authorize operations after logout",
+      "alias": "F4"
+    }
+  ],
+  "rawResponses": [
+    {
+      "kind": "initial",
+      "rawText": "```json\n[\n  {\n    \"findingId\": \"F1\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The existing visibility, path-rule, invitation-role, and invitation-delete controls are not disabled while their mutations are pending. Their hooks call unscoped TanStack Query mutations, and the application supplies no global mutation scope, so repeated calls run concurrently. The `previous` fields are used only to construct undo operations and are never included as API preconditions. Server-side visibility updates, path-rule upserts, invitation upserts, and invitation deletes are unconditional D1 writes without a revision or expected-current-value check. Thus a private→public→private sequence can commit in the opposite order and finish as public, while a delayed role PUT can upsert an invitation after a DELETE has removed it. Query invalidation merely reloads whichever state ultimately reached D1 and cannot recover the administrator's intended ordering. Authentication and sharing-scope checks prevent an external attacker from invoking these operations, but they do not mitigate overlapping authorized actions. Git history shows this behavior was introduced in commit 6866962 and remains unchanged, so the reported high-impact non-security race is real.\"\n  },\n  {\n    \"findingId\": \"F2\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The site-list visibility menu disables only the option equal to the current value; it does not use `change.isPending` to disable the menu during a request. `useSetVisibility` has no TanStack mutation scope, and the application-wide mutation defaults add no serialization. Its optimistic cache update makes the new value immediately selectable in the opposite direction, allowing the user to reopen the menu and issue another change before the first completes. Both requests send only the desired visibility, while `previous` remains client-side undo metadata. The API ultimately executes an unconditional `UPDATE sites SET visibility = ... WHERE name = ?`, with no version or expected-value predicate. Consequently, a public request that reaches D1 after a subsequently issued private request leaves the site public, and later cache invalidation faithfully displays that incorrect final state. Same-origin and authorization checks limit the trigger to an authorized administrator but do not enforce request ordering. The relevant code has not changed since its introduction in commit 6866962, so this is a real HIGH_BUG rather than a duplicate of F1, which is in another file.\"\n  },\n  {\n    \"findingId\": \"F3\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The current session ID is used only to change the tooltip text; the revoke button still invokes the same generic `useRevokeToken` path as every other row. After the undo delay, that path sends `DELETE /v1/tokens/:id`, and the server authenticates the current bearer before revoking that token successfully. Nothing clears the in-memory `SessionStore` or invokes the dedicated logout routine. The mutation then invalidates the active session-token query, whose refetch first uses the still-cached but revoked bearer and receives 401. `makeApi` explicitly handles that 401 by calling `session.refresh`, exchanging the still-valid Cloudflare Access login for a new session, storing it, and retrying the query. Even if immediate invalidation did not refetch, the next authenticated operation would follow the same refresh path. The actual `logout` helper clears local session state, revokes via `/v1/session`, and navigates to `/cdn-cgi/access/logout`, but the token-row action never calls it. This unchanged behavior dates to commit 6866962 and concretely contradicts the UI's promise that revoking the current session logs the user out.\"\n  },\n  {\n    \"findingId\": \"F4\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"An exchange captures `generation` and conditionally stores its result, but `exchangeOnce` returns the newly issued session even when the generation no longer matches. Callers in `makeApi` consume that returned session directly and can therefore send their original management request with its bearer token after logout has cleared the store. Logout increments the generation, nulls `inflight`, clears the stored session, and revokes only the token that was stored when logout began. A session issued by the already-running exchange is consequently neither stored nor revoked and remains valid in D1 until its normal expiry. A concrete sequence is an API operation receiving 401 and starting a refresh, followed by the user logging out before the exchange completes; the exchange can return a new token and the waiting operation can dispatch with it. There is a second race because the old exchange's unconditional `finally { inflight = null; }` can erase a newer post-logout exchange reference, allowing additional exchanges instead of deduplicating them. The existing regression test checks only that `current()` remains null and does not assert that the stale promise rejects or that its result cannot authorize a request. The code and test remain as introduced in commit 6866962, so both reported race effects are present.\"\n  }\n]\n```",
+      "parsedCount": 4
+    }
+  ],
+  "repairAttempts": 0,
+  "parsedVerdicts": [
+    {
+      "findingId": "F1",
+      "verdict": "true-positive",
+      "reasoning": "The existing visibility, path-rule, invitation-role, and invitation-delete controls are not disabled while their mutations are pending. Their hooks call unscoped TanStack Query mutations, and the application supplies no global mutation scope, so repeated calls run concurrently. The `previous` fields are used only to construct undo operations and are never included as API preconditions. Server-side visibility updates, path-rule upserts, invitation upserts, and invitation deletes are unconditional D1 writes without a revision or expected-current-value check. Thus a private→public→private sequence can commit in the opposite order and finish as public, while a delayed role PUT can upsert an invitation after a DELETE has removed it. Query invalidation merely reloads whichever state ultimately reached D1 and cannot recover the administrator's intended ordering. Authentication and sharing-scope checks prevent an external attacker from invoking these operations, but they do not mitigate overlapping authorized actions. Git history shows this behavior was introduced in commit 6866962 and remains unchanged, so the reported high-impact non-security race is real."
+    },
+    {
+      "findingId": "F2",
+      "verdict": "true-positive",
+      "reasoning": "The site-list visibility menu disables only the option equal to the current value; it does not use `change.isPending` to disable the menu during a request. `useSetVisibility` has no TanStack mutation scope, and the application-wide mutation defaults add no serialization. Its optimistic cache update makes the new value immediately selectable in the opposite direction, allowing the user to reopen the menu and issue another change before the first completes. Both requests send only the desired visibility, while `previous` remains client-side undo metadata. The API ultimately executes an unconditional `UPDATE sites SET visibility = ... WHERE name = ?`, with no version or expected-value predicate. Consequently, a public request that reaches D1 after a subsequently issued private request leaves the site public, and later cache invalidation faithfully displays that incorrect final state. Same-origin and authorization checks limit the trigger to an authorized administrator but do not enforce request ordering. The relevant code has not changed since its introduction in commit 6866962, so this is a real HIGH_BUG rather than a duplicate of F1, which is in another file."
+    },
+    {
+      "findingId": "F3",
+      "verdict": "true-positive",
+      "reasoning": "The current session ID is used only to change the tooltip text; the revoke button still invokes the same generic `useRevokeToken` path as every other row. After the undo delay, that path sends `DELETE /v1/tokens/:id`, and the server authenticates the current bearer before revoking that token successfully. Nothing clears the in-memory `SessionStore` or invokes the dedicated logout routine. The mutation then invalidates the active session-token query, whose refetch first uses the still-cached but revoked bearer and receives 401. `makeApi` explicitly handles that 401 by calling `session.refresh`, exchanging the still-valid Cloudflare Access login for a new session, storing it, and retrying the query. Even if immediate invalidation did not refetch, the next authenticated operation would follow the same refresh path. The actual `logout` helper clears local session state, revokes via `/v1/session`, and navigates to `/cdn-cgi/access/logout`, but the token-row action never calls it. This unchanged behavior dates to commit 6866962 and concretely contradicts the UI's promise that revoking the current session logs the user out."
+    },
+    {
+      "findingId": "F4",
+      "verdict": "true-positive",
+      "reasoning": "An exchange captures `generation` and conditionally stores its result, but `exchangeOnce` returns the newly issued session even when the generation no longer matches. Callers in `makeApi` consume that returned session directly and can therefore send their original management request with its bearer token after logout has cleared the store. Logout increments the generation, nulls `inflight`, clears the stored session, and revokes only the token that was stored when logout began. A session issued by the already-running exchange is consequently neither stored nor revoked and remains valid in D1 until its normal expiry. A concrete sequence is an API operation receiving 401 and starting a refresh, followed by the user logging out before the exchange completes; the exchange can return a new token and the waiting operation can dispatch with it. There is a second race because the old exchange's unconditional `finally { inflight = null; }` can erase a newer post-logout exchange reference, allowing additional exchanges instead of deduplicating them. The existing regression test checks only that `current()` remains null and does not assert that the stale promise rejects or that its result cannot authorize a request. The code and test remain as introduced in commit 6866962, so both reported race effects are present."
+    }
+  ],
+  "reconciliation": {
+    "matches": [
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F1",
+        "resolvedFindingId": "finding_8f6e49eeefe7af3c"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F2",
+        "resolvedFindingId": "finding_5729fc9bd6bdd3e5"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F3",
+        "resolvedFindingId": "finding_0b1f25bb7934889d"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F4",
+        "resolvedFindingId": "finding_25b8eabc4ea8747a"
+      }
+    ],
+    "missingFindingIds": [],
+    "unknownVerdicts": [],
+    "ambiguousVerdicts": []
+  },
+  "persistedCount": 4,
+  "unresolvedFindingIds": []
+}

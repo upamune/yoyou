@@ -1,0 +1,146 @@
+{
+  "batchIndex": 0,
+  "label": "initial",
+  "timestamp": "2026-11-28T01:32:23.059Z",
+  "files": [
+    "workers/api/src/platform/room-protocol.ts",
+    "workers/api/src/platform/viewer.ts",
+    "workers/api/src/platform/files.ts",
+    "workers/api/src/platform/query.ts",
+    "workers/api/src/platform/realtime.ts"
+  ],
+  "requested": [
+    {
+      "findingId": "finding_f9bee92f0b77d180",
+      "filePath": "workers/api/src/platform/room-protocol.ts",
+      "title": "Legacy WebSocket connections can survive site recreation and join the new tenant",
+      "alias": "F1"
+    },
+    {
+      "findingId": "finding_13c0eea928346c52",
+      "filePath": "workers/api/src/platform/room-protocol.ts",
+      "title": "Closing stale sockets broadcasts the previous tenant's identity to the recreated site",
+      "alias": "F2"
+    },
+    {
+      "findingId": "finding_b3bba26c8abc37aa",
+      "filePath": "workers/api/src/platform/viewer.ts",
+      "title": "Stale authorization survives site deletion and name reuse",
+      "alias": "F3"
+    },
+    {
+      "findingId": "finding_d8d3f590a96ff1d8",
+      "filePath": "workers/api/src/platform/files.ts",
+      "title": "File storage is not scoped to the authorized site incarnation",
+      "alias": "F4"
+    },
+    {
+      "findingId": "finding_093333c2e1db94f0",
+      "filePath": "workers/api/src/platform/query.ts",
+      "title": "Document queries can cross into a recreated site's namespace",
+      "alias": "F5"
+    },
+    {
+      "findingId": "finding_c4a425bb24fc5531",
+      "filePath": "workers/api/src/platform/realtime.ts",
+      "title": "Expired subscription registrations persist indefinitely for unused collections",
+      "alias": "F6"
+    },
+    {
+      "findingId": "finding_dc523b683238dbd3",
+      "filePath": "workers/api/src/platform/realtime.ts",
+      "title": "Arbitrary room names bypass per-room limits and create unbounded Durable Objects",
+      "alias": "F7"
+    }
+  ],
+  "rawResponses": [
+    {
+      "kind": "initial",
+      "rawText": "```json\n[\n  {\n    \"findingId\": \"F1\",\n    \"verdict\": \"true-positive\",\n    \"adjustedSeverity\": \"MEDIUM\",\n    \"reasoning\": \"The Attachment schema deliberately accepts serialized connections without an incarnation, and isStaleConnection returns false whenever that field is absent. During an upgrade from the pre-incarnation implementation, such a hibernated socket therefore survives dropStale even when a connection carrying the recreated site's newer incarnation arrives. Room.fetch includes the legacy attachment in existing, so onJoin exposes the new and legacy peers to each other. Subsequent webSocketMessage handling also retains the legacy socket because connections() computes the newest defined incarnation but still does not reject attachments without one; a persisted canSend value then permits messages into the replacement site's room. The internal attachment header cannot be forged externally, and current attachmentFor always supplies an incarnation, so exploitation is limited to genuine pre-migration sockets. Such sockets also have a nominal one-hour lifetime, requiring the code upgrade and site deletion/recreation to occur in that window. This is a real authorization failure under the explicitly supported migration state, but those substantial temporal prerequisites make MEDIUM more appropriate than HIGH.\"\n  },\n  {\n    \"findingId\": \"F2\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"A new-incarnation connection causes Room.fetch to call dropStale, which closes and removes old-incarnation sockets from the peer set used for the new join. The implementation itself documents that closing these sockets leads to webSocketClose, and the closing handshake can complete after the new socket has been accepted. webSocketClose calls leave, which obtains rest through connections(ws) without passing an expected incarnation. The new site's sockets are therefore included in rest, and onLeave has no incarnation comparison before constructing deliveries. peerFor uses the recipient's showEmails flag, so a recipient on a private or invited replacement site receives the previous participant's email in addition to their peer ID and display name. An old client can ensure the relevant ordering by completing the server-initiated close handshake only after the replacement connection has joined. The old connection is prevented from continuing normal messaging, but the cross-incarnation leave event and identity disclosure remain real, making the stated MEDIUM severity appropriate.\"\n  },\n  {\n    \"findingId\": \"F3\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The platform middleware calls resolveAccess once, stores the resulting SiteAccess snapshot, and only then invokes the route handler. Body-bearing handlers subsequently await c.req.json(), c.req.formData(), or c.req.text(), leaving a controllable interval after authorization but before the tenant-sensitive operation. Site deletion marks the row, purges its children and R2 prefixes, removes the sites row, and only then permits the same name to be recreated with a different created_at value. Although resolveAccess records the original created_at as incarnation, the document, profile, and file operations use only ctx.access.site and never compare that incarnation with the live sites row. A request authorized while the old site was public can consequently finish a query after a private replacement exists and read its documents; an authenticated old-site request can similarly write documents, profiles, or files under the replacement site's foreign key. Origin checking prevents sibling-origin CSRF but does not invalidate a same-host request already authorized before recreation, and the database/file rate limiter also runs before the handler reads the body. docs/PLATFORM.md explicitly lists this deletion-and-recreation race as an unimplemented limitation, and the inspected history contains no later patch. The result is a genuine cross-tenant confidentiality and integrity failure with broad platform impact, so the original HIGH severity is defensible despite the race and administrative lifecycle prerequisite.\"\n  },\n  {\n    \"findingId\": \"F4\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The upload route resolves access and applies its rate limit before readForm consumes the multipart body, so a client can keep an old-incarnation request pending across deletion and recreation. uploadFile later checks only the cached canWrite value, while checkQuota queries site_files solely by the reusable site name. objectKey is uploads/<site>/<id>, with no incarnation component, and recordFile inserts metadata using only that same site name. If the replacement sites row exists when recordFile runs, its foreign key is satisfied and the file becomes visible in the replacement site's list and serving routes. Cleanup only removes the R2 object when metadata recording fails; it provides no protection when the insert successfully attaches to the new site. The deletion purge also cannot remove an object written after the purge completed and the name was recreated. This gives a concrete file-injection and quota-consumption attack under the stated race, and MEDIUM is appropriate.\"\n  },\n  {\n    \"findingId\": \"F5\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"POST /db/:collection/query authorizes the request in preparePlatform before readBody waits for and parses QueryBody. buildQuery then generates a db_documents query constrained only by site and collection; it receives neither SiteAccess.incarnation nor a live-site predicate. After deletion cascades away the old documents and the same name is recreated, the delayed SQL therefore selects the replacement site's rows. An anonymous request authorized while the old site was public can use this to query a newly private or invited replacement without satisfying its ACL. isCrossOriginWrite does not help because a direct client may omit Origin, and an already loaded page retains the same hostname origin across tenant recreation. No subsequent middleware or D1 condition revalidates created_at or deleting_at, so this is a real MEDIUM-severity cross-tenant read.\"\n  },\n  {\n    \"findingId\": \"F6\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"Each successful database WebSocket handshake calls registerSubscription, which upserts one db_subscriptions row keyed by the attacker-selected site and collection. CollectionName permits an enormous number of distinct valid names, and closing the WebSocket does not remove or shorten the corresponding registration. The expires_at column is consulted by publishDbEvent, but dropExpiredSubscription is called only after a write publishes to that exact site and collection. Consequently an expired row for a unique collection that never receives a write has no cleanup path other than deleting the entire site. Anonymous users may create these rows on a public site, and the database limiter's default 300 requests per viewer per minute and 3,000 per site per minute only bounds the rate, not cumulative cardinality. A single IP can therefore accumulate hundreds of thousands of permanent D1 rows over time, with both write and storage costs. The attack is slow but concrete and unbounded at the application level, supporting the stated MEDIUM severity.\"\n  },\n  {\n    \"findingId\": \"F7\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"RoomName validates syntax and length but imposes no bound on how many distinct names a viewer or site may use. objectName incorporates that name into idFromName, and connectRoom fetches the resulting stub, so every distinct room activates a separate Durable Object instance. MAX_PEERS and MAX_CONNECTIONS_PER_VIEWER are enforced only against the connections held by that single object and are reset simply by selecting another room name. preparePlatform calls checkPlatformRate only when limitedApiOf returns db, files, or warehouse; the rooms segment is explicitly outside those limits. An anonymous direct WebSocket client can connect to a public site without a JWT, and omission of Origin is accepted for non-browser clients, so same-origin browser protections do not prevent the abuse. There is also no site-wide connection registry, active-room cap, or alarm that proactively enforces the nominal connection expiration across idle objects. This permits unbounded handshake activity and concurrent room objects up to Cloudflare account limits, making the expensive-resource abuse a true positive at MEDIUM severity.\"\n  }\n]\n```",
+      "parsedCount": 7
+    }
+  ],
+  "repairAttempts": 0,
+  "parsedVerdicts": [
+    {
+      "findingId": "F1",
+      "verdict": "true-positive",
+      "adjustedSeverity": "MEDIUM",
+      "reasoning": "The Attachment schema deliberately accepts serialized connections without an incarnation, and isStaleConnection returns false whenever that field is absent. During an upgrade from the pre-incarnation implementation, such a hibernated socket therefore survives dropStale even when a connection carrying the recreated site's newer incarnation arrives. Room.fetch includes the legacy attachment in existing, so onJoin exposes the new and legacy peers to each other. Subsequent webSocketMessage handling also retains the legacy socket because connections() computes the newest defined incarnation but still does not reject attachments without one; a persisted canSend value then permits messages into the replacement site's room. The internal attachment header cannot be forged externally, and current attachmentFor always supplies an incarnation, so exploitation is limited to genuine pre-migration sockets. Such sockets also have a nominal one-hour lifetime, requiring the code upgrade and site deletion/recreation to occur in that window. This is a real authorization failure under the explicitly supported migration state, but those substantial temporal prerequisites make MEDIUM more appropriate than HIGH."
+    },
+    {
+      "findingId": "F2",
+      "verdict": "true-positive",
+      "reasoning": "A new-incarnation connection causes Room.fetch to call dropStale, which closes and removes old-incarnation sockets from the peer set used for the new join. The implementation itself documents that closing these sockets leads to webSocketClose, and the closing handshake can complete after the new socket has been accepted. webSocketClose calls leave, which obtains rest through connections(ws) without passing an expected incarnation. The new site's sockets are therefore included in rest, and onLeave has no incarnation comparison before constructing deliveries. peerFor uses the recipient's showEmails flag, so a recipient on a private or invited replacement site receives the previous participant's email in addition to their peer ID and display name. An old client can ensure the relevant ordering by completing the server-initiated close handshake only after the replacement connection has joined. The old connection is prevented from continuing normal messaging, but the cross-incarnation leave event and identity disclosure remain real, making the stated MEDIUM severity appropriate."
+    },
+    {
+      "findingId": "F3",
+      "verdict": "true-positive",
+      "reasoning": "The platform middleware calls resolveAccess once, stores the resulting SiteAccess snapshot, and only then invokes the route handler. Body-bearing handlers subsequently await c.req.json(), c.req.formData(), or c.req.text(), leaving a controllable interval after authorization but before the tenant-sensitive operation. Site deletion marks the row, purges its children and R2 prefixes, removes the sites row, and only then permits the same name to be recreated with a different created_at value. Although resolveAccess records the original created_at as incarnation, the document, profile, and file operations use only ctx.access.site and never compare that incarnation with the live sites row. A request authorized while the old site was public can consequently finish a query after a private replacement exists and read its documents; an authenticated old-site request can similarly write documents, profiles, or files under the replacement site's foreign key. Origin checking prevents sibling-origin CSRF but does not invalidate a same-host request already authorized before recreation, and the database/file rate limiter also runs before the handler reads the body. docs/PLATFORM.md explicitly lists this deletion-and-recreation race as an unimplemented limitation, and the inspected history contains no later patch. The result is a genuine cross-tenant confidentiality and integrity failure with broad platform impact, so the original HIGH severity is defensible despite the race and administrative lifecycle prerequisite."
+    },
+    {
+      "findingId": "F4",
+      "verdict": "true-positive",
+      "reasoning": "The upload route resolves access and applies its rate limit before readForm consumes the multipart body, so a client can keep an old-incarnation request pending across deletion and recreation. uploadFile later checks only the cached canWrite value, while checkQuota queries site_files solely by the reusable site name. objectKey is uploads/<site>/<id>, with no incarnation component, and recordFile inserts metadata using only that same site name. If the replacement sites row exists when recordFile runs, its foreign key is satisfied and the file becomes visible in the replacement site's list and serving routes. Cleanup only removes the R2 object when metadata recording fails; it provides no protection when the insert successfully attaches to the new site. The deletion purge also cannot remove an object written after the purge completed and the name was recreated. This gives a concrete file-injection and quota-consumption attack under the stated race, and MEDIUM is appropriate."
+    },
+    {
+      "findingId": "F5",
+      "verdict": "true-positive",
+      "reasoning": "POST /db/:collection/query authorizes the request in preparePlatform before readBody waits for and parses QueryBody. buildQuery then generates a db_documents query constrained only by site and collection; it receives neither SiteAccess.incarnation nor a live-site predicate. After deletion cascades away the old documents and the same name is recreated, the delayed SQL therefore selects the replacement site's rows. An anonymous request authorized while the old site was public can use this to query a newly private or invited replacement without satisfying its ACL. isCrossOriginWrite does not help because a direct client may omit Origin, and an already loaded page retains the same hostname origin across tenant recreation. No subsequent middleware or D1 condition revalidates created_at or deleting_at, so this is a real MEDIUM-severity cross-tenant read."
+    },
+    {
+      "findingId": "F6",
+      "verdict": "true-positive",
+      "reasoning": "Each successful database WebSocket handshake calls registerSubscription, which upserts one db_subscriptions row keyed by the attacker-selected site and collection. CollectionName permits an enormous number of distinct valid names, and closing the WebSocket does not remove or shorten the corresponding registration. The expires_at column is consulted by publishDbEvent, but dropExpiredSubscription is called only after a write publishes to that exact site and collection. Consequently an expired row for a unique collection that never receives a write has no cleanup path other than deleting the entire site. Anonymous users may create these rows on a public site, and the database limiter's default 300 requests per viewer per minute and 3,000 per site per minute only bounds the rate, not cumulative cardinality. A single IP can therefore accumulate hundreds of thousands of permanent D1 rows over time, with both write and storage costs. The attack is slow but concrete and unbounded at the application level, supporting the stated MEDIUM severity."
+    },
+    {
+      "findingId": "F7",
+      "verdict": "true-positive",
+      "reasoning": "RoomName validates syntax and length but imposes no bound on how many distinct names a viewer or site may use. objectName incorporates that name into idFromName, and connectRoom fetches the resulting stub, so every distinct room activates a separate Durable Object instance. MAX_PEERS and MAX_CONNECTIONS_PER_VIEWER are enforced only against the connections held by that single object and are reset simply by selecting another room name. preparePlatform calls checkPlatformRate only when limitedApiOf returns db, files, or warehouse; the rooms segment is explicitly outside those limits. An anonymous direct WebSocket client can connect to a public site without a JWT, and omission of Origin is accepted for non-browser clients, so same-origin browser protections do not prevent the abuse. There is also no site-wide connection registry, active-room cap, or alarm that proactively enforces the nominal connection expiration across idle objects. This permits unbounded handshake activity and concurrent room objects up to Cloudflare account limits, making the expensive-resource abuse a true positive at MEDIUM severity."
+    }
+  ],
+  "reconciliation": {
+    "matches": [
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F1",
+        "resolvedFindingId": "finding_f9bee92f0b77d180"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F2",
+        "resolvedFindingId": "finding_13c0eea928346c52"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F3",
+        "resolvedFindingId": "finding_b3bba26c8abc37aa"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F4",
+        "resolvedFindingId": "finding_d8d3f590a96ff1d8"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F5",
+        "resolvedFindingId": "finding_093333c2e1db94f0"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F6",
+        "resolvedFindingId": "finding_c4a425bb24fc5531"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F7",
+        "resolvedFindingId": "finding_dc523b683238dbd3"
+      }
+    ],
+    "missingFindingIds": [],
+    "unknownVerdicts": [],
+    "ambiguousVerdicts": []
+  },
+  "persistedCount": 7,
+  "unresolvedFindingIds": []
+}

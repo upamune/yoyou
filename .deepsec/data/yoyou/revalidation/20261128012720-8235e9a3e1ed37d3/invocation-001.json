@@ -1,0 +1,129 @@
+{
+  "batchIndex": 2,
+  "label": "initial",
+  "timestamp": "2026-11-28T01:32:04.658Z",
+  "files": [
+    "workers/delivery/src/handler.ts",
+    "packages/access/src/index.ts",
+    "packages/cli/src/bundle.ts",
+    "packages/cli/src/init.ts",
+    "packages/cli/src/mcp.ts"
+  ],
+  "requested": [
+    {
+      "findingId": "finding_fafb368e49f775a4",
+      "filePath": "workers/delivery/src/handler.ts",
+      "title": "Sibling-site cookie tossing can substitute the login identity",
+      "alias": "F1"
+    },
+    {
+      "findingId": "finding_e00c311b9c1866b5",
+      "filePath": "workers/delivery/src/handler.ts",
+      "title": "R2 reads are not bound to the site incarnation used for authorization",
+      "alias": "F2"
+    },
+    {
+      "findingId": "finding_a87127f81efa8181",
+      "filePath": "packages/access/src/index.ts",
+      "title": "Concurrent forged JWTs bypass the JWKS refresh throttle",
+      "alias": "F3"
+    },
+    {
+      "findingId": "finding_0c707248edac4498",
+      "filePath": "packages/cli/src/bundle.ts",
+      "title": "Deferred path-based reads permit symlink-swap file exfiltration",
+      "alias": "F4"
+    },
+    {
+      "findingId": "finding_122bea275c535ce9",
+      "filePath": "packages/cli/src/init.ts",
+      "title": "Project-controlled symlinks can redirect init writes outside the project",
+      "alias": "F5"
+    },
+    {
+      "findingId": "finding_aa18daf92077bdf1",
+      "filePath": "packages/cli/src/mcp.ts",
+      "title": "Workspace containment can be raced before directory collection",
+      "alias": "F6"
+    }
+  ],
+  "rawResponses": [
+    {
+      "kind": "initial",
+      "rawText": "```json\n[\n  {\n    \"findingId\": \"F1\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The current login flow sets a host-only random state cookie and deletes known parent-domain `CF_Authorization` cookies before redirecting to `/_yoyou/auth`. A malicious sibling can recreate a `Domain=<BASE_DOMAIN>` cookie after that response, and the documented wildcard Access application shares an audience across site hosts. The callback verifies that the browser retained the state, but the state contains no expected email or other binding to the Access identity. `identifyLogin` deliberately reads only the Access assertion, so an attacker-controlled but otherwise valid Access JWT can be promoted into `__Host-yoyou-access` without comparison to a prior identity. `safeNextUrl` prevents an external redirect but does not mitigate this identity substitution. When `next` is an invitation URL, `joinLink` subsequently resolves the attacker email from the new session and `join.ts` writes that email into the invitation table. This requires timing the cookie replacement and an attacker already allowed by the shared Access policy, but `docs/DELIVERY.md` explicitly acknowledges this remaining weakness, and no subsequent commit has patched it.\"\n  },\n  {\n    \"findingId\": \"F2\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"`loadSite` returns the site's `created_at` incarnation and the handler performs the ACL decision against that record before accessing R2. The incarnation is included in the Cache API key, which prevents ordinary edge-cache collisions, but `serveObject` calls `objectKey` using only site, revision, and file path. The corresponding upload and deletion code also uses `sites/<site>/revisions/<number>/` without an incarnation component, while revision numbers restart after a site's D1 records are deleted. On an edge-cache miss, an in-flight request authorized against an old public incarnation can therefore linearize its R2 read after the same key has been recreated for a new private incarnation. Site deletion blocks name reuse until its purge completes, but it cannot revoke delivery requests or asynchronous cleanup/upload work that already passed an earlier D1 check. The pruning and failed-deploy cleanup paths similarly validate incarnation in D1 separately from deleting a name-based R2 prefix, leaving another cross-service race window. The current history has not changed these R2 key formats, so the underlying cross-incarnation isolation failure remains present.\"\n  },\n  {\n    \"findingId\": \"F3\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"`verifyAccessToken` parses the attacker-controlled JWT header and calls `getKey` with its `kid` before performing signature verification. `getKey` reads the cached entry, decides that a refresh is due, and awaits `refresh`, but neither `attemptedAt` nor an in-flight marker is stored before the asynchronous JWKS fetch begins. Concurrent requests on a cold cache can consequently all observe `NO_KEYS`; the same occurs for unknown kids once the refresh interval has elapsed. Each request then starts its own `fetchJwks`, and the cache is updated only when each independent operation completes, allowing older completions to overwrite later state as well. A valid-shaped but unsigned token is sufficient to reach this point, and regular delivery/platform routes can be reached with a raw assertion header or forged session-cookie header without passing through the Access-protected callback. The existing tests cover sequential refresh throttling but contain no concurrent cold-cache or unknown-kid case. No later commit introduces refresh coalescing or an atomic pre-fetch attempt timestamp, so the outbound-request amplification is real.\"\n  },\n  {\n    \"findingId\": \"F4\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"`collectDirectory` records each file as an `UploadEntry` whose `load` effect retains only a pathname and defers `readFile` until `toFormData`. For an ordinary file, the `Dirent` result is checked before `lstat`, but the returned `lstat` value is used only for its size and is not rechecked with `isFile()`. A concurrent writer can therefore replace the file with a symlink either before that `lstat` or at any point before the deferred load. Node's `readFile(path)` follows the replacement symlink, allowing a small outside secret readable by the CLI user to be uploaded under the original site path. Entries initially reached through allowed symlinks retain a canonical target pathname but remain vulnerable if that target or one of its parent components is replaced. Per-file and total validation uses the earlier sizes rather than the bytes loaded into each Blob, so the same race can also bypass local memory limits, even though server-side limits may later reject the request. The CLI and MCP deployment paths both use this collection-then-load design, and the relevant code remains unchanged since its introduction.\"\n  },\n  {\n    \"findingId\": \"F5\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"`initProject` constructs destinations with `path.join` and uses `readFile`, recursive `mkdir`, and `writeFile` without inspecting any component with `lstat` or resolving containment. An attacker-controlled checkout can therefore contain a leaf or parent symlink that directs these operations outside the requested project root. In particular, a `.mcp.json` symlink to an outside valid JSON object without `mcpServers.yoyou` passes the non-force checks and is rewritten with the added server entry. Existing skill-file symlinks are overwritten with `--force`, while dangling leaf symlinks or symlinked parent directories can also create files outside the project without requiring an existing destination. The `existing !== null` checks only protect content the command considers user-modified; they do not verify the destination's filesystem identity or location. `writeFile` follows the symlink and truncates the resolved target rather than atomically replacing the link itself. No current or historical follow-up adds containment, no-follow opening, or atomic rename protection.\"\n  },\n  {\n    \"findingId\": \"F6\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"`resolveDirectory` canonicalizes the workspace and requested directory and correctly rejects a target whose resolved path is already outside the workspace. It then returns only the resolved pathname string, with no open descriptor or filesystem identity carried into collection. A concurrent process can rename the checked directory and place a symlink at the same pathname before `collectDirectory` performs its own `realpath`. That second resolution accepts the outside directory as the new bundle root because `collectDirectory` has no workspace parameter or containment check. Files such as `id_rsa` or `credentials` do not begin with a dot and can then survive the bundle exclusions, be read by `toFormData`, and be deployed. Although exploitation requires concurrent workspace mutation, the code explicitly presents this check as the MCP prompt-injection confinement boundary, so such a swap defeats a security guarantee rather than merely changing normal input. The implementation has remained structurally unchanged since the MCP deployment feature was introduced.\"\n  }\n]\n```",
+      "parsedCount": 6
+    }
+  ],
+  "repairAttempts": 0,
+  "parsedVerdicts": [
+    {
+      "findingId": "F1",
+      "verdict": "true-positive",
+      "reasoning": "The current login flow sets a host-only random state cookie and deletes known parent-domain `CF_Authorization` cookies before redirecting to `/_yoyou/auth`. A malicious sibling can recreate a `Domain=<BASE_DOMAIN>` cookie after that response, and the documented wildcard Access application shares an audience across site hosts. The callback verifies that the browser retained the state, but the state contains no expected email or other binding to the Access identity. `identifyLogin` deliberately reads only the Access assertion, so an attacker-controlled but otherwise valid Access JWT can be promoted into `__Host-yoyou-access` without comparison to a prior identity. `safeNextUrl` prevents an external redirect but does not mitigate this identity substitution. When `next` is an invitation URL, `joinLink` subsequently resolves the attacker email from the new session and `join.ts` writes that email into the invitation table. This requires timing the cookie replacement and an attacker already allowed by the shared Access policy, but `docs/DELIVERY.md` explicitly acknowledges this remaining weakness, and no subsequent commit has patched it."
+    },
+    {
+      "findingId": "F2",
+      "verdict": "true-positive",
+      "reasoning": "`loadSite` returns the site's `created_at` incarnation and the handler performs the ACL decision against that record before accessing R2. The incarnation is included in the Cache API key, which prevents ordinary edge-cache collisions, but `serveObject` calls `objectKey` using only site, revision, and file path. The corresponding upload and deletion code also uses `sites/<site>/revisions/<number>/` without an incarnation component, while revision numbers restart after a site's D1 records are deleted. On an edge-cache miss, an in-flight request authorized against an old public incarnation can therefore linearize its R2 read after the same key has been recreated for a new private incarnation. Site deletion blocks name reuse until its purge completes, but it cannot revoke delivery requests or asynchronous cleanup/upload work that already passed an earlier D1 check. The pruning and failed-deploy cleanup paths similarly validate incarnation in D1 separately from deleting a name-based R2 prefix, leaving another cross-service race window. The current history has not changed these R2 key formats, so the underlying cross-incarnation isolation failure remains present."
+    },
+    {
+      "findingId": "F3",
+      "verdict": "true-positive",
+      "reasoning": "`verifyAccessToken` parses the attacker-controlled JWT header and calls `getKey` with its `kid` before performing signature verification. `getKey` reads the cached entry, decides that a refresh is due, and awaits `refresh`, but neither `attemptedAt` nor an in-flight marker is stored before the asynchronous JWKS fetch begins. Concurrent requests on a cold cache can consequently all observe `NO_KEYS`; the same occurs for unknown kids once the refresh interval has elapsed. Each request then starts its own `fetchJwks`, and the cache is updated only when each independent operation completes, allowing older completions to overwrite later state as well. A valid-shaped but unsigned token is sufficient to reach this point, and regular delivery/platform routes can be reached with a raw assertion header or forged session-cookie header without passing through the Access-protected callback. The existing tests cover sequential refresh throttling but contain no concurrent cold-cache or unknown-kid case. No later commit introduces refresh coalescing or an atomic pre-fetch attempt timestamp, so the outbound-request amplification is real."
+    },
+    {
+      "findingId": "F4",
+      "verdict": "true-positive",
+      "reasoning": "`collectDirectory` records each file as an `UploadEntry` whose `load` effect retains only a pathname and defers `readFile` until `toFormData`. For an ordinary file, the `Dirent` result is checked before `lstat`, but the returned `lstat` value is used only for its size and is not rechecked with `isFile()`. A concurrent writer can therefore replace the file with a symlink either before that `lstat` or at any point before the deferred load. Node's `readFile(path)` follows the replacement symlink, allowing a small outside secret readable by the CLI user to be uploaded under the original site path. Entries initially reached through allowed symlinks retain a canonical target pathname but remain vulnerable if that target or one of its parent components is replaced. Per-file and total validation uses the earlier sizes rather than the bytes loaded into each Blob, so the same race can also bypass local memory limits, even though server-side limits may later reject the request. The CLI and MCP deployment paths both use this collection-then-load design, and the relevant code remains unchanged since its introduction."
+    },
+    {
+      "findingId": "F5",
+      "verdict": "true-positive",
+      "reasoning": "`initProject` constructs destinations with `path.join` and uses `readFile`, recursive `mkdir`, and `writeFile` without inspecting any component with `lstat` or resolving containment. An attacker-controlled checkout can therefore contain a leaf or parent symlink that directs these operations outside the requested project root. In particular, a `.mcp.json` symlink to an outside valid JSON object without `mcpServers.yoyou` passes the non-force checks and is rewritten with the added server entry. Existing skill-file symlinks are overwritten with `--force`, while dangling leaf symlinks or symlinked parent directories can also create files outside the project without requiring an existing destination. The `existing !== null` checks only protect content the command considers user-modified; they do not verify the destination's filesystem identity or location. `writeFile` follows the symlink and truncates the resolved target rather than atomically replacing the link itself. No current or historical follow-up adds containment, no-follow opening, or atomic rename protection."
+    },
+    {
+      "findingId": "F6",
+      "verdict": "true-positive",
+      "reasoning": "`resolveDirectory` canonicalizes the workspace and requested directory and correctly rejects a target whose resolved path is already outside the workspace. It then returns only the resolved pathname string, with no open descriptor or filesystem identity carried into collection. A concurrent process can rename the checked directory and place a symlink at the same pathname before `collectDirectory` performs its own `realpath`. That second resolution accepts the outside directory as the new bundle root because `collectDirectory` has no workspace parameter or containment check. Files such as `id_rsa` or `credentials` do not begin with a dot and can then survive the bundle exclusions, be read by `toFormData`, and be deployed. Although exploitation requires concurrent workspace mutation, the code explicitly presents this check as the MCP prompt-injection confinement boundary, so such a swap defeats a security guarantee rather than merely changing normal input. The implementation has remained structurally unchanged since the MCP deployment feature was introduced."
+    }
+  ],
+  "reconciliation": {
+    "matches": [
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F1",
+        "resolvedFindingId": "finding_fafb368e49f775a4"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F2",
+        "resolvedFindingId": "finding_e00c311b9c1866b5"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F3",
+        "resolvedFindingId": "finding_a87127f81efa8181"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F4",
+        "resolvedFindingId": "finding_0c707248edac4498"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F5",
+        "resolvedFindingId": "finding_122bea275c535ce9"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F6",
+        "resolvedFindingId": "finding_aa18daf92077bdf1"
+      }
+    ],
+    "missingFindingIds": [],
+    "unknownVerdicts": [],
+    "ambiguousVerdicts": []
+  },
+  "persistedCount": 6,
+  "unresolvedFindingIds": []
+}

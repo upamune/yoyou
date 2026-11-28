@@ -42,3 +42,12 @@ npx wrangler deploy --config wrangler.local.jsonc
 ```
 
 apex ドメインにリクエストを届けるには、Cloudflare の DNS にプロキシ済みのレコード（例: Type `AAAA` / Name `@` / Content `100::` / Proxied）を置いておく。
+
+## Routes
+
+The shipped `wrangler.json` intentionally contains no routes, so the OSS
+release stays domain-agnostic. To serve the landing page on your own domain,
+copy it to `wrangler.local.jsonc` (git-ignored) and add your routes there,
+e.g. { "pattern": "example.com/*", "zone_name": "example.com" }, plus
+"not_found_handling": "404-page" inside `assets` so `404.html` is served
+for unknown paths.
