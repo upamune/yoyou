@@ -8,11 +8,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ShareBody } from "./components/share-panel.tsx";
 import { VisibilityBadge } from "./components/visibility.tsx";
+import {
+  aclCoordinator,
+  invitationPendingKey,
+  pathRulePendingKey,
+  visibilityPendingKey,
+} from "./lib/acl-coordinator.ts";
 import { runApi } from "./lib/api/client.ts";
 import type { InviteLink, SiteDetail } from "./lib/api/schema.ts";
 import { keys } from "./lib/queries.ts";
 import { session } from "./lib/runtime.ts";
 import { router } from "./router.tsx";
+import { AccessTab } from "./routes/site/access.tsx";
+import { VisibilityCell } from "./routes/sites.tsx";
 
 const SITE: SiteDetail = {
   createdAt: "2026-11-01T00:00:00.000Z",
@@ -171,5 +179,75 @@ describe("公開範囲のバッジ", () => {
 
     expect(html).toContain("招待のみ");
     expect(html).toContain("サイトの設定を引き継ぐ");
+  });
+});
+
+describe("ACL 変更中の操作無効化", () => {
+  beforeEach(async () => {
+    await signIn(["admin"]);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("サイト一覧の公開範囲メニューは変更中トリガーを無効化する", () => {
+    const client = new QueryClient();
+
+    const ticket = aclCoordinator.begin(SITE.name, [
+      visibilityPendingKey(SITE.name),
+    ]);
+
+    try {
+      const html = renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <VisibilityCell site={SITE} />
+        </QueryClientProvider>
+      );
+
+      expect(html).toMatch(
+        /aria-label="team-wiki の公開範囲を変える"[^>]*disabled=""|disabled=""[^>]*aria-label="team-wiki の公開範囲を変える"/u
+      );
+    } finally {
+      ticket.finish();
+    }
+  });
+
+  it("アクセスタブは変更中の公開範囲・パス規則・招待の操作を無効化する", () => {
+    const client = new QueryClient();
+
+    const visTicket = aclCoordinator.begin(SITE.name, [
+      visibilityPendingKey(SITE.name),
+    ]);
+
+    const ruleTicket = aclCoordinator.begin(SITE.name, [
+      pathRulePendingKey(SITE.name, "/docs/"),
+    ]);
+
+    const inviteTicket = aclCoordinator.begin(SITE.name, [
+      invitationPendingKey(SITE.name, null, "alice@example.test"),
+    ]);
+
+    try {
+      const html = renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <AccessTab site={SITE} />
+        </QueryClientProvider>
+      );
+
+      expect(html).toMatch(
+        /aria-label="サイト全体の公開範囲"[^>]*disabled=""|disabled=""[^>]*aria-label="サイト全体の公開範囲"/u
+      );
+      expect(html).toMatch(
+        /aria-label="\/docs\/ の規則を外す"[^>]*disabled=""|disabled=""[^>]*aria-label="\/docs\/ の規則を外す"/u
+      );
+      expect(html).toMatch(
+        /aria-label="alice@example\.test の招待を外す"[^>]*disabled=""|disabled=""[^>]*aria-label="alice@example\.test の招待を外す"/u
+      );
+    } finally {
+      inviteTicket.finish();
+      ruleTicket.finish();
+      visTicket.finish();
+    }
   });
 });

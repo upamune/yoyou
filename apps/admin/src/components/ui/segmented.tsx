@@ -29,7 +29,7 @@ export const Segmented = <T extends string>({
   <ToggleGroup
     aria-label={label}
     className={cn(
-      "border-line bg-canvas inline-flex rounded-md border p-0.5",
+      "border-line bg-canvas inline-flex rounded-md border p-0.5 data-disabled:opacity-50",
       className
     )}
     disabled={disabled}

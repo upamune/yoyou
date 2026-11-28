@@ -16,6 +16,11 @@ import { Input } from "../../components/ui/input.tsx";
 import { Select } from "../../components/ui/select.tsx";
 import { Tooltip } from "../../components/ui/tooltip.tsx";
 import { VISIBILITY_OPTIONS } from "../../components/visibility.tsx";
+import {
+  useInvitationPending,
+  usePathRulePending,
+  useVisibilityPending,
+} from "../../lib/acl-coordinator.ts";
 import type {
   Invitation,
   PathRule,
@@ -62,6 +67,7 @@ const RuleRow = ({
 }) => {
   const put = usePutPathRule();
   const remove = useDeletePathRule();
+  const pending = usePathRulePending(site.name, rule.pathPrefix);
 
   const invites = (site.invitations ?? []).filter(
     (invite) => invite.path === rule.pathPrefix
@@ -78,6 +84,7 @@ const RuleRow = ({
       </span>
       <Select
         className="h-7 w-32"
+        disabled={pending}
         label={`${rule.pathPrefix} の公開範囲`}
         onChange={(visibility: Visibility) =>
           put.mutate({
@@ -105,6 +112,7 @@ const RuleRow = ({
       <Tooltip content="規則を外す（このパスの招待も消え、招待リンクは使えなくなる）">
         <Button
           aria-label={`${rule.pathPrefix} の規則を外す`}
+          disabled={pending}
           onClick={() => remove(site.name, rule.pathPrefix)}
           size="icon"
           variant="ghost"
@@ -120,13 +128,15 @@ const NewRuleForm = ({ site }: { readonly site: SiteDetail }) => {
   const [path, setPath] = useState("");
   const [visibility, setVisibility] = useState<Visibility>("invited");
   const put = usePutPathRule();
+  const targetPending = usePathRulePending(site.name, path);
   const problem = path === "" ? null : pathRuleProblem(path);
   const exists = site.pathRules.some((rule) => rule.pathPrefix === path);
+  const busy = put.isPending || (path !== "" && targetPending);
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
 
-    if (path === "" || problem !== null) {
+    if (path === "" || problem !== null || busy) {
       return;
     }
 
@@ -164,7 +174,10 @@ const NewRuleForm = ({ site }: { readonly site: SiteDetail }) => {
           options={VISIBILITY_OPTIONS}
           value={visibility}
         />
-        <Button disabled={path === "" || problem !== null} type="submit">
+        <Button
+          disabled={path === "" || problem !== null || busy}
+          type="submit"
+        >
           <PlusIcon />
           {exists ? "変更" : "追加"}
         </Button>
@@ -191,6 +204,7 @@ const InvitationRow = ({
 }) => {
   const put = usePutInvitation();
   const remove = useDeleteInvitation();
+  const pending = useInvitationPending(site, invite.path, invite.email);
 
   return (
     <li className="flex h-(--row-h) items-center gap-2 px-3">
@@ -207,6 +221,7 @@ const InvitationRow = ({
       )}
       <Select
         className="h-7 w-24"
+        disabled={pending}
         label={`${invite.email} のロール`}
         onChange={(role: Role) =>
           put.mutate({
@@ -223,6 +238,7 @@ const InvitationRow = ({
       <Tooltip content="招待を外す">
         <Button
           aria-label={`${invite.email} の招待を外す`}
+          disabled={pending}
           onClick={() =>
             remove.mutate({
               email: invite.email,
@@ -246,6 +262,10 @@ const NewInvitationForm = ({ site }: { readonly site: SiteDetail }) => {
   const [role, setRole] = useState<Role>("viewer");
   const [scope, setScope] = useState("");
   const put = usePutInvitation();
+  const trimmed = email.trim();
+  const targetPath = scope === "" ? null : scope;
+  const targetPending = useInvitationPending(site.name, targetPath, trimmed);
+  const busy = put.isPending || (trimmed !== "" && targetPending);
 
   const scopes = [
     { label: "サイト全体", value: "" },
@@ -258,17 +278,17 @@ const NewInvitationForm = ({ site }: { readonly site: SiteDetail }) => {
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
 
-    if (email.trim() === "") {
+    if (trimmed === "" || busy) {
       return;
     }
 
     put.mutate(
       {
-        email: email.trim(),
-        previous: roleOf(site.invitations, email, scope === "" ? null : scope),
+        email: trimmed,
+        previous: roleOf(site.invitations, trimmed, targetPath),
         role,
         site: site.name,
-        ...maybe("path", scope === "" ? null : scope),
+        ...maybe("path", targetPath),
       },
       { onSuccess: () => setEmail("") }
     );
@@ -301,11 +321,7 @@ const NewInvitationForm = ({ site }: { readonly site: SiteDetail }) => {
         options={ROLE_OPTIONS}
         value={role}
       />
-      <Button
-        disabled={email.trim() === "" || put.isPending}
-        type="submit"
-        variant="primary"
-      >
+      <Button disabled={trimmed === "" || busy} type="submit" variant="primary">
         招待
       </Button>
     </form>
@@ -314,6 +330,7 @@ const NewInvitationForm = ({ site }: { readonly site: SiteDetail }) => {
 
 export const AccessTab = ({ site }: { readonly site: SiteDetail }) => {
   const setVisibility = useSetVisibility();
+  const visibilityPending = useVisibilityPending(site.name);
   const invitations = site.invitations ?? [];
 
   return (
@@ -324,6 +341,7 @@ export const AccessTab = ({ site }: { readonly site: SiteDetail }) => {
       >
         <Select
           className="w-64"
+          disabled={visibilityPending}
           label="サイト全体の公開範囲"
           onChange={(visibility: Visibility) =>
             setVisibility.mutate({

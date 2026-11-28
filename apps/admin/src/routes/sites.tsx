@@ -34,6 +34,7 @@ import { Segmented } from "../components/ui/segmented.tsx";
 import { Skeleton } from "../components/ui/skeleton.tsx";
 import { Tooltip } from "../components/ui/tooltip.tsx";
 import { VisibilityBadge, VisibilityIcon } from "../components/visibility.tsx";
+import { useVisibilityPending } from "../lib/acl-coordinator.ts";
 import { errorMessage } from "../lib/api/client.ts";
 import type { Site, Visibility } from "../lib/api/schema.ts";
 import { displayUrl, formatDateTime, formatRelative } from "../lib/format.ts";
@@ -53,10 +54,11 @@ const route = getRouteApi("/sites");
 
 const DEPLOY_EXAMPLE = "npx @upamune/yoyou deploy ./site my-site";
 
-/** 公開範囲のバッジ。share 権限があれば押して変えられる。 */
-const VisibilityCell = ({ site }: { readonly site: Site }) => {
+/** 公開範囲のバッジ。share 権限があれば押して変えられる（変更中は二重送信を防ぐため無効化）。 */
+export const VisibilityCell = ({ site }: { readonly site: Site }) => {
   const can = usePermissions();
   const change = useSetVisibility();
+  const pending = useVisibilityPending(site.name);
 
   if (!can.share || site.deletingAt !== null) {
     return <VisibilityBadge visibility={site.visibility} />;
@@ -66,7 +68,8 @@ const VisibilityCell = ({ site }: { readonly site: Site }) => {
     <Menu>
       <MenuTrigger
         aria-label={`${site.name} の公開範囲を変える`}
-        className="press focus-visible:ring-accent rounded outline-none focus-visible:ring-2"
+        className="press focus-visible:ring-accent rounded outline-none focus-visible:ring-2 data-disabled:opacity-50"
+        disabled={pending}
       >
         <VisibilityBadge
           className="hover:border-line-strong hover:text-fg"
@@ -77,7 +80,7 @@ const VisibilityCell = ({ site }: { readonly site: Site }) => {
         <MenuLabel>公開範囲</MenuLabel>
         {VISIBILITIES.map((visibility) => (
           <MenuItem
-            disabled={visibility === site.visibility}
+            disabled={pending || visibility === site.visibility}
             key={visibility}
             onClick={() =>
               change.mutate({

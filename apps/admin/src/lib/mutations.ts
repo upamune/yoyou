@@ -9,6 +9,13 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { Effect } from "effect";
 import { toast } from "sonner";
 
+import {
+  aclCoordinator,
+  invitationPendingKey,
+  pathRulePendingKey,
+  visibilityPendingKey,
+} from "./acl-coordinator.ts";
+import type { MutationTicket } from "./acl-coordinator.ts";
 import type {
   InvitationInput,
   InviteLinkInput,
@@ -116,23 +123,32 @@ interface SiteVars {
 
 interface Restorable {
   readonly restore: () => void;
+  readonly ticket: MutationTicket;
 }
 
 /**
- * サイトを書き換える変更の共通部分: 先にキャッシュを書き換え（楽観的更新）、失敗したら戻してトーストを出し、
- * 終わったらサイト・一覧・監査ログを読み直す。
+ * サイトを書き換える変更の共通部分:
+ * - 先に進行中キーを立ててキャッシュを書き換える（同期的に反映し、後続の操作が古いキャッシュを見ない）
+ * - 失敗時は後から別の変更が始まっていないときだけ戻し、トーストで知らせる
+ * - サイトの進行中キューが空になったタイミングでサイト・一覧・監査ログを読み直す
  */
 const optimisticSite = <V extends SiteVars>(
   client: QueryClient,
   update: (vars: V) => SiteUpdate,
+  pendingKeys: (vars: V) => readonly string[],
   listVisibility?: (vars: V) => Visibility
 ) => ({
   onError: (error: Error, _vars: V, context: Restorable | undefined) => {
-    context?.restore();
+    if (context?.ticket.isLatest() === true) {
+      context.restore();
+    }
+
     failToast(error);
   },
-  onMutate: async (vars: V): Promise<Restorable> => {
-    await client.cancelQueries({ queryKey: keys.sites });
+  onMutate: (vars: V): Restorable => {
+    void client.cancelQueries({ queryKey: keys.sites });
+
+    const ticket = aclCoordinator.begin(vars.site, pendingKeys(vars));
 
     return {
       restore: patchSite(
@@ -141,13 +157,62 @@ const optimisticSite = <V extends SiteVars>(
         update(vars),
         listVisibility?.(vars)
       ),
+      ticket,
     };
   },
-  // 応答と失敗は見ず、どちらでも読み直す（3 つ目の引数の変数だけを使う）。
-  onSettled: async (...args: readonly [unknown, Error | null, V]) => {
-    await settleSite(client, args[2].site);
+  // 応答と失敗は見ず、サイトの進行中キューが空になったときだけ読み直す。
+  onSettled: async (
+    ...args: readonly [unknown, Error | null, V, Restorable | undefined]
+  ) => {
+    const [_data, _error, vars, context] = args;
+    const drained = context?.ticket.finish() ?? true;
+
+    if (drained) {
+      await settleSite(client, vars.site);
+    }
   },
 });
+
+/** トーストの「元に戻す」から送る削除なども、同じサイト単位キューに並べる。 */
+const runQueuedSiteMutation = (
+  client: QueryClient,
+  input: {
+    readonly effect: Effect.Effect<unknown, ApiFailure>;
+    readonly pendingKeys: readonly string[];
+    readonly site: string;
+    readonly update: SiteUpdate;
+  }
+): void => {
+  void client.cancelQueries({ queryKey: keys.sites });
+
+  const ticket = aclCoordinator.begin(input.site, input.pendingKeys);
+  const restore = patchSite(client, input.site, input.update);
+
+  const task = input.effect.pipe(
+    Effect.tapError((failure) =>
+      Effect.sync(() => {
+        if (ticket.isLatest()) {
+          restore();
+        }
+
+        failToast(failure);
+      })
+    ),
+    Effect.ignore
+  );
+
+  const execute = async (): Promise<void> => {
+    try {
+      await aclCoordinator.enqueue(input.site, async () => await runApi(task));
+    } finally {
+      if (ticket.finish()) {
+        await settleSite(client, input.site);
+      }
+    }
+  };
+
+  void execute();
+};
 
 /** まだ送っていない（元に戻せる間の）変更。読み直したキャッシュにもかけ直す。 */
 interface PendingPatch {
@@ -265,10 +330,14 @@ export const useSetVisibility = () => {
 
   const mutation = useMutation({
     mutationFn: async (vars: VisibilityVars) =>
-      await runApi(api.setVisibility(vars.site, vars.visibility)),
+      await aclCoordinator.enqueue(
+        vars.site,
+        async () => await runApi(api.setVisibility(vars.site, vars.visibility))
+      ),
     ...optimisticSite(
       client,
       (vars) => (site) => ({ ...site, visibility: vars.visibility }),
+      (vars) => [visibilityPendingKey(vars.site)],
       (vars) => vars.visibility
     ),
     onSuccess: (_data, vars) => {
@@ -363,8 +432,16 @@ export const usePutPathRule = () => {
 
   const mutation = useMutation({
     mutationFn: async (vars: PathRuleVars) =>
-      await runApi(api.putPathRule(vars.site, vars.path, vars.visibility)),
-    ...optimisticSite(client, (vars) => withRule(vars.path, vars.visibility)),
+      await aclCoordinator.enqueue(
+        vars.site,
+        async () =>
+          await runApi(api.putPathRule(vars.site, vars.path, vars.visibility))
+      ),
+    ...optimisticSite(
+      client,
+      (vars) => withRule(vars.path, vars.visibility),
+      (vars) => [pathRulePendingKey(vars.site, vars.path)]
+    ),
     onSuccess: (_data, vars) => {
       if (vars.undo === true) {
         return;
@@ -374,11 +451,13 @@ export const usePutPathRule = () => {
 
       undoToast(`${vars.path} を「${label}」にしました`, () => {
         if (vars.previous === null) {
-          // 作ったばかりの規則（まだ招待もリンクも無い）なので、すぐ外してよい。
-          void runApi(api.deletePathRule(vars.site, vars.path))
-            .then(async () => await settleSite(client, vars.site))
-            .catch(failToast);
-          patchSite(client, vars.site, withoutRule(vars.path));
+          // 作ったばかりの規則（まだ招待もリンクも無い）なので、同じサイトキューに載せてすぐ外す。
+          runQueuedSiteMutation(client, {
+            effect: api.deletePathRule(vars.site, vars.path),
+            pendingKeys: [pathRulePendingKey(vars.site, vars.path)],
+            site: vars.site,
+            update: withoutRule(vars.path),
+          });
 
           return;
         }
@@ -472,15 +551,24 @@ export const usePutInvitation = () => {
 
   const mutation = useMutation({
     mutationFn: async (vars: InvitationVars) =>
-      await runApi(
-        api.putInvitation(vars.site, {
-          email: vars.email,
-          role: vars.role,
-          ...maybe("path", vars.path),
-        })
+      await aclCoordinator.enqueue(
+        vars.site,
+        async () =>
+          await runApi(
+            api.putInvitation(vars.site, {
+              email: vars.email,
+              role: vars.role,
+              ...maybe("path", vars.path),
+            })
+          )
       ),
-    ...optimisticSite(client, (vars: InvitationVars) =>
-      withInvitation(vars.email.toLowerCase(), vars.role, vars.path ?? null)
+    ...optimisticSite(
+      client,
+      (vars: InvitationVars) =>
+        withInvitation(vars.email.toLowerCase(), vars.role, vars.path ?? null),
+      (vars: InvitationVars) => [
+        invitationPendingKey(vars.site, vars.path ?? null, vars.email),
+      ]
     ),
     onSuccess: (_data, vars) => {
       if (vars.undo === true) {
@@ -494,10 +582,12 @@ export const usePutInvitation = () => {
         `${email} を ${vars.role} で招待しました（${scopeLabel(path)}）`,
         () => {
           if (vars.previous === null) {
-            void runApi(api.deleteInvitation(vars.site, email, path))
-              .then(async () => await settleSite(client, vars.site))
-              .catch(failToast);
-            patchSite(client, vars.site, withoutInvitation(email, path));
+            runQueuedSiteMutation(client, {
+              effect: api.deleteInvitation(vars.site, email, path),
+              pendingKeys: [invitationPendingKey(vars.site, path, email)],
+              site: vars.site,
+              update: withoutInvitation(email, path),
+            });
 
             return;
           }
@@ -531,9 +621,15 @@ export const useDeleteInvitation = () => {
 
   return useMutation({
     mutationFn: async (vars: RemoveInvitationVars) =>
-      await runApi(api.deleteInvitation(vars.site, vars.email, vars.path)),
-    ...optimisticSite(client, (vars) =>
-      withoutInvitation(vars.email, vars.path)
+      await aclCoordinator.enqueue(
+        vars.site,
+        async () =>
+          await runApi(api.deleteInvitation(vars.site, vars.email, vars.path))
+      ),
+    ...optimisticSite(
+      client,
+      (vars) => withoutInvitation(vars.email, vars.path),
+      (vars) => [invitationPendingKey(vars.site, vars.path, vars.email)]
     ),
     onSuccess: (_data, vars) => {
       undoToast(
@@ -603,10 +699,14 @@ export const useRollback = () => {
   const mutation = useMutation({
     mutationFn: async (vars: RollbackVars) =>
       await runApi(api.rollback(vars.site, vars.revision)),
-    ...optimisticSite(client, (vars) => (site) => ({
-      ...site,
-      currentRevision: vars.revision,
-    })),
+    ...optimisticSite(
+      client,
+      (vars) => (site) => ({
+        ...site,
+        currentRevision: vars.revision,
+      }),
+      () => []
+    ),
     onSuccess: (result, vars) => {
       if (vars.undo === true || result.previous === null) {
         toast.success(`${vars.site} を r${result.revision} に切り替えました`);
