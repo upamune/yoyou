@@ -34,7 +34,7 @@ export interface RevisionRow {
   readonly incarnation: string | null;
 }
 
-export interface RetiredRevision {
+interface RetiredRevision {
   readonly number: number;
   /** 採番時のサイトの代。null なら移行前の R2 接頭辞を消す。 */
   readonly incarnation: string | null;
@@ -664,7 +664,7 @@ export const listRevisions = (db: D1Database, site: string) =>
 
 // --- invitations ---------------------------------------------------------
 
-export interface SiteWithInvitationRow extends SiteRow {
+interface SiteWithInvitationRow extends SiteRow {
   readonly invitedRole: Role | null;
 }
 

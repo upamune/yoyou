@@ -54,7 +54,7 @@ interface SlotSummary {
 }
 
 /** 期限切れ・古い代（incarnation）のスロットを取り除く。 */
-export const pruneRoomSlots = (
+const pruneRoomSlots = (
   slots: Map<string, RoomSlot>,
   now: number,
   incarnation?: string

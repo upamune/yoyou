@@ -57,7 +57,7 @@ const SESSION_TTL_SECONDS = 15 * 60;
 const SESSION_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 /** 管理セッション交換のレート制限窓（60 秒）。 */
-export const SESSION_RATE_WINDOW_MS = 60 * 1000;
+const SESSION_RATE_WINDOW_MS = 60 * 1000;
 
 /** 同一メールアドレスあたりの管理セッション交換上限（60 秒あたり）。 */
 export const SESSION_RATE_LIMIT_EMAIL = 10;
@@ -75,7 +75,7 @@ const MAX_RETAINED_SESSIONS_PER_EMAIL = 20;
 export const SESSION_AUDIT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** 管理セッション監査ログ（session.issue / session.revoke）の最大件数。 */
-export const MAX_SESSION_AUDIT_ROWS = 5000;
+const MAX_SESSION_AUDIT_ROWS = 5000;
 
 const LOCAL_COUNTER_PRUNE_THRESHOLD = 10_000;
 

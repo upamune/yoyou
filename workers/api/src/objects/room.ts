@@ -119,6 +119,29 @@ interface RoomEnv extends Cloudflare.Env {
   readonly RATE_LIMITER?: DurableObjectNamespace<Limiter>;
 }
 
+const roomSlotEntry = (
+  attachment: AttachmentValue
+): readonly [string, string] | null =>
+  attachment.kind === "room" && attachment.site !== undefined
+    ? [attachment.site, attachment.peer.id]
+    : null;
+
+const appendSlotId = (
+  bySite: Map<string, string[]>,
+  site: string,
+  peerId: string
+): void => {
+  const ids = bySite.get(site);
+
+  if (ids === undefined) {
+    bySite.set(site, [peerId]);
+
+    return;
+  }
+
+  ids.push(peerId);
+};
+
 /** ルーム接続（kind = "room"）の peerId をサイト名ごとにまとめる。 */
 const groupSlotsBySite = (
   attachments: readonly AttachmentValue[]
@@ -126,11 +149,10 @@ const groupSlotsBySite = (
   const bySite = new Map<string, string[]>();
 
   for (const attachment of attachments) {
-    if (attachment.kind === "room" && attachment.site !== undefined) {
-      const ids = bySite.get(attachment.site) ?? [];
+    const entry = roomSlotEntry(attachment);
 
-      ids.push(attachment.peer.id);
-      bySite.set(attachment.site, ids);
+    if (entry !== null) {
+      appendSlotId(bySite, entry[0], entry[1]);
     }
   }
 
@@ -321,22 +343,33 @@ export class Room extends DurableObject<RoomEnv> {
     return taken.ok;
   }
 
-  override webSocketMessage(
-    ws: WebSocket,
-    message: string | ArrayBuffer
-  ): void {
+  /** メッセージの送り主を確かめる（復号不能・期限切れなら閉じて null）。 */
+  private activeSender(ws: WebSocket): AttachmentValue | null {
     const sender = attachmentOf(ws);
 
     if (sender === null) {
       closeQuietly(ws, CLOSE_EXPIRED, "invalid attachment: reconnect");
 
-      return;
+      return null;
     }
 
     if (isExpired(sender, Date.now())) {
       this.releaseSlots([sender]);
       closeQuietly(ws, CLOSE_EXPIRED, "expired: reconnect");
 
+      return null;
+    }
+
+    return sender;
+  }
+
+  override webSocketMessage(
+    ws: WebSocket,
+    message: string | ArrayBuffer
+  ): void {
+    const sender = this.activeSender(ws);
+
+    if (sender === null) {
       return;
     }
 
