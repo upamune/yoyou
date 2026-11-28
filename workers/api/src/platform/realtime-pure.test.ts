@@ -1,20 +1,26 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import { extractDelta, extractText, normalizeStream } from "./ai.ts";
 import {
   admit,
+  Attachment,
   BURST,
+  CLOSE_EXPIRED,
   fullBucket,
   isExpired,
+  isStaleConnection,
+  isStaleNotice,
   MAX_CONNECTIONS_PER_VIEWER,
   MAX_PEERS,
   MAX_MESSAGE_BYTES,
+  newestIncarnation,
   onJoin,
   onLeave,
   onMessage,
   peerFor,
   PONG,
+  pruneConnections,
   RATE_PER_SECOND,
   takeToken,
 } from "./room-protocol.ts";
@@ -247,6 +253,102 @@ describe("参加の可否と接続の寿命", () => {
       isExpired(member("a"), 9999),
       isExpired(member("a"), 10_000),
     ]).toStrictEqual([false, true]);
+  });
+
+  it("現在の incarnation が判明しているときは、incarnation を持たないレガシー接続も stale として扱う", () => {
+    const legacy = member("legacy");
+    const old = member("old", { incarnation: "2026-01-01T00:00:00.000Z" });
+    const current = member("cur", { incarnation: "2026-01-02T00:00:00.000Z" });
+    const newest = newestIncarnation([legacy, old, current]);
+
+    expect(newest).toBe("2026-01-02T00:00:00.000Z");
+    expect([
+      isStaleConnection(legacy, newest),
+      isStaleConnection(old, newest),
+      isStaleConnection(current, newest),
+      isStaleConnection(legacy, null),
+    ]).toStrictEqual([true, true, false, false]);
+    expect([
+      isStaleNotice(undefined, newest),
+      isStaleNotice("2026-01-01T00:00:00.000Z", newest),
+      isStaleNotice("2026-01-02T00:00:00.000Z", newest),
+      isStaleNotice(undefined, null),
+    ]).toStrictEqual([true, true, false, false]);
+  });
+
+  it("pruneConnections は復号できない接続・寿命切れ・代無しレガシー接続・古い代をすべて 4001 で閉じる対象にする", () => {
+    const legacy = member("legacy");
+    const old = member("old", { incarnation: "2026-01-01T00:00:00.000Z" });
+    const current = member("cur", { incarnation: "2026-01-02T00:00:00.000Z" });
+
+    const expired = member("exp", {
+      expiresAt: 1000,
+      incarnation: "2026-01-02T00:00:00.000Z",
+    });
+
+    const decode = Schema.decodeUnknownOption(Attachment);
+
+    const result = pruneConnections(
+      [
+        { attachment: Option.getOrNull(decode(null)), ws: "corrupt-null" },
+        {
+          attachment: Option.getOrNull(decode({ broken: true })),
+          ws: "corrupt-shape",
+        },
+        { attachment: expired, ws: "ws-exp" },
+        { attachment: legacy, ws: "ws-legacy" },
+        { attachment: old, ws: "ws-old" },
+        { attachment: current, ws: "ws-cur" },
+      ],
+      5000
+    );
+
+    expect(result.live.map((entry) => entry.ws)).toStrictEqual(["ws-cur"]);
+    expect(result.closed).toStrictEqual([
+      {
+        code: CLOSE_EXPIRED,
+        reason: "invalid attachment: reconnect",
+        ws: "corrupt-null",
+      },
+      {
+        code: CLOSE_EXPIRED,
+        reason: "invalid attachment: reconnect",
+        ws: "corrupt-shape",
+      },
+      { code: CLOSE_EXPIRED, reason: "expired: reconnect", ws: "ws-exp" },
+      {
+        code: CLOSE_EXPIRED,
+        reason: "site changed: reconnect",
+        ws: "ws-legacy",
+      },
+      { code: CLOSE_EXPIRED, reason: "site changed: reconnect", ws: "ws-old" },
+    ]);
+  });
+
+  it("pruneConnections は現在の代が判明していなくても復号できない接続を黙って保持せず閉じる", () => {
+    const legacy = member("legacy");
+
+    const decode = Schema.decodeUnknownOption(Attachment);
+
+    const result = pruneConnections(
+      [
+        {
+          attachment: Option.getOrNull(decode("not-an-object")),
+          ws: "ws-corrupt",
+        },
+        { attachment: legacy, ws: "ws-legacy" },
+      ],
+      5000
+    );
+
+    expect(result.live.map((entry) => entry.ws)).toStrictEqual(["ws-legacy"]);
+    expect(result.closed).toStrictEqual([
+      {
+        code: CLOSE_EXPIRED,
+        reason: "invalid attachment: reconnect",
+        ws: "ws-corrupt",
+      },
+    ]);
   });
 });
 

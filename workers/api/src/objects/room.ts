@@ -19,13 +19,14 @@ import {
   fullBucket,
   isExpired,
   isStaleConnection,
-  isStaleIncarnation,
+  isStaleNotice,
   newestIncarnation,
   onJoin,
   onLeave,
   onMessage,
   PING,
   PONG,
+  pruneConnections,
   rateLimitedPayload,
   rejectPayload,
   takeToken,
@@ -35,6 +36,7 @@ import type {
   AttachmentValue,
   Bucket,
   Delivery,
+  LiveConnection,
 } from "../platform/room-protocol.ts";
 import { ATTACHMENT_HEADER } from "./shared.ts";
 
@@ -63,34 +65,7 @@ const CLOSE_REASON_MAX = 123;
 const replyCloseCode = (code: number): number =>
   code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
 
-interface Connection {
-  readonly ws: WebSocket;
-  readonly attachment: AttachmentValue;
-}
-
-/**
- * 消して同じ名前で作り直したサイトの、前のサイトの接続を閉じて外す（再接続で閲覧者を確かめ直させる）。
- * incarnation は、これから参加・配信する側のサイトの代。
- */
-const dropStale = (
-  connections: readonly Connection[],
-  incarnation?: string
-): readonly Connection[] => {
-  const newest = newestIncarnation(
-    connections.map((connection) => connection.attachment),
-    incarnation
-  );
-
-  return connections.filter((connection) => {
-    if (!isStaleConnection(connection.attachment, newest)) {
-      return true;
-    }
-
-    closeQuietly(connection.ws, CLOSE_EXPIRED, "site changed: reconnect");
-
-    return false;
-  });
-};
+type Connection = LiveConnection<WebSocket>;
 
 /**
  * 参加を断る。接続してから（理由があれば送って）閉じる（ブラウザは 101 以外の応答の中身を読めない）。
@@ -148,34 +123,26 @@ export class Room extends DurableObject {
   }
 
   /**
-   * 生きている接続と、その参加者の情報。寿命の過ぎた接続と、前のサイト（古い代）の接続は
-   * ここで閉じて外す（閉じると webSocketClose で他の参加者に leave が届く）。
+   * 生きている接続と、その参加者の情報。復号できない接続・寿命の過ぎた接続・
+   * 前のサイト（古い代、および現在の代が判明しているときの代無しレガシー接続）は
+   * peer リスト構築前に閉じて外す。
    */
   private connections(
     exclude?: WebSocket,
     incarnation?: string
   ): readonly Connection[] {
-    return dropStale(this.live(exclude), incarnation);
-  }
+    const sockets = this.ctx
+      .getWebSockets()
+      .filter((ws) => ws !== exclude)
+      .map((ws) => ({ attachment: attachmentOf(ws), ws }));
 
-  private live(exclude?: WebSocket): readonly Connection[] {
-    const now = Date.now();
+    const { closed, live } = pruneConnections(sockets, Date.now(), incarnation);
 
-    return this.ctx.getWebSockets().flatMap((ws) => {
-      const attachment = ws === exclude ? null : attachmentOf(ws);
+    for (const item of closed) {
+      closeQuietly(item.ws, item.code, item.reason);
+    }
 
-      if (attachment === null) {
-        return [];
-      }
-
-      if (isExpired(attachment, now)) {
-        closeQuietly(ws, CLOSE_EXPIRED, "expired: reconnect");
-
-        return [];
-      }
-
-      return [{ attachment, ws }];
-    });
+    return live;
   }
 
   override fetch(request: Request): Response {
@@ -250,6 +217,8 @@ export class Room extends DurableObject {
     const sender = attachmentOf(ws);
 
     if (sender === null) {
+      closeQuietly(ws, CLOSE_EXPIRED, "invalid attachment: reconnect");
+
       return;
     }
 
@@ -259,14 +228,14 @@ export class Room extends DurableObject {
       return;
     }
 
-    if (!this.allow(ws)) {
+    const connections = this.connections();
+
+    // 送り主が前のサイト（古い代・代無しレガシー接続）なら、connections() が閉じている。
+    if (!connections.some((connection) => connection.ws === ws)) {
       return;
     }
 
-    const connections = this.connections();
-
-    // 送り主が前のサイト（古い代）の接続なら、connections() が閉じている。
-    if (!connections.some((connection) => connection.ws === ws)) {
+    if (!this.allow(ws)) {
       return;
     }
 
@@ -284,18 +253,20 @@ export class Room extends DurableObject {
     const left = attachmentOf(ws);
 
     if (left === null) {
+      closeQuietly(ws, CLOSE_EXPIRED, "invalid attachment: reconnect");
+
       return;
     }
 
-    const rest = this.connections(ws);
+    const rest = this.connections(ws, left.incarnation);
+    const restPeers = rest.map((connection) => connection.attachment);
 
-    deliver(
-      onLeave(
-        left,
-        rest.map((connection) => connection.attachment)
-      ),
-      rest
-    );
+    // 前のサイト（古い代・代無しレガシー接続）が閉じても、新しいサイトの参加者には leave を送らない。
+    if (isStaleConnection(left, newestIncarnation(restPeers))) {
+      return;
+    }
+
+    deliver(onLeave(left, restPeers), rest);
   }
 
   override webSocketClose(ws: WebSocket, code: number, reason: string): void {
@@ -314,14 +285,13 @@ export class Room extends DurableObject {
    * incarnation は書き込んだサイトの代。送った接続の数を返す。
    */
   publish(payload: string, document: string, incarnation?: string): number {
-    // 削除済みのサイト（古い代）からの遅れた通知は、作り直したサイトの購読者に届けない。
+    const active = this.connections();
+
+    // 削除済みのサイト（古い代・代が判明しているときの代無し）からの遅れた通知は届けない。
     if (
-      incarnation !== undefined &&
-      isStaleIncarnation(
+      isStaleNotice(
         incarnation,
-        newestIncarnation(
-          this.live().map((connection) => connection.attachment)
-        )
+        newestIncarnation(active.map((connection) => connection.attachment))
       )
     ) {
       return 0;

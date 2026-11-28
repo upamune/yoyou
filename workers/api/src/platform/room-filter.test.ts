@@ -132,13 +132,14 @@ describe("サイトの代（消して作り直したサイトの接続の見分�
     );
   });
 
-  it("新しい代がいれば古い代の接続は外す。代を持たない接続は残す", () => {
+  it("新しい代がいれば古い代と代を持たない接続を外す", () => {
     expect([
       isStaleConnection(subscriber({ incarnation: OLD }), NEW),
       isStaleConnection(subscriber({ incarnation: NEW }), NEW),
       isStaleConnection(subscriber(), NEW),
       isStaleConnection(subscriber({ incarnation: OLD }), null),
-    ]).toStrictEqual([true, false, false, false]);
+      isStaleConnection(subscriber(), null),
+    ]).toStrictEqual([true, false, true, false, false]);
   });
 
   it("古い代からの通知は、新しい代がいれば届けない", () => {

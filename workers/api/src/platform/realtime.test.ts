@@ -990,6 +990,129 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
       },
       CLOSE_HANDSHAKE_TIMEOUT
     );
+
+    it(
+      "incarnation を持たないレガシー接続は、再作成後のルームで peer リスト構築前に閉じられる",
+      async () => {
+        const site = await seedSite("private");
+
+        const legacyAttachment = {
+          canSend: true,
+          expiresAt: Date.now() + 60 * 60 * 1000,
+          kind: "room",
+          peer: { displayName: "LEGACY", email: STRANGER, id: "legacy-peer" },
+          showEmails: true,
+          viewer: `email:${STRANGER}`,
+        };
+
+        const legacyQuery = new URLSearchParams({
+          __attachment: JSON.stringify(legacyAttachment),
+        });
+
+        const legacy = openClient(
+          `${worker.origin.replace(/^http/u, "ws")}/__test/room/room/${site}/lobby?${legacyQuery.toString()}`
+        );
+
+        await legacy.next(Welcome);
+
+        await worker.sql([
+          {
+            params: [new Date(Date.now() + 1000).toISOString(), site],
+            sql: "UPDATE sites SET created_at = ? WHERE name = ?",
+          },
+        ]);
+
+        const after = await enter(site, "lobby", OWNER);
+
+        expect(after.welcome.peers).toStrictEqual([]);
+        await expect(legacy.closedCode).resolves.toBe(4001);
+
+        await after.client.close();
+      },
+      CLOSE_HANDSHAKE_TIMEOUT
+    );
+
+    it(
+      "incarnation を持たないレガシー db 購読接続は、再作成後の書き込み通知を受け取らず閉じられる",
+      async () => {
+        const site = await seedSite("private");
+
+        const legacyAttachment = {
+          canSend: false,
+          expiresAt: Date.now() + 60 * 60 * 1000,
+          kind: "db",
+          peer: { displayName: null, email: STRANGER, id: "legacy-sub" },
+          showEmails: true,
+          viewer: `email:${STRANGER}`,
+        };
+
+        const legacyQuery = new URLSearchParams({
+          __attachment: JSON.stringify(legacyAttachment),
+        });
+
+        const legacy = openClient(
+          `${worker.origin.replace(/^http/u, "ws")}/__test/room/db/${site}/posts?${legacyQuery.toString()}`
+        );
+
+        await legacy.next(Ready);
+
+        // サイトを再作成し、新サイトに購読登録がある状態を作る。
+        const newIncarnation = new Date(Date.now() + 1000).toISOString();
+        const subExpiry = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+        await worker.sql([
+          {
+            params: [newIncarnation, site],
+            sql: "UPDATE sites SET created_at = ? WHERE name = ?",
+          },
+          {
+            params: [site, subExpiry],
+            sql: `INSERT INTO db_subscriptions (site, collection, expires_at)
+                  VALUES (?, 'posts', ?)
+                  ON CONFLICT (site, collection) DO UPDATE SET expires_at = excluded.expires_at`,
+          },
+        ]);
+
+        await write(site, "POST", "/db/posts", { secret: "new-tenant" });
+
+        await expect(legacy.closedCode).resolves.toBe(4001);
+      },
+      CLOSE_HANDSHAKE_TIMEOUT
+    );
+
+    it(
+      "現在の incarnation の接続があるルームへのレガシー接続（incarnation なし）の再接続は 4001 で拒まれる",
+      async () => {
+        const site = await seedSite("private");
+        const current = await enter(site, "lobby", OWNER);
+
+        const legacyQuery = new URLSearchParams({
+          __attachment: JSON.stringify({
+            canSend: true,
+            expiresAt: Date.now() + 60 * 60 * 1000,
+            kind: "room",
+            peer: { displayName: "LEGACY", email: STRANGER, id: "legacy-late" },
+            showEmails: true,
+            viewer: `email:${STRANGER}`,
+          }),
+        });
+
+        const late = openClient(
+          `${worker.origin.replace(/^http/u, "ws")}/__test/room/room/${site}/lobby?${legacyQuery.toString()}`
+        );
+
+        await expect(late.closedCode).resolves.toBe(4001);
+
+        // 新サイトのクライアントにはレガシーの join も leave も届かない（ping に pong が返るだけ）。
+        current.client.send({ type: "ping" });
+        await expect(current.client.next(Pong)).resolves.toStrictEqual({
+          type: "pong",
+        });
+
+        await current.client.close();
+      },
+      CLOSE_HANDSHAKE_TIMEOUT
+    );
   });
 
   describe("Database の購読の絞り込み", () => {

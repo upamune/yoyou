@@ -386,20 +386,110 @@ export const newestIncarnation = (
 
 /**
  * 削除済みのサイト（古い代）の接続か。閉じて再接続させる（再接続では閲覧者を確かめ直すので、
- * 消したサイトの閲覧者が作り直したサイトのやりとりを受け取り続けない）。代を持たない接続は残す。
+ * 消したサイトの閲覧者が作り直したサイトのやりとりを受け取り続けない）。
+ * 現在の代（newest）が判明しているときは、代を持たない移行前の接続も stale として閉じる。
  */
 export const isStaleConnection = (
   attachment: AttachmentValue,
   newest: string | null
 ): boolean =>
-  attachment.incarnation !== undefined &&
-  isStaleIncarnation(attachment.incarnation, newest);
+  newest !== null &&
+  (attachment.incarnation === undefined ||
+    isStaleIncarnation(attachment.incarnation, newest));
 
 /** incarnation が newest より古い代か。 */
 export const isStaleIncarnation = (
   incarnation: string,
   newest: string | null
 ): boolean => newest !== null && incarnation < newest;
+
+/** 配信する変更通知が、現在の接続の代より古い（または代が判明しているのに代が無い）か。 */
+export const isStaleNotice = (
+  incarnation: string | undefined,
+  newest: string | null
+): boolean =>
+  newest !== null &&
+  (incarnation === undefined || isStaleIncarnation(incarnation, newest));
+
+interface SocketRecord<W> {
+  readonly ws: W;
+  readonly attachment: AttachmentValue | null;
+}
+
+export interface LiveConnection<W> {
+  readonly ws: W;
+  readonly attachment: AttachmentValue;
+}
+
+interface ClosedSocket<W> {
+  readonly ws: W;
+  readonly code: number;
+  readonly reason: string;
+}
+
+interface PruneResult<W> {
+  readonly live: readonly LiveConnection<W>[];
+  readonly closed: readonly ClosedSocket<W>[];
+}
+
+const decodeValidSockets = <W>(
+  sockets: readonly SocketRecord<W>[],
+  now: number
+): PruneResult<W> => {
+  const live: LiveConnection<W>[] = [];
+  const closed: ClosedSocket<W>[] = [];
+
+  for (const { attachment, ws } of sockets) {
+    if (attachment === null) {
+      closed.push({
+        code: CLOSE_EXPIRED,
+        reason: "invalid attachment: reconnect",
+        ws,
+      });
+    } else if (isExpired(attachment, now)) {
+      closed.push({ code: CLOSE_EXPIRED, reason: "expired: reconnect", ws });
+    } else {
+      live.push({ attachment, ws });
+    }
+  }
+
+  return { closed, live };
+};
+
+/**
+ * 既存の接続から、復号できない接続・寿命切れの接続・古い代（および現在の代が判明しているときの
+ * 代を持たないレガシー接続）を閉じる対象として分離し、残った接続だけを返す。
+ * peer リスト構築前およびハイバネーション復帰後の各経路で共通して使う。
+ */
+export const pruneConnections = <W>(
+  sockets: readonly SocketRecord<W>[],
+  now: number,
+  incarnation?: string
+): PruneResult<W> => {
+  const decoded = decodeValidSockets(sockets, now);
+
+  const newest = newestIncarnation(
+    decoded.live.map((connection) => connection.attachment),
+    incarnation
+  );
+
+  const live: LiveConnection<W>[] = [];
+  const closed: ClosedSocket<W>[] = [...decoded.closed];
+
+  for (const connection of decoded.live) {
+    if (isStaleConnection(connection.attachment, newest)) {
+      closed.push({
+        code: CLOSE_EXPIRED,
+        reason: "site changed: reconnect",
+        ws: connection.ws,
+      });
+    } else {
+      live.push(connection);
+    }
+  }
+
+  return { closed, live };
+};
 
 // --- 購読の絞り込み ----------------------------------------------------------------
 

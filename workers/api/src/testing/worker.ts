@@ -13,6 +13,7 @@ import { makeKeyStore } from "@yoyou/access";
 import { Schema } from "effect";
 
 import { createApp } from "../app.ts";
+import { ATTACHMENT_HEADER } from "../objects/shared.ts";
 import type { Bindings } from "../sites.ts";
 
 export { Limiter } from "../objects/limiter.ts";
@@ -41,8 +42,42 @@ const decodeHeaders = Schema.decodeUnknownSync(
 );
 
 const HEADERS_PARAM = "__headers";
+const ATTACHMENT_PARAM = "__attachment";
 
 let app: ReturnType<typeof createApp> | undefined;
+
+/**
+ * テスト専用: 指定した Attachment で Room Durable Object へ直接接続する
+ * （incarnation を持たない移行前のレガシー接続を workerd 上で再現するため）。
+ */
+const connectRawRoom = async (
+  request: Request,
+  url: URL,
+  env: TestBindings
+): Promise<Response> => {
+  const parts = url.pathname.slice("/__test/room/".length).split("/");
+  const [kind, site, name] = parts;
+  const rawAttachment = url.searchParams.get(ATTACHMENT_PARAM);
+
+  if (
+    env.ROOMS === undefined ||
+    kind === undefined ||
+    site === undefined ||
+    name === undefined ||
+    rawAttachment === null
+  ) {
+    return new Response("bad test room request", { status: 400 });
+  }
+
+  const stub = env.ROOMS.get(env.ROOMS.idFromName(`${kind}:${site}:${name}`));
+
+  return await stub.fetch(request.url, {
+    headers: {
+      [ATTACHMENT_HEADER]: rawAttachment,
+      Upgrade: "websocket",
+    },
+  });
+};
 
 const runSql = async (request: Request, env: TestBindings) => {
   const body = decodeSqlBatch(await request.json());
@@ -92,6 +127,10 @@ export default {
 
     if (url.pathname === "/__test/sql" && request.method === "POST") {
       return await runSql(request, env);
+    }
+
+    if (url.pathname.startsWith("/__test/room/")) {
+      return await connectRawRoom(request, url, env);
     }
 
     app ??= createApp({
