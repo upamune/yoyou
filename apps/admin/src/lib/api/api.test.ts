@@ -1,5 +1,5 @@
-import { Effect, Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { Deferred, Effect, Schema } from "effect";
+import { describe, expect, it, vi } from "vitest";
 
 import { AccessExpired } from "./access-expired.ts";
 import { ApiError } from "./api-error.ts";
@@ -28,7 +28,9 @@ const sessionBody = (token: string, minutes = 15) => ({
 });
 
 /** 応答を順に返す偽の fetch。呼ばれ方を記録する。 */
-const fakeFetch = (responses: readonly (() => Response)[]) => {
+const fakeFetch = (
+  responses: readonly (() => Promise<Response> | Response)[]
+) => {
   const calls: Call[] = [];
   let index = 0;
 
@@ -195,6 +197,23 @@ describe("管理セッション", () => {
   });
 });
 
+const makeGate = async () => {
+  const gate = await Effect.runPromise(Deferred.make<Response>());
+  let entered = false;
+
+  return {
+    entered: () => entered,
+    release: async (response: Response) => {
+      await Effect.runPromise(Deferred.succeed(gate, response));
+    },
+    wait: async () => {
+      entered = true;
+
+      return await Effect.runPromise(Deferred.await(gate));
+    },
+  };
+};
+
 describe("ページを離れる間際とログアウト", () => {
   it("keepalive の操作は、期限内なら切れかけでも交換せずにいまのトークンで送る", async () => {
     let now = NOW;
@@ -222,14 +241,107 @@ describe("ページを離れる間際とログアウト", () => {
     expect(calls[2]?.authorization).toBe("Bearer t1");
   });
 
-  it("ログアウトの前に始まった交換の結果は使わない", async () => {
-    const { fetcher } = fakeFetch([json(sessionBody("t1"), 201)]);
+  it("ログアウトの前に始まった交換の結果は拒否して失効させ、待っていた API 呼び出しも通さない", async () => {
+    const exchange = await makeGate();
+
+    const { calls, fetcher } = fakeFetch([
+      async () => await exchange.wait(),
+      json({ ok: true }),
+    ]);
+
     const store = makeSessionStore(fetcher, () => NOW);
-    const pending = runApi(store.ensure);
+    const api = makeApi(fetcher, store);
+    const pendingCall = runApi(api.sites());
 
     await Effect.runPromise(store.logout);
-    await pending;
+    await exchange.release(Response.json(sessionBody("t1"), { status: 201 }));
 
+    await expect(pendingCall).rejects.toBeInstanceOf(AccessExpired);
+    expect(store.current()).toBeNull();
+    expect(calls).toStrictEqual([
+      {
+        authorization: null,
+        body: undefined,
+        method: "POST",
+        url: "/api/v1/session",
+      },
+      {
+        authorization: "Bearer t1",
+        body: undefined,
+        method: "DELETE",
+        url: "/api/v1/session",
+      },
+    ]);
+  });
+
+  it("401 の再交換中にログアウトしても、新しいトークンで API を再試行しない", async () => {
+    const refresh = await makeGate();
+
+    const { calls, fetcher } = fakeFetch([
+      json(sessionBody("t1"), 201),
+      json({ error: "Unauthorized", message: "revoked" }, 401),
+      async () => await refresh.wait(),
+      json({ ok: true }),
+      json({ ok: true }),
+    ]);
+
+    const store = makeSessionStore(fetcher, () => NOW);
+    const api = makeApi(fetcher, store);
+    const pendingCall = runApi(api.sites());
+
+    await vi.waitFor(() => {
+      expect(refresh.entered()).toBeTruthy();
+    });
+
+    await Effect.runPromise(store.logout);
+    await refresh.release(Response.json(sessionBody("t2"), { status: 201 }));
+
+    await expect(pendingCall).rejects.toBeInstanceOf(AccessExpired);
+    expect(store.current()).toBeNull();
+    expect(calls.filter((call) => call.url === "/api/v1/sites")).toHaveLength(
+      1
+    );
+    expect(
+      calls.flatMap((call) =>
+        call.method === "DELETE" && call.url === "/api/v1/session"
+          ? [call.authorization]
+          : []
+      )
+    ).toStrictEqual(["Bearer t1", "Bearer t2"]);
+  });
+
+  it("ログアウト後に返ってきた 401 でも新しいセッションを取り直さない", async () => {
+    const sites = await makeGate();
+
+    const { calls, fetcher } = fakeFetch([
+      json(sessionBody("t1"), 201),
+      async () => await sites.wait(),
+      json({ ok: true }),
+    ]);
+
+    const store = makeSessionStore(fetcher, () => NOW);
+    const api = makeApi(fetcher, store);
+    const pendingCall = runApi(api.sites());
+
+    await vi.waitFor(() => {
+      expect(sites.entered()).toBeTruthy();
+    });
+
+    await Effect.runPromise(store.logout);
+    await sites.release(
+      Response.json(
+        { error: "Unauthorized", message: "revoked" },
+        { status: 401 }
+      )
+    );
+
+    await expect(pendingCall).rejects.toBeInstanceOf(AccessExpired);
+    await expect(runApi(store.ensure)).rejects.toBeInstanceOf(AccessExpired);
+    expect(
+      calls.filter(
+        (call) => call.method === "POST" && call.url === "/api/v1/session"
+      )
+    ).toHaveLength(1);
     expect(store.current()).toBeNull();
   });
 });

@@ -39,6 +39,11 @@ export interface SessionStore {
 const isFresh = (session: Session, now: number): boolean =>
   Date.parse(session.expiresAt) - REFRESH_MARGIN_MS > now;
 
+const loggedOutError = () =>
+  new AccessExpired({
+    message: "ログアウトしました。ページを読み込み直してログインしてください",
+  });
+
 export const makeSessionStore = (
   fetcher: Fetch,
   clock: () => number = Date.now
@@ -47,6 +52,8 @@ export const makeSessionStore = (
   let inflight: Promise<Session> | null = null;
   /** ログアウトのたびに進める。ログアウトの前に始まった交換の結果は使わない。 */
   let generation = 0;
+  /** ログアウトが始まったら立て、以後の交換や 401 再試行で新しいセッションを取らせない。 */
+  let loggedOut = false;
   const listeners = new Set<() => void>();
 
   const set = (next: Session | null) => {
@@ -57,62 +64,85 @@ export const makeSessionStore = (
     }
   };
 
-  const exchangeOnce = async (): Promise<Session> => {
-    const started = generation;
+  const revokeBestEffort = (token: string): Effect.Effect<void> =>
+    request(fetcher, "DELETE", "/v1/session", Ignored, {
+      keepalive: true,
+      token,
+    }).pipe(Effect.ignore);
 
-    try {
-      const next = await runApi(
-        request(fetcher, "POST", "/v1/session", SessionSchema)
-      );
+  const exchangeOnce = async (started: number): Promise<Session> => {
+    const next = await runApi(
+      request(fetcher, "POST", "/v1/session", SessionSchema)
+    );
 
-      if (started === generation) {
-        set(next);
-      }
+    if (started !== generation || loggedOut) {
+      await runApi(revokeBestEffort(next.token));
 
-      return next;
-    } finally {
-      inflight = null;
+      throw loggedOutError();
     }
+
+    set(next);
+
+    return next;
   };
 
-  const refresh: Effect.Effect<Session, ApiFailure> = Effect.tryPromise({
-    catch: (error) =>
-      error instanceof AccessExpired ||
-      error instanceof ApiError ||
-      error instanceof NetworkError
-        ? error
-        : new NetworkError({ message: "管理セッションを始められませんでした" }),
-    try: async () => {
-      inflight ??= exchangeOnce();
+  const refresh: Effect.Effect<Session, ApiFailure> = Effect.suspend(() =>
+    loggedOut
+      ? Effect.fail(loggedOutError())
+      : Effect.tryPromise({
+          catch: (error) =>
+            error instanceof AccessExpired ||
+            error instanceof ApiError ||
+            error instanceof NetworkError
+              ? error
+              : new NetworkError({
+                  message: "管理セッションを始められませんでした",
+                }),
+          try: async () => {
+            if (inflight === null) {
+              const pending = exchangeOnce(generation).finally(() => {
+                if (inflight === pending) {
+                  inflight = null;
+                }
+              });
 
-      return await inflight;
-    },
+              inflight = pending;
+            }
+
+            return await inflight;
+          },
+        })
+  );
+
+  const ensure = Effect.suspend(() => {
+    if (loggedOut) {
+      return Effect.fail(loggedOutError());
+    }
+
+    return session !== null && isFresh(session, clock())
+      ? Effect.succeed(session)
+      : refresh;
   });
 
-  const ensure = Effect.suspend(() =>
-    session !== null && isFresh(session, clock())
-      ? Effect.succeed(session)
-      : refresh
-  );
+  const usable = Effect.suspend(() => {
+    if (loggedOut) {
+      return Effect.fail(loggedOutError());
+    }
 
-  const usable = Effect.suspend(() =>
-    session !== null && Date.parse(session.expiresAt) > clock()
+    return session !== null && Date.parse(session.expiresAt) > clock()
       ? Effect.succeed(session)
-      : ensure
-  );
+      : ensure;
+  });
 
   const logout = Effect.suspend(() => {
     const token = session?.token;
 
+    loggedOut = true;
     generation += 1;
     inflight = null;
     set(null);
 
-    return token === undefined
-      ? Effect.void
-      : request(fetcher, "DELETE", "/v1/session", Ignored, { token }).pipe(
-          Effect.ignore
-        );
+    return token === undefined ? Effect.void : revokeBestEffort(token);
   });
 
   return {
