@@ -1,0 +1,8 @@
+{
+  "assets": {
+    "directory": "./public"
+  },
+  "compatibility_date": "2026-11-01",
+  "name": "yoyou-landing",
+  "workers_dev": true
+}

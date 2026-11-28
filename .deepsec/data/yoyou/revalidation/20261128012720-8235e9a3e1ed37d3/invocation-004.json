@@ -1,0 +1,129 @@
+{
+  "batchIndex": 3,
+  "label": "initial",
+  "timestamp": "2026-11-28T01:37:56.043Z",
+  "files": [
+    "workers/api/src/app.ts",
+    "workers/api/src/repo.ts",
+    "workers/api/src/snapshot.ts",
+    "workers/api/src/objects/room.ts",
+    "apps/admin/src/components/share-panel.tsx"
+  ],
+  "requested": [
+    {
+      "findingId": "finding_8f1a5460b2ab975b",
+      "filePath": "workers/api/src/app.ts",
+      "title": "Unbounded management-session exchange can exhaust D1 storage",
+      "alias": "F1"
+    },
+    {
+      "findingId": "finding_288420424b02d0f6",
+      "filePath": "workers/api/src/app.ts",
+      "title": "Platform authorization snapshot can survive deletion and same-name recreation",
+      "alias": "F2"
+    },
+    {
+      "findingId": "finding_800a937154ead0e3",
+      "filePath": "workers/api/src/repo.ts",
+      "title": "Revision mutations are not scoped to the authorized site incarnation",
+      "alias": "F3"
+    },
+    {
+      "findingId": "finding_546087eef007bf28",
+      "filePath": "workers/api/src/snapshot.ts",
+      "title": "Failed concurrent uploads can leave unbounded orphaned R2 objects",
+      "alias": "F4"
+    },
+    {
+      "findingId": "finding_c6f8c2f81a1be17b",
+      "filePath": "workers/api/src/objects/room.ts",
+      "title": "Stale connection leave events leak identities to a recreated site",
+      "alias": "F5"
+    },
+    {
+      "findingId": "finding_0a78a2e52fca4de7",
+      "filePath": "apps/admin/src/components/share-panel.tsx",
+      "title": "Delayed path-rule deletion can erase subsequent ACL changes",
+      "alias": "F6"
+    }
+  ],
+  "rawResponses": [
+    {
+      "kind": "initial",
+      "rawText": "```json\n[\n  {\n    \"findingId\": \"F1\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"POST /v1/session is registered before the Bearer middleware and has no request-origin or rate-limit check. exchangeSession verifies the Access assertion correctly, but a valid assertion can be reused repeatedly until it expires. The admin Worker’s isSameOrigin check protects only the admin.<domain>/api/v1/session proxy path. The documented deployment also exposes api.<domain>/v1/session behind the management Access application, so a sibling site can issue a simple credentialed POST directly to that endpoint; Access can attach the victim’s assertion before forwarding it to the Worker. An admitted non-admin user can also repeatedly exchange their own assertion through the same-origin admin UI without needing this CSRF path. Every successful request inserts a fresh session token and a session.issue audit row in one D1 batch. Session cleanup retains rows until roughly one day after expiration, while audit rows have no retention, identity cap, or issuance limit. The code has not changed since the session feature was introduced in d1a103a, so repeated exchanges can exhaust D1 write or storage quotas and the MEDIUM severity is appropriate.\"\n  },\n  {\n    \"findingId\": \"F2\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"The platform middleware calls resolveAccess once, stores the resulting SiteAccess, and then invokes the route handler. Body-bearing handlers such as POST /db/:collection/query, document writes, profile updates, and file uploads read their request bodies only after that authorization snapshot has been created. SiteAccess includes sites.created_at, but document and profile SQL, file metadata SQL, and uploads/<site>/<id> R2 keys use only access.site. An authorized viewer can therefore begin a streaming request on the old site, pause the body, and let an administrator delete and recreate the same hostname before completing it. The continued query can then read the replacement site’s documents, while a continued write or upload can modify its D1 rows or R2 namespace using the old canRead/canWrite result. The same-origin check does not help because both incarnations have the identical origin, and requireWrite only checks the cached canWrite boolean. Warehouse operations do pass the incarnation to their Durable Object, but that protection is not present for the affected D1 and R2 operations. The deletion-race changes in 0581bda did not add platform-table incarnation guards, making this a real MEDIUM cross-tenant TOCTOU.\"\n  },\n  {\n    \"findingId\": \"F3\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"ensureDeployableSite reads the existing SiteRow and checks an @invited editor through findInvitationRole, but it does not carry that row’s createdAt into allocateRevision. If deletion, purge, and same-name recreation complete after the old invitation check, allocateRevision accepts the currently active replacement because its SQL checks only name and deleting_at. The stale editor’s request can consequently allocate, upload, finish, and activate a revision for a site on which that editor has no invitation. finishRevisionStatement and setCurrentRevisionStatement likewise match only site name and revision number, so they do not restore the missing authorization boundary. Rollback has the same defect: it resolves an old active site and ready revision, then updates whichever active site currently has that name and revision number. A deployment surviving beyond the 15-minute stale-upload window further permits finish or abandon operations to collide with a replacement revision, and the reused sites/<site>/revisions/<number>/ prefix compounds the corruption. Commit 0581bda added deleting_at checks but deliberately did not bind these statements to created_at, while only later retention helpers received incarnation checks. This is therefore a distinct, exploitable MEDIUM race rather than a duplicate of F2.\"\n  },\n  {\n    \"findingId\": \"F4\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"normalizePath limits JavaScript string length rather than the UTF-8 byte length of the final R2 key. For example, 256 non-BMP characters occupy 512 UTF-16 code units and pass validation while already consuming 1,024 UTF-8 bytes before the sites/<site>/revisions/<number>/ prefix is added, causing R2 to reject that put. writeSnapshot starts up to eight puts concurrently, so an attacker can place this predictably invalid entry alongside several large valid files in the first group. Effect 4.1.4 short-circuits concurrent forEach on the first failure and interrupts sibling fibers. The local r2 wrapper supplies a zero-argument tryPromise callback, for which Effect allocates no AbortController; interruption stops awaiting those puts but cannot cancel their underlying promises. uploadRevision immediately runs abandonRevision, whose prefix listing can finish before a slower valid put becomes visible, after which that put can create an unreachable object. Deployments that fail at this stage never reach pruneRevisions, so repeating only failed deployments avoids normal revision retention until the entire site is deleted. A deploy-scoped attacker is required, but the resulting unbounded shared-R2 consumption supports the reported MEDIUM verdict.\"\n  },\n  {\n    \"findingId\": \"F5\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"Room Durable Object names include the site name but not its incarnation, so a recreated site reaches the same object and room name. When the first new-incarnation connection arrives, connections(..., newIncarnation) calls dropStale and closes old-incarnation sockets. Their subsequent webSocketClose or webSocketError event calls leave with the old attachment intact. leave then obtains this.connections(ws) without passing the departing attachment’s incarnation, so it can return the replacement site’s live connections. onLeave treats those connections as ordinary recipients and constructs the departing peer through peerFor. For an invited or private replacement site, showEmails is true, so the event includes the old participant’s email as well as their display name and peer ID. A participant can remain attached for the one-hour CONNECTION_TTL_MS, giving a concrete window in which deletion, recreation, and a connection to the same room disclose the identity. Commit 0581bda introduced stale-incarnation closing and publish filtering but left the leave path unfiltered, so this remains a real MEDIUM cross-tenant disclosure.\"\n  },\n  {\n    \"findingId\": \"F6\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"useDeletePathRule uses deferPatch to remove the rule optimistically while postponing the API DELETE for five seconds. In SharePanel, the visibility Segmented control remains rendered after that optimistic removal and displays the inherited visibility. Selecting a value during the window invokes usePutPathRule, whose PUT is sent immediately and does not locate or cancel the pending deferred commit. The server therefore processes the newer PUT first and the older DELETE when the timer fires. deletePathRule also deletes every site_path_invitations row for the path, so the race loses both the newly selected rule and existing path invitations. pendingPatches only reapplies optimistic cache changes across refetches and provides cancellation to the toast’s undo callback; it has no per-site/path conflict coordination. If the inherited site visibility is less restrictive, the eventual absence of the rule can expose content more broadly than the user’s latest selection. The relevant UI and mutation code remains unchanged since 6866962, making this a genuine HIGH_BUG data-loss and ACL race.\"\n  }\n]\n```",
+      "parsedCount": 6
+    }
+  ],
+  "repairAttempts": 0,
+  "parsedVerdicts": [
+    {
+      "findingId": "F1",
+      "verdict": "true-positive",
+      "reasoning": "POST /v1/session is registered before the Bearer middleware and has no request-origin or rate-limit check. exchangeSession verifies the Access assertion correctly, but a valid assertion can be reused repeatedly until it expires. The admin Worker’s isSameOrigin check protects only the admin.<domain>/api/v1/session proxy path. The documented deployment also exposes api.<domain>/v1/session behind the management Access application, so a sibling site can issue a simple credentialed POST directly to that endpoint; Access can attach the victim’s assertion before forwarding it to the Worker. An admitted non-admin user can also repeatedly exchange their own assertion through the same-origin admin UI without needing this CSRF path. Every successful request inserts a fresh session token and a session.issue audit row in one D1 batch. Session cleanup retains rows until roughly one day after expiration, while audit rows have no retention, identity cap, or issuance limit. The code has not changed since the session feature was introduced in d1a103a, so repeated exchanges can exhaust D1 write or storage quotas and the MEDIUM severity is appropriate."
+    },
+    {
+      "findingId": "F2",
+      "verdict": "true-positive",
+      "reasoning": "The platform middleware calls resolveAccess once, stores the resulting SiteAccess, and then invokes the route handler. Body-bearing handlers such as POST /db/:collection/query, document writes, profile updates, and file uploads read their request bodies only after that authorization snapshot has been created. SiteAccess includes sites.created_at, but document and profile SQL, file metadata SQL, and uploads/<site>/<id> R2 keys use only access.site. An authorized viewer can therefore begin a streaming request on the old site, pause the body, and let an administrator delete and recreate the same hostname before completing it. The continued query can then read the replacement site’s documents, while a continued write or upload can modify its D1 rows or R2 namespace using the old canRead/canWrite result. The same-origin check does not help because both incarnations have the identical origin, and requireWrite only checks the cached canWrite boolean. Warehouse operations do pass the incarnation to their Durable Object, but that protection is not present for the affected D1 and R2 operations. The deletion-race changes in 0581bda did not add platform-table incarnation guards, making this a real MEDIUM cross-tenant TOCTOU."
+    },
+    {
+      "findingId": "F3",
+      "verdict": "true-positive",
+      "reasoning": "ensureDeployableSite reads the existing SiteRow and checks an @invited editor through findInvitationRole, but it does not carry that row’s createdAt into allocateRevision. If deletion, purge, and same-name recreation complete after the old invitation check, allocateRevision accepts the currently active replacement because its SQL checks only name and deleting_at. The stale editor’s request can consequently allocate, upload, finish, and activate a revision for a site on which that editor has no invitation. finishRevisionStatement and setCurrentRevisionStatement likewise match only site name and revision number, so they do not restore the missing authorization boundary. Rollback has the same defect: it resolves an old active site and ready revision, then updates whichever active site currently has that name and revision number. A deployment surviving beyond the 15-minute stale-upload window further permits finish or abandon operations to collide with a replacement revision, and the reused sites/<site>/revisions/<number>/ prefix compounds the corruption. Commit 0581bda added deleting_at checks but deliberately did not bind these statements to created_at, while only later retention helpers received incarnation checks. This is therefore a distinct, exploitable MEDIUM race rather than a duplicate of F2."
+    },
+    {
+      "findingId": "F4",
+      "verdict": "true-positive",
+      "reasoning": "normalizePath limits JavaScript string length rather than the UTF-8 byte length of the final R2 key. For example, 256 non-BMP characters occupy 512 UTF-16 code units and pass validation while already consuming 1,024 UTF-8 bytes before the sites/<site>/revisions/<number>/ prefix is added, causing R2 to reject that put. writeSnapshot starts up to eight puts concurrently, so an attacker can place this predictably invalid entry alongside several large valid files in the first group. Effect 4.1.4 short-circuits concurrent forEach on the first failure and interrupts sibling fibers. The local r2 wrapper supplies a zero-argument tryPromise callback, for which Effect allocates no AbortController; interruption stops awaiting those puts but cannot cancel their underlying promises. uploadRevision immediately runs abandonRevision, whose prefix listing can finish before a slower valid put becomes visible, after which that put can create an unreachable object. Deployments that fail at this stage never reach pruneRevisions, so repeating only failed deployments avoids normal revision retention until the entire site is deleted. A deploy-scoped attacker is required, but the resulting unbounded shared-R2 consumption supports the reported MEDIUM verdict."
+    },
+    {
+      "findingId": "F5",
+      "verdict": "true-positive",
+      "reasoning": "Room Durable Object names include the site name but not its incarnation, so a recreated site reaches the same object and room name. When the first new-incarnation connection arrives, connections(..., newIncarnation) calls dropStale and closes old-incarnation sockets. Their subsequent webSocketClose or webSocketError event calls leave with the old attachment intact. leave then obtains this.connections(ws) without passing the departing attachment’s incarnation, so it can return the replacement site’s live connections. onLeave treats those connections as ordinary recipients and constructs the departing peer through peerFor. For an invited or private replacement site, showEmails is true, so the event includes the old participant’s email as well as their display name and peer ID. A participant can remain attached for the one-hour CONNECTION_TTL_MS, giving a concrete window in which deletion, recreation, and a connection to the same room disclose the identity. Commit 0581bda introduced stale-incarnation closing and publish filtering but left the leave path unfiltered, so this remains a real MEDIUM cross-tenant disclosure."
+    },
+    {
+      "findingId": "F6",
+      "verdict": "true-positive",
+      "reasoning": "useDeletePathRule uses deferPatch to remove the rule optimistically while postponing the API DELETE for five seconds. In SharePanel, the visibility Segmented control remains rendered after that optimistic removal and displays the inherited visibility. Selecting a value during the window invokes usePutPathRule, whose PUT is sent immediately and does not locate or cancel the pending deferred commit. The server therefore processes the newer PUT first and the older DELETE when the timer fires. deletePathRule also deletes every site_path_invitations row for the path, so the race loses both the newly selected rule and existing path invitations. pendingPatches only reapplies optimistic cache changes across refetches and provides cancellation to the toast’s undo callback; it has no per-site/path conflict coordination. If the inherited site visibility is less restrictive, the eventual absence of the rule can expose content more broadly than the user’s latest selection. The relevant UI and mutation code remains unchanged since 6866962, making this a genuine HIGH_BUG data-loss and ACL race."
+    }
+  ],
+  "reconciliation": {
+    "matches": [
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F1",
+        "resolvedFindingId": "finding_8f1a5460b2ab975b"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F2",
+        "resolvedFindingId": "finding_288420424b02d0f6"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F3",
+        "resolvedFindingId": "finding_800a937154ead0e3"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F4",
+        "resolvedFindingId": "finding_546087eef007bf28"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F5",
+        "resolvedFindingId": "finding_c6f8c2f81a1be17b"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F6",
+        "resolvedFindingId": "finding_0a78a2e52fca4de7"
+      }
+    ],
+    "missingFindingIds": [],
+    "unknownVerdicts": [],
+    "ambiguousVerdicts": []
+  },
+  "persistedCount": 6,
+  "unresolvedFindingIds": []
+}
