@@ -24,11 +24,11 @@ import {
 import type { Bindings } from "../sites.ts";
 import {
   chat,
-  checkChatLength,
-  checkImageLength,
+  ChatBody,
   generateImage,
-  parseChat,
-  parseImage,
+  ImageBody,
+  MAX_CHAT_BYTES,
+  MAX_IMAGE_BODY_BYTES,
 } from "./ai.ts";
 import {
   CollectionName,
@@ -500,27 +500,37 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
   );
 };
 
-/** 本文をテキストで読む（大きさと形は呼び出し側で確かめる）。 */
-const readText = (c: PlatformAppContext) =>
-  Effect.tryPromise({
-    catch: () => new BadRequest({ message: "本文を読めません" }),
-    try: async () => await c.req.text(),
-  });
+/** AI エンドポイントの本文読み込み前レート制限（不正・過大な本文の連打で帯域とメモリを消費させない）。 */
+const AI_INGRESS_RATE_LIMITS = { site: 600, viewer: 60 } as const;
 
-const registerAiRoutes = (app: Hono<PlatformEnv>, fetcher: Fetcher) => {
+const registerAiRoutes = (
+  app: Hono<PlatformEnv>,
+  fetcher: Fetcher,
+  leases: RateLeases
+) => {
   // 本文は { messages, maxTokens?, temperature?, stream?, provider?, model? }。
-  // 匿名なら本文を読む前に 401 にする（読むだけでも Worker のメモリを使わせない）。
+  // 匿名なら本文を読む前に 401 にし、ストリームで上限バイト数を逐次監視する。
   app.post(
     "/ai/chat",
     async (c) =>
       await respondRaw(
         c,
-        requireWrite(ctxOf(c).access).pipe(
-          Effect.andThen(checkChatLength(c.req.header("Content-Length"))),
-          Effect.andThen(readText(c)),
-          Effect.flatMap(parseChat),
-          Effect.flatMap((body) => chat(ctxOf(c), body, fetcher))
-        )
+        Effect.gen(function* run() {
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+          yield* checkRouteRate(
+            ctx,
+            "ai-ingress",
+            AI_INGRESS_RATE_LIMITS,
+            c.req.raw,
+            leases
+          );
+
+          const body = yield* readBoundedBody(c, ChatBody, MAX_CHAT_BYTES);
+
+          return yield* chat(ctx, body, fetcher);
+        })
       )
   );
 
@@ -530,12 +540,26 @@ const registerAiRoutes = (app: Hono<PlatformEnv>, fetcher: Fetcher) => {
     async (c) =>
       await respondRaw(
         c,
-        requireWrite(ctxOf(c).access).pipe(
-          Effect.andThen(checkImageLength(c.req.header("Content-Length"))),
-          Effect.andThen(readText(c)),
-          Effect.flatMap(parseImage),
-          Effect.flatMap((body) => generateImage(ctxOf(c), body))
-        )
+        Effect.gen(function* run() {
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+          yield* checkRouteRate(
+            ctx,
+            "ai-ingress",
+            AI_INGRESS_RATE_LIMITS,
+            c.req.raw,
+            leases
+          );
+
+          const body = yield* readBoundedBody(
+            c,
+            ImageBody,
+            MAX_IMAGE_BODY_BYTES
+          );
+
+          return yield* generateImage(ctx, body);
+        })
       )
   );
 };
@@ -712,7 +736,7 @@ export const createPlatformApp = (options: PlatformOptions) => {
   registerIdentityRoutes(app, leases);
   registerDatabaseRoutes(app);
   registerFileRoutes(app);
-  registerAiRoutes(app, options.upstreamFetch ?? globalFetch);
+  registerAiRoutes(app, options.upstreamFetch ?? globalFetch, leases);
   registerWarehouseRoutes(app);
   registerRoomRoutes(app);
 

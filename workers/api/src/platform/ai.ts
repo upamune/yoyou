@@ -26,11 +26,9 @@ import { Effect, Option, Schema } from "effect";
 import {
   BadRequest,
   NotConfigured,
-  PayloadTooLarge,
   TooManyRequests,
   UpstreamError,
 } from "../errors.ts";
-import { decode } from "../http.ts";
 import type {
   AiBinding,
   AiImageInputs,
@@ -58,10 +56,10 @@ import { requireWrite } from "./viewer.ts";
 import type { PlatformContext } from "./viewer.ts";
 
 /** 本文の上限（UTF-8 のバイト数）。会話の履歴を送り続けても足りる程度で、巨大な入力は断る。 */
-const MAX_CHAT_BYTES = 64 * 1024;
+export const MAX_CHAT_BYTES = 64 * 1024;
 
 /** 画像生成の本文の上限（プロンプトと seed だけなので小さい）。 */
-const MAX_IMAGE_BODY_BYTES = 8 * 1024;
+export const MAX_IMAGE_BODY_BYTES = 8 * 1024;
 
 /** 画像のプロンプトの最大文字数。 */
 const MAX_PROMPT_LENGTH = 2048;
@@ -85,7 +83,7 @@ const Message = Schema.Struct({
 /** モデル名の最大文字数（許可リストと突き合わせるだけなので、長い名前は断る）。 */
 const MAX_MODEL_LENGTH = 200;
 
-const ChatBody = Schema.Struct({
+export const ChatBody = Schema.Struct({
   maxTokens: Schema.optionalKey(
     Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
   ),
@@ -108,7 +106,7 @@ const ChatBody = Schema.Struct({
 
 type Chat = typeof ChatBody.Type;
 
-const ImageBody = Schema.Struct({
+export const ImageBody = Schema.Struct({
   prompt: Schema.String.pipe(
     Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PROMPT_LENGTH))
   ),
@@ -118,39 +116,6 @@ const ImageBody = Schema.Struct({
 });
 
 type ImageRequest = typeof ImageBody.Type;
-
-const tooLarge = (max: number) =>
-  new PayloadTooLarge({ message: `本文は ${max} バイトまで` });
-
-/** Content-Length が上限を超えていれば本文を読む前に断る。 */
-const checkLength = (header: string | undefined, max: number) =>
-  Number(header ?? 0) > max ? Effect.fail(tooLarge(max)) : Effect.void;
-
-/** 読んだ本文を大きさと形で確かめる（Content-Length が無い送り方もあるので読んだあとにも見る）。 */
-const parseBody = <S extends Schema.Decoder<unknown>>(
-  schema: S,
-  max: number,
-  text: string
-) =>
-  Effect.gen(function* parse() {
-    if (new TextEncoder().encode(text).byteLength > max) {
-      return yield* tooLarge(max);
-    }
-
-    return yield* decode(Schema.fromJsonString(schema))(text);
-  });
-
-export const checkChatLength = (header: string | undefined) =>
-  checkLength(header, MAX_CHAT_BYTES);
-
-export const parseChat = (text: string) =>
-  parseBody(ChatBody, MAX_CHAT_BYTES, text);
-
-export const checkImageLength = (header: string | undefined) =>
-  checkLength(header, MAX_IMAGE_BODY_BYTES);
-
-export const parseImage = (text: string) =>
-  parseBody(ImageBody, MAX_IMAGE_BODY_BYTES, text);
 
 interface AiConfig {
   readonly ai: AiBinding;

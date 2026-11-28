@@ -22,6 +22,7 @@ import type {
 } from "../sites.ts";
 import { startTestEnv } from "../testing/env.ts";
 import type { TestEnv } from "../testing/env.ts";
+import { MAX_CHAT_BYTES, MAX_IMAGE_BODY_BYTES } from "./ai.ts";
 
 const OWNER = "owner@example.test";
 const VIEWER = "viewer@example.test";
@@ -125,6 +126,49 @@ const configured = (ai: AiBinding, extra: Partial<Bindings> = {}) => ({
   AI_MODEL: MODEL,
   ...extra,
 });
+
+type StreamingRequestInit = RequestInit & { readonly duplex: "half" };
+
+const trackedStream = (chunkBytes: number, totalChunks: number) => {
+  let pulls = 0;
+  let canceled = false;
+
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      cancel: () => {
+        canceled = true;
+      },
+      pull: (controller) => {
+        if (pulls >= totalChunks) {
+          controller.close();
+
+          return;
+        }
+
+        pulls += 1;
+        controller.enqueue(new Uint8Array(chunkBytes).fill(0x20));
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  return { state: () => ({ canceled, pulls }), stream };
+};
+
+const streamingPost = (
+  url: string,
+  headers: HeadersInit,
+  body: ReadableStream<Uint8Array>
+) => {
+  const init: StreamingRequestInit = {
+    body,
+    duplex: "half",
+    headers,
+    method: "POST",
+  };
+
+  return new Request(url, init);
+};
 
 const ask = (content: string) => ({ messages: [{ content, role: "user" }] });
 
@@ -756,6 +800,132 @@ describe("AI プロキシ", () => {
       expect(decodeJson(results[0]?.text ?? "")).toStrictEqual({
         error: "UpstreamError",
         message: "upstream service failed",
+      });
+    });
+  });
+
+  describe("ストリーム本文上限と読み込み前レート制限", () => {
+    it("Content-Length の無い巨大なチャット・画像生成リクエストはストリーム途中で打ち切って 413 を返す", async () => {
+      await seedSite("lunch", "public");
+
+      const { ai, calls } = fakeAi(() => ({
+        image: base64Of(PNG),
+        response: "ok",
+      }));
+
+      const token = await signer.sign(
+        accessClaims(VIEWER, Math.floor(Date.now() / 1000))
+      );
+
+      const chatChunk = 8 * 1024;
+      const chatStream = trackedStream(chatChunk, 64);
+
+      const chatRes = await app.request(
+        streamingPost(
+          "https://lunch.example.test/_yoyou/api/ai/chat",
+          {
+            "Content-Type": "application/json",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://lunch.example.test",
+          },
+          chatStream.stream
+        ),
+        undefined,
+        { ...t.env, ...configured(ai) }
+      );
+
+      const imageChunk = 1024;
+      const imageStream = trackedStream(imageChunk, 64);
+
+      const imageRes = await app.request(
+        streamingPost(
+          "https://lunch.example.test/_yoyou/api/ai/image",
+          {
+            "Content-Length": "invalid-length",
+            "Content-Type": "application/json",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://lunch.example.test",
+          },
+          imageStream.stream
+        ),
+        undefined,
+        { ...t.env, AI: ai, AI_IMAGE_MODEL: "@cf/test/image-model" }
+      );
+
+      expect({
+        aiCalls: calls.length,
+        chatCanceled: chatStream.state().canceled,
+        chatEarlyStop:
+          chatStream.state().pulls <= MAX_CHAT_BYTES / chatChunk + 1,
+        chatStatus: chatRes.status,
+        imageCanceled: imageStream.state().canceled,
+        imageEarlyStop:
+          imageStream.state().pulls <= MAX_IMAGE_BODY_BYTES / imageChunk + 1,
+        imageStatus: imageRes.status,
+      }).toStrictEqual({
+        aiCalls: 0,
+        chatCanceled: true,
+        chatEarlyStop: true,
+        chatStatus: 413,
+        imageCanceled: true,
+        imageEarlyStop: true,
+        imageStatus: 413,
+      });
+    });
+
+    it("本文読み込み前のレート制限に達するとストリームを読まずに 429 を返す", async () => {
+      await seedSite("lunch", "public");
+
+      const { ai, calls } = fakeAi(() => ({ response: "ok" }));
+
+      const token = await signer.sign(
+        accessClaims(VIEWER, Math.floor(Date.now() / 1000))
+      );
+
+      const fakeDoLimiter = {
+        get: () => ({
+          hit: async () =>
+            await Promise.resolve({
+              ok: false as const,
+              resetAt: Date.now() + 45_000,
+              retryAfter: 45,
+            }),
+        }),
+        idFromName: (name: string) => name,
+      };
+
+      const chatStream = trackedStream(1024, 20);
+
+      const res = await app.request(
+        streamingPost(
+          "https://lunch.example.test/_yoyou/api/ai/chat",
+          {
+            "Content-Type": "application/json",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://lunch.example.test",
+          },
+          chatStream.stream
+        ),
+        undefined,
+        {
+          ...t.env,
+          ...configured(ai),
+          // SAFETY: checkRouteRate は idFromName と get(...).hit のみ呼ぶ。
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+          RATE_LIMITER: fakeDoLimiter as unknown as Bindings["RATE_LIMITER"],
+        }
+      );
+
+      expect({
+        aiCalls: calls.length,
+        pulls: chatStream.state().pulls,
+        retryAfter: res.headers.get("retry-after"),
+        status: res.status,
+      }).toStrictEqual({
+        aiCalls: 0,
+        pulls: 0,
+        retryAfter: "45",
+        status: 429,
       });
     });
   });
