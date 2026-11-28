@@ -1,4 +1,13 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -108,5 +117,86 @@ describe(initProject, () => {
     await expect(readFile(path.join(root, ".mcp.json"), "utf-8")).resolves.toBe(
       "{broken"
     );
+  });
+
+  it("プロジェクト外を指す .mcp.json のシンボリックリンクは --force なしでも拒否し外を書き換えない", async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), "yoyou-init-outside-"));
+    const victim = path.join(outside, "victim.json");
+
+    try {
+      await writeFile(victim, '{"mcpServers":{"other":{"command":"x"}}}\n');
+      await symlink(victim, path.join(root, ".mcp.json"));
+
+      const error = await Effect.runPromise(
+        Effect.flip(initProject(root, { force: false }))
+      );
+
+      expect(error).toMatchObject({ _tag: "InitError" });
+      expect(error.message).toContain("シンボリックリンク");
+      await expect(readFile(victim, "utf-8")).resolves.toBe(
+        '{"mcpServers":{"other":{"command":"x"}}}\n'
+      );
+    } finally {
+      await rm(outside, { force: true, recursive: true });
+    }
+  });
+
+  it("存在しないプロジェクト外を指すダングリングリンクの .mcp.json も拒否し外にファイルを作らない", async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), "yoyou-init-dangling-"));
+    const target = path.join(outside, "created.json");
+
+    try {
+      await symlink(target, path.join(root, ".mcp.json"));
+
+      const error = await Effect.runPromise(
+        Effect.flip(initProject(root, { force: false }))
+      );
+
+      expect(error).toMatchObject({ _tag: "InitError" });
+      await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(outside, { force: true, recursive: true });
+    }
+  });
+
+  it("スキルファイルが外部へのシンボリックリンクなら --force でも拒否し外を書き換えない", async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), "yoyou-init-skill-"));
+    const victim = path.join(outside, "victim.md");
+
+    try {
+      await writeFile(victim, "KEEP_OUTSIDE");
+      await mkdir(path.join(root, ".claude", "skills", "yoyou"), {
+        recursive: true,
+      });
+      await symlink(victim, path.join(root, SKILL));
+
+      const error = await Effect.runPromise(
+        Effect.flip(initProject(root, { force: true }))
+      );
+
+      expect(error).toMatchObject({ _tag: "InitError" });
+      expect(error.message).toContain("シンボリックリンク");
+      await expect(readFile(victim, "utf-8")).resolves.toBe("KEEP_OUTSIDE");
+    } finally {
+      await rm(outside, { force: true, recursive: true });
+    }
+  });
+
+  it("親ディレクトリ（.claude など）が外部へのシンボリックリンクなら拒否し外に書かない", async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), "yoyou-init-parent-"));
+
+    try {
+      await symlink(outside, path.join(root, ".claude"));
+
+      const error = await Effect.runPromise(
+        Effect.flip(initProject(root, { force: true }))
+      );
+
+      expect(error).toMatchObject({ _tag: "InitError" });
+      expect(error.message).toContain("シンボリックリンク");
+      await expect(readdir(outside)).resolves.toStrictEqual([]);
+    } finally {
+      await rm(outside, { force: true, recursive: true });
+    }
   });
 });

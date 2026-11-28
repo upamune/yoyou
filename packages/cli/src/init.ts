@@ -8,13 +8,23 @@
  * どちらにもトークンや URL は書かない（コミットされうる場所なので）。
  * MCP サーバーは起動した環境の YOYOU_API_URL / YOYOU_TOKEN か、`yoyou login` の設定ファイルを読む。
  * 既にあるファイルは --force が無ければ上書きしない。
+ *
+ * 読み書きはいずれもプロジェクトルートを実体パスで固定したディレクトリハンドルから
+ * シンボリックリンクを拒み、一時ファイル経由の原子的 rename で行う（悪意あるリポジトリ内の
+ * シンボリックリンクでプロジェクト外のファイルが書き換えられるのを防ぐ）。
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Data, Effect, Schema } from "effect";
 
-import { readTextIfExists } from "./files.ts";
+import {
+  errnoOf,
+  openRootDir,
+  readTextNoFollow,
+  writeTextAtomicNoFollow,
+} from "./safe-fs.ts";
+import type { DirHandle } from "./safe-fs.ts";
 import { VERSION } from "./version.ts";
 
 export class InitError extends Data.TaggedError("InitError")<{
@@ -30,7 +40,8 @@ export const SKILL_FILES = [
   "platform-api.md",
 ] as const;
 
-const SKILL_DIR = path.join(".claude", "skills", "yoyou");
+const SKILL_SEGMENTS = [".claude", "skills", "yoyou"] as const;
+const SKILL_DIR = path.join(...SKILL_SEGMENTS);
 const MCP_FILE = ".mcp.json";
 const MCP_SERVER_NAME = "yoyou";
 
@@ -57,19 +68,64 @@ type Action = "created" | "skipped" | "unchanged" | "updated";
 
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
 
-const readIfExists = (file: string): Effect.Effect<string | null, InitError> =>
-  readTextIfExists(file).pipe(
-    Effect.mapError(() => new InitError({ message: `${file} を読めません` }))
-  );
+const fsErrorMessage = (
+  label: string,
+  action: "read" | "write",
+  error: Error | null
+): string => {
+  const code = error === null ? null : errnoOf(error);
 
-const write = (file: string, content: string): Effect.Effect<void, InitError> =>
-  Effect.tryPromise({
-    catch: () => new InitError({ message: `${file} に書き込めません` }),
+  if (code === "ELOOP") {
+    return `${label}（または親ディレクトリ）にシンボリックリンクが含まれるため変更しませんでした`;
+  }
+
+  return action === "read"
+    ? `${label} を読めません`
+    : `${label} に書き込めません`;
+};
+
+const readIfExists = (
+  rootDir: DirHandle,
+  dirSegments: readonly string[],
+  fileName: string
+): Effect.Effect<string | null, InitError> => {
+  const label = path.join(...dirSegments, fileName);
+
+  return Effect.tryPromise({
+    catch: (error) =>
+      new InitError({
+        message: fsErrorMessage(
+          label,
+          "read",
+          error instanceof Error ? error : null
+        ),
+      }),
+    try: async () => await readTextNoFollow(rootDir, dirSegments, fileName),
+  });
+};
+
+const write = (
+  rootDir: DirHandle,
+  dirSegments: readonly string[],
+  fileName: string,
+  content: string
+): Effect.Effect<void, InitError> => {
+  const label = path.join(...dirSegments, fileName);
+
+  return Effect.tryPromise({
+    catch: (error) =>
+      new InitError({
+        message: fsErrorMessage(
+          label,
+          "write",
+          error instanceof Error ? error : null
+        ),
+      }),
     try: async () => {
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, content);
+      await writeTextAtomicNoFollow(rootDir, dirSegments, fileName, content);
     },
   });
+};
 
 const readTemplate = (name: string): Effect.Effect<string, InitError> =>
   Effect.tryPromise({
@@ -80,13 +136,12 @@ const readTemplate = (name: string): Effect.Effect<string, InitError> =>
   });
 
 const placeSkillFile = (
-  root: string,
+  rootDir: DirHandle,
   name: string,
   force: boolean
 ): Effect.Effect<Action, InitError> =>
   Effect.gen(function* place() {
-    const target = path.join(root, SKILL_DIR, name);
-    const existing = yield* readIfExists(target);
+    const existing = yield* readIfExists(rootDir, SKILL_SEGMENTS, name);
     const content = yield* readTemplate(name);
 
     if (existing === content) {
@@ -97,18 +152,17 @@ const placeSkillFile = (
       return "skipped";
     }
 
-    yield* write(target, content);
+    yield* write(rootDir, SKILL_SEGMENTS, name, content);
 
     return existing === null ? "created" : "updated";
   });
 
 const placeMcpConfig = (
-  root: string,
+  rootDir: DirHandle,
   force: boolean
 ): Effect.Effect<Action, InitError> =>
   Effect.gen(function* place() {
-    const target = path.join(root, MCP_FILE);
-    const existing = yield* readIfExists(target);
+    const existing = yield* readIfExists(rootDir, [], MCP_FILE);
 
     const invalid = new InitError({
       message: `${MCP_FILE} の形式が不正なので変更しませんでした。直してから再実行してください`,
@@ -143,30 +197,46 @@ const placeMcpConfig = (
       mcpServers: { ...servers, [MCP_SERVER_NAME]: MCP_SERVER_ENTRY },
     };
 
-    yield* write(target, `${JSON.stringify(next, null, 2)}\n`);
+    yield* write(rootDir, [], MCP_FILE, `${JSON.stringify(next, null, 2)}\n`);
 
     return existing === null ? "created" : "updated";
+  });
+
+const openProjectRoot = (root: string): Effect.Effect<DirHandle, InitError> =>
+  Effect.tryPromise({
+    catch: () => new InitError({ message: `${root} を開けません` }),
+    try: async () => await openRootDir(root),
   });
 
 export const initProject = (
   root: string,
   options: { readonly force: boolean }
 ): Effect.Effect<InitResult, InitError> =>
-  Effect.gen(function* init() {
-    const result: Record<Action, string[]> = {
-      created: [],
-      skipped: [],
-      unchanged: [],
-      updated: [],
-    };
+  Effect.acquireUseRelease(
+    openProjectRoot(root),
+    (rootDir) =>
+      Effect.gen(function* init() {
+        const result: Record<Action, string[]> = {
+          created: [],
+          skipped: [],
+          unchanged: [],
+          updated: [],
+        };
 
-    for (const name of SKILL_FILES) {
-      const action = yield* placeSkillFile(root, name, options.force);
+        for (const name of SKILL_FILES) {
+          const action = yield* placeSkillFile(rootDir, name, options.force);
 
-      result[action].push(path.join(SKILL_DIR, name));
-    }
+          result[action].push(path.join(SKILL_DIR, name));
+        }
 
-    result[yield* placeMcpConfig(root, options.force)].push(MCP_FILE);
+        result[yield* placeMcpConfig(rootDir, options.force)].push(MCP_FILE);
 
-    return result;
-  });
+        return result;
+      }),
+    (rootDir) =>
+      Effect.promise(async () => {
+        await rootDir.close().catch(() => {
+          // close 時のエラーは無視する。
+        });
+      })
+  );

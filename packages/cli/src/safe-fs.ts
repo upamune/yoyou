@@ -7,15 +7,19 @@
  * - ファイルの読み込みは `O_NOFOLLOW | O_NONBLOCK` で開いた単一の `FileHandle` から `fstat` 検証し、
  *   上限バイト数を監視しながら即座に読み切る（パス文字列での後追い readFile を行わない）
  */
+import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import {
   lstat,
+  mkdir,
   open,
   readdir,
   readlink,
   realpath,
+  rename,
   stat,
+  unlink,
 } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -41,6 +45,13 @@ const FILE_OPEN_FLAGS = combineFlags(
   constants.O_RDONLY,
   constants.O_NOFOLLOW,
   constants.O_NONBLOCK
+);
+
+const TEMP_WRITE_FLAGS = combineFlags(
+  constants.O_CREAT,
+  constants.O_EXCL,
+  constants.O_WRONLY,
+  constants.O_NOFOLLOW
 );
 
 const READ_CHUNK_BYTES = 64 * 1024;
@@ -585,5 +596,235 @@ export const openDirBeneath = async (
     return { kind: "error" };
   } finally {
     await closeHandlesExcept(state.owned, keep);
+  }
+};
+
+/** 開いているディレクトリハンドルが現在も rootRealPath 配下（または一致）にあるか検証する。 */
+const assertContainedDir = async (
+  rootRealPath: string,
+  dir: DirHandle
+): Promise<void> => {
+  if (!dir.useProcFd) {
+    await verifyDirIdentity(dir);
+  }
+
+  const currentPath = await realpath(
+    dir.useProcFd ? `/proc/self/fd/${dir.fd}` : dir.realPath
+  );
+
+  if (relativeSegmentsOrSelf(rootRealPath, currentPath) === null) {
+    throw makeErrnoError(
+      "ELOOP",
+      `directory escapes project root: ${currentPath}`
+    );
+  }
+};
+
+const mkdirChildIfMissing = async (
+  parent: DirHandle,
+  segment: string
+): Promise<void> => {
+  const target = await childPath(parent, segment);
+
+  try {
+    await mkdir(target);
+  } catch (error) {
+    if (!(error instanceof Error) || errnoOf(error) !== "EEXIST") {
+      throw error;
+    }
+  }
+};
+
+const openSegmentOrCreate = async (
+  parent: DirHandle,
+  segment: string,
+  create: boolean
+): Promise<DirHandle | null> => {
+  try {
+    return await openChildDir(parent, segment);
+  } catch (error) {
+    if (!(error instanceof Error) || errnoOf(error) !== "ENOENT") {
+      throw error;
+    }
+
+    if (!create) {
+      return null;
+    }
+
+    await mkdirChildIfMissing(parent, segment);
+
+    return await openChildDir(parent, segment);
+  }
+};
+
+const openRelativeDirNoFollow = async (
+  rootDir: DirHandle,
+  segments: readonly string[],
+  create: boolean
+): Promise<{ readonly dir: DirHandle; readonly owned: boolean } | null> => {
+  if (segments.length === 0) {
+    await assertContainedDir(rootDir.realPath, rootDir);
+
+    return { dir: rootDir, owned: false };
+  }
+
+  const opened: DirHandle[] = [];
+  let current = rootDir;
+  let keep: DirHandle | null = null;
+
+  try {
+    for (const segment of segments) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- 親から子へ順にシンボリックリンクを拒みながら開く必要がある
+      const next = await openSegmentOrCreate(current, segment, create);
+
+      if (next === null) {
+        return null;
+      }
+
+      opened.push(next);
+      current = next;
+    }
+
+    await assertContainedDir(rootDir.realPath, current);
+    keep = current;
+
+    return { dir: current, owned: true };
+  } finally {
+    await closeHandlesExcept(opened, keep);
+  }
+};
+
+const assertNotSymlinkLeaf = async (
+  parentDir: DirHandle,
+  fileName: string
+): Promise<"exists" | "missing"> => {
+  try {
+    const info = await lstatChild(parentDir, fileName);
+
+    if (info.isSymbolicLink()) {
+      throw makeErrnoError(
+        "ELOOP",
+        `symbolic link target rejected: ${fileName}`
+      );
+    }
+
+    if (!info.isFile()) {
+      throw makeErrnoError(
+        "EISDIR",
+        `non-regular file target rejected: ${fileName}`
+      );
+    }
+
+    return "exists";
+  } catch (error) {
+    if (error instanceof Error && errnoOf(error) === "ENOENT") {
+      return "missing";
+    }
+
+    throw error;
+  }
+};
+
+/**
+ * プロジェクトルート配下のテキストファイルを、親・末端ともにシンボリックリンクを辿らず読む。
+ * 無ければ null。親や末端にシンボリックリンクがあれば ELOOP を投げる。
+ */
+export const readTextNoFollow = async (
+  rootDir: DirHandle,
+  dirSegments: readonly string[],
+  fileName: string
+): Promise<string | null> => {
+  const located = await openRelativeDirNoFollow(rootDir, dirSegments, false);
+
+  if (located === null) {
+    return null;
+  }
+
+  try {
+    if ((await assertNotSymlinkLeaf(located.dir, fileName)) === "missing") {
+      return null;
+    }
+
+    const handle = await openChildFileNoFollow(located.dir, fileName);
+
+    try {
+      const info = await handle.stat();
+
+      if (!info.isFile()) {
+        throw makeErrnoError("EISDIR", `not a regular file: ${fileName}`);
+      }
+
+      return await handle.readFile("utf-8");
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    if (located.owned) {
+      await located.dir.close();
+    }
+  }
+};
+
+const writeTempInDir = async (
+  parentDir: DirHandle,
+  tempName: string,
+  content: string
+): Promise<string> => {
+  const tempPath = await childPath(parentDir, tempName);
+  const handle = await open(tempPath, TEMP_WRITE_FLAGS, 0o666);
+
+  try {
+    await handle.writeFile(content, "utf-8");
+  } finally {
+    await handle.close();
+  }
+
+  return tempPath;
+};
+
+/**
+ * プロジェクトルート配下へテキストを安全に書き込む。
+ * 親・末端のシンボリックリンクを拒み、検証済み親ディレクトリ内の一時ファイル（O_CREAT | O_EXCL | O_NOFOLLOW）へ
+ * 書き出してから、直前に境界を再検証して原子的に rename する。
+ */
+export const writeTextAtomicNoFollow = async (
+  rootDir: DirHandle,
+  dirSegments: readonly string[],
+  fileName: string,
+  content: string
+): Promise<void> => {
+  const located = await openRelativeDirNoFollow(rootDir, dirSegments, true);
+
+  if (located === null) {
+    throw makeErrnoError("ENOENT", "failed to prepare destination directory");
+  }
+
+  let tempPath: string | null = null;
+
+  try {
+    await assertNotSymlinkLeaf(located.dir, fileName);
+
+    const tempName = `.yoyou-init-${randomBytes(8).toString("hex")}.tmp`;
+
+    tempPath = await writeTempInDir(located.dir, tempName, content);
+
+    // rename の直前に親の閉じ込めと末端がシンボリックリンクでないことを再確認する。
+    await assertContainedDir(rootDir.realPath, located.dir);
+    await assertNotSymlinkLeaf(located.dir, fileName);
+
+    const targetPath = await childPath(located.dir, fileName);
+
+    await rename(tempPath, targetPath);
+    tempPath = null;
+  } finally {
+    if (tempPath !== null) {
+      await unlink(tempPath).catch(() => {
+        // 後始末の失敗は無視する。
+      });
+    }
+
+    if (located.owned) {
+      await located.dir.close();
+    }
   }
 };
