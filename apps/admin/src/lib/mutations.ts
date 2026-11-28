@@ -28,9 +28,10 @@ import type {
   Visibility,
 } from "./api/schema.ts";
 import { deferCommit, UNDO_WINDOW_MS } from "./deferred.ts";
+import { logout } from "./logout.ts";
 import { maybe } from "./optional.ts";
 import { keys } from "./queries.ts";
-import { api } from "./runtime.ts";
+import { api, session } from "./runtime.ts";
 import { VISIBILITY_LABEL } from "./visibility.ts";
 
 type SiteUpdate = (site: SiteDetail) => SiteDetail;
@@ -651,6 +652,14 @@ export const useRevokeToken = () => {
   const revoke = useDeferredRevoke();
 
   return (token: Token, kind: TokenKind) => {
+    // いま使っている管理セッションは、遅延失効＋再取得ではなくログアウトへ進める
+    // （再取得で 401 → Access の JWT で新しいセッションが自動交換されるのを防ぐ）。
+    if (token.id === session.current()?.id) {
+      void logout();
+
+      return;
+    }
+
     revoke<Token>({
       item: token,
       key: keys.tokens(kind),

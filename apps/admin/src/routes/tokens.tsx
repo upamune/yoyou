@@ -37,6 +37,7 @@ import type {
   TokenKind,
 } from "../lib/api/schema.ts";
 import { formatDateTime, formatRelative } from "../lib/format.ts";
+import { logout } from "../lib/logout.ts";
 import { useIssueToken, useRevokeToken } from "../lib/mutations.ts";
 import { maybe } from "../lib/optional.ts";
 import { tokensQuery } from "../lib/queries.ts";
@@ -269,11 +270,33 @@ const IssueDialog = () => {
   );
 };
 
+/**
+ * トークン行の失効ボタンの振り分け。
+ * いま使っている管理セッション自身なら遅延失効（＋再取得）には回さず、ログアウト処理へ進める。
+ */
+export const dispatchTokenRevoke = (input: {
+  readonly kind: TokenKind;
+  readonly logoutCurrent: () => void;
+  readonly revokeOther: (token: Token, kind: TokenKind) => void;
+  readonly selfId: string | undefined;
+  readonly token: Token;
+}): "logout" | "revoke" => {
+  if (input.token.id === input.selfId) {
+    input.logoutCurrent();
+
+    return "logout";
+  }
+
+  input.revokeOther(input.token, input.kind);
+
+  return "revoke";
+};
+
 const useColumns = (
-  kind: TokenKind,
   now: number,
-  revoke: (token: Token, kind: TokenKind) => void,
-  self: string | undefined
+  onRevoke: (token: Token) => void,
+  self: string | undefined,
+  loggingOut: boolean
 ) =>
   useMemo<ColumnDef<Token>[]>(
     () => [
@@ -367,25 +390,37 @@ const useColumns = (
         size: 100,
       },
       {
-        cell: ({ row }) =>
-          tokenState(row.original, now) === "active" ? (
+        cell: ({ row }) => {
+          if (tokenState(row.original, now) !== "active") {
+            return null;
+          }
+
+          const isCurrent = row.original.id === self;
+
+          return (
             <Tooltip
               content={
-                row.original.id === self
+                isCurrent
                   ? "いま使っているセッション（失効させるとログアウトする）"
                   : "失効させる"
               }
             >
               <Button
-                aria-label={`${row.original.name} を失効させる`}
-                onClick={() => revoke(row.original, kind)}
+                aria-label={
+                  isCurrent
+                    ? "現在のセッションを失効させてログアウトする"
+                    : `${row.original.name} を失効させる`
+                }
+                disabled={isCurrent && loggingOut}
+                onClick={() => onRevoke(row.original)}
                 size="icon"
                 variant="ghost"
               >
                 <TrashIcon />
               </Button>
             </Tooltip>
-          ) : null,
+          );
+        },
         enableSorting: false,
         header: () => <span className="sr-only">操作</span>,
         id: "actions",
@@ -393,7 +428,7 @@ const useColumns = (
         size: 56,
       },
     ],
-    [kind, now, revoke, self]
+    [loggingOut, now, onRevoke, self]
   );
 
 const withKind = (value: TokenKind) => (prev: TokensSearch) =>
@@ -417,7 +452,23 @@ const TokensEmpty = ({ kind }: { readonly kind: TokenKind }) => (
 const TokensResult = ({ kind }: { readonly kind: TokenKind }) => {
   const tokens = useQuery(tokensQuery(kind));
   const revoke = useRevokeToken();
-  const columns = useColumns(kind, useNow(), revoke, useSession()?.id);
+  const selfId = useSession()?.id;
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const onRevoke = (token: Token) => {
+    dispatchTokenRevoke({
+      kind,
+      logoutCurrent: () => {
+        setLoggingOut(true);
+        void logout();
+      },
+      revokeOther: revoke,
+      selfId,
+      token,
+    });
+  };
+
+  const columns = useColumns(useNow(), onRevoke, selfId, loggingOut);
 
   if (tokens.isPending) {
     return <Skeleton className="m-(--page-px) h-40" />;
