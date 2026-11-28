@@ -34,6 +34,7 @@ import type {
   AttachmentValue,
   SubscriptionFilterValue,
 } from "./room-protocol.ts";
+import type { RoomSlotReason } from "./room-registry.ts";
 import { liveSiteSql, siteIsLive } from "./viewer.ts";
 import type { PlatformContext, SiteAccess } from "./viewer.ts";
 
@@ -333,11 +334,82 @@ const attachmentFor = (
       kind,
       peer: { displayName, email, id: randomId() },
       showEmails: ctx.access.visibility !== "public",
+      site: ctx.access.site,
       viewer,
     };
 
     return filter === undefined ? attachment : { ...attachment, filter };
   });
+
+const ROOM_LIMIT_MESSAGES: Readonly<Record<RoomSlotReason, string>> = {
+  SiteConnectionLimit: "このサイトのルーム同時接続数の上限に達しました",
+  SiteRoomLimit: "このサイトで同時に開けるルーム数の上限に達しました",
+  ViewerConnectionLimit: "1 人が同時に張れるルーム接続数の上限に達しました",
+  ViewerRoomLimit: "1 人が同時に開けるルーム数の上限に達しました",
+};
+
+/**
+ * Room Durable Object を起動する前に、サイト単位の Limiter でアクティブなルーム数・接続数の
+ * スロットを確保する（任意のルーム名で無制限に Durable Object を作らせない）。
+ */
+const acquireRoomSlotIfNeeded = (
+  ctx: PlatformContext,
+  kind: RoomKind,
+  name: string,
+  attachment: AttachmentValue
+) => {
+  const limiter = ctx.env.RATE_LIMITER;
+
+  if (kind !== "room" || limiter === undefined) {
+    return Effect.succeed(false);
+  }
+
+  return Effect.tryPromise({
+    catch: (cause) => new StorageError({ cause, operation: "rooms.acquire" }),
+    try: async () =>
+      await limiter
+        .get(limiter.idFromName(`limit:${ctx.access.site}`))
+        .acquireRoom(
+          {
+            expiresAt: attachment.expiresAt,
+            incarnation: ctx.access.incarnation,
+            peerId: attachment.peer.id,
+            room: name,
+            viewer: attachment.viewer,
+          },
+          Date.parse(ctx.now)
+        ),
+  }).pipe(
+    Effect.flatMap((decision) =>
+      decision.ok
+        ? Effect.succeed(true)
+        : Effect.fail(
+            new TooManyRequests({
+              message: ROOM_LIMIT_MESSAGES[decision.reason],
+              retryAfter: decision.retryAfter,
+            })
+          )
+    )
+  );
+};
+
+const releaseRoomSlotQuietly = (
+  ctx: PlatformContext,
+  peerId: string
+): Effect.Effect<void> => {
+  const limiter = ctx.env.RATE_LIMITER;
+
+  if (limiter === undefined) {
+    return Effect.void;
+  }
+
+  return Effect.tryPromise(
+    async () =>
+      await limiter
+        .get(limiter.idFromName(`limit:${ctx.access.site}`))
+        .releaseRooms([peerId])
+  ).pipe(Effect.ignore);
+};
 
 /**
  * WebSocket の接続を Durable Object に渡し、その 101 応答を返す。
@@ -355,6 +427,13 @@ export const connectRoom = (
     const namespace = yield* roomsOf(ctx.env);
     const attachment = yield* attachmentFor(ctx, request, kind, name, filter);
 
+    const acquired = yield* acquireRoomSlotIfNeeded(
+      ctx,
+      kind,
+      name,
+      attachment
+    );
+
     const headers = new Headers({
       [ATTACHMENT_HEADER]: JSON.stringify(attachment),
       Upgrade: "websocket",
@@ -367,7 +446,15 @@ export const connectRoom = (
           request.url,
           { headers }
         ),
-    });
+    }).pipe(
+      Effect.onError(() =>
+        acquired ? releaseRoomSlotQuietly(ctx, attachment.peer.id) : Effect.void
+      )
+    );
+
+    if (acquired && response.status !== 101) {
+      yield* releaseRoomSlotQuietly(ctx, attachment.peer.id);
+    }
 
     return new Response(response.body, {
       headers: new Headers(response.headers),

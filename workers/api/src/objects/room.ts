@@ -21,6 +21,7 @@ import {
   isStaleConnection,
   isStaleNotice,
   newestIncarnation,
+  nextExpiration,
   onJoin,
   onLeave,
   onMessage,
@@ -38,6 +39,7 @@ import type {
   Delivery,
   LiveConnection,
 } from "../platform/room-protocol.ts";
+import type { Limiter } from "./limiter.ts";
 import { ATTACHMENT_HEADER } from "./shared.ts";
 
 /** 閉じる。すでに閉じていれば何もしない。 */
@@ -113,13 +115,102 @@ const deliver = (
   }
 };
 
-export class Room extends DurableObject {
+interface RoomEnv extends Cloudflare.Env {
+  readonly RATE_LIMITER?: DurableObjectNamespace<Limiter>;
+}
+
+/** ルーム接続（kind = "room"）の peerId をサイト名ごとにまとめる。 */
+const groupSlotsBySite = (
+  attachments: readonly AttachmentValue[]
+): ReadonlyMap<string, readonly string[]> => {
+  const bySite = new Map<string, string[]>();
+
+  for (const attachment of attachments) {
+    if (attachment.kind === "room" && attachment.site !== undefined) {
+      const ids = bySite.get(attachment.site) ?? [];
+
+      ids.push(attachment.peer.id);
+      bySite.set(attachment.site, ids);
+    }
+  }
+
+  return bySite;
+};
+
+interface ConnectionDenial {
+  readonly code: number;
+  readonly payload?: string;
+  readonly reason: string;
+}
+
+const admitConnection = (
+  attachment: AttachmentValue,
+  existing: readonly Connection[],
+  now: number
+): ConnectionDenial | null => {
+  if (isExpired(attachment, now)) {
+    return { code: CLOSE_EXPIRED, reason: "expired: reconnect" };
+  }
+
+  const peers = existing.map((connection) => connection.attachment);
+
+  // 削除済みのサイトからの遅れた接続（新しいサイトの接続がすでにある）は入れない。
+  if (isStaleConnection(attachment, newestIncarnation(peers))) {
+    return { code: CLOSE_EXPIRED, reason: "site changed: reconnect" };
+  }
+
+  const rejected = admit(attachment, peers);
+
+  return rejected === null
+    ? null
+    : {
+        code: CLOSE_ROOM_FULL,
+        payload: rejectPayload(rejected),
+        reason: rejected,
+      };
+};
+
+export class Room extends DurableObject<RoomEnv> {
   /** 接続ごとの送信の残り回数（ハイバネーションで消えたら満タンからやり直す）。 */
   private readonly buckets = new WeakMap<WebSocket, Bucket>();
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+  constructor(ctx: DurableObjectState, env: RoomEnv) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
+
+  /** サイト単位の Limiter から閉じた・断ったルーム接続のスロットを解放する。 */
+  private releaseSlots(attachments: readonly AttachmentValue[]): void {
+    const limiter = this.env.RATE_LIMITER;
+
+    if (limiter === undefined || attachments.length === 0) {
+      return;
+    }
+
+    for (const [site, peerIds] of groupSlotsBySite(attachments)) {
+      this.ctx.waitUntil(
+        limiter
+          .get(limiter.idFromName(`limit:${site}`))
+          .releaseRooms(peerIds)
+          .catch(() => {
+            // スロットは expiresAt でも自然失効するため、解放失敗は握りつぶす。
+          })
+      );
+    }
+  }
+
+  /** 最も早い期限切れ時刻に合わせて alarm を予約する（接続が無ければ解除する）。 */
+  private syncAlarm(connections: readonly Connection[]): void {
+    const nextAt = nextExpiration(connections);
+
+    this.ctx.waitUntil(
+      (nextAt === null
+        ? this.ctx.storage.deleteAlarm()
+        : this.ctx.storage.setAlarm(nextAt)
+      ).catch(() => {
+        // 接続のメッセージ・再接続時にも期限切れは検査する。
+      })
+    );
   }
 
   /**
@@ -136,11 +227,26 @@ export class Room extends DurableObject {
       .filter((ws) => ws !== exclude)
       .map((ws) => ({ attachment: attachmentOf(ws), ws }));
 
+    const attachments = new Map(
+      sockets.flatMap(({ attachment, ws }) =>
+        attachment === null ? [] : [[ws, attachment] as const]
+      )
+    );
+
     const { closed, live } = pruneConnections(sockets, Date.now(), incarnation);
+    const released: AttachmentValue[] = [];
 
     for (const item of closed) {
       closeQuietly(item.ws, item.code, item.reason);
+
+      const attachment = attachments.get(item.ws);
+
+      if (attachment !== undefined) {
+        released.push(attachment);
+      }
     }
+
+    this.releaseSlots(released);
 
     return live;
   }
@@ -160,30 +266,21 @@ export class Room extends DurableObject {
 
     const { 0: client, 1: server } = new WebSocketPair();
     const existing = this.connections(undefined, attachment.incarnation);
+    const denial = admitConnection(attachment, existing, Date.now());
 
-    const peers = existing.map((connection) => connection.attachment);
+    if (denial !== null) {
+      this.releaseSlots([attachment]);
+      this.syncAlarm(existing);
 
-    // 削除済みのサイトからの遅れた接続（新しいサイトの接続がすでにある）は入れない。
-    if (isStaleConnection(attachment, newestIncarnation(peers))) {
-      return refuse(client, server, CLOSE_EXPIRED, "site changed: reconnect");
-    }
-
-    const rejected = admit(attachment, peers);
-
-    if (rejected !== null) {
-      return refuse(
-        client,
-        server,
-        CLOSE_ROOM_FULL,
-        rejected,
-        rejectPayload(rejected)
-      );
+      return refuse(client, server, denial.code, denial.reason, denial.payload);
     }
 
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
 
     const connections = [...existing, { attachment, ws: server }];
+
+    this.syncAlarm(connections);
 
     deliver(
       onJoin(
@@ -194,6 +291,20 @@ export class Room extends DurableObject {
     );
 
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** アイドル状態の接続も期限（expiresAt）が来たら能動的に閉じてスロットを解放する。 */
+  override async alarm(): Promise<void> {
+    const live = this.connections();
+    const nextAt = nextExpiration(live);
+
+    if (nextAt === null) {
+      await this.ctx.storage.deleteAlarm();
+
+      return;
+    }
+
+    await this.ctx.storage.setAlarm(nextAt);
   }
 
   /** 送信の上限の内か。超えたら捨て、超えた最初の 1 回だけ本人に知らせる。 */
@@ -223,6 +334,7 @@ export class Room extends DurableObject {
     }
 
     if (isExpired(sender, Date.now())) {
+      this.releaseSlots([sender]);
       closeQuietly(ws, CLOSE_EXPIRED, "expired: reconnect");
 
       return;
@@ -258,7 +370,12 @@ export class Room extends DurableObject {
       return;
     }
 
+    this.releaseSlots([left]);
+
     const rest = this.connections(ws, left.incarnation);
+
+    this.syncAlarm(rest);
+
     const restPeers = rest.map((connection) => connection.attachment);
 
     // 前のサイト（古い代・代無しレガシー接続）が閉じても、新しいサイトの参加者には leave を送らない。

@@ -4,6 +4,7 @@
  * WebSocket の経路で、サイトの同定・閲覧者の判定・Durable Object までを通して確かめる。
  */
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { SESSION_COOKIE } from "@yoyou/access";
 import { Effect, Schema } from "effect";
@@ -16,6 +17,7 @@ import {
 } from "../testing/worker-harness.ts";
 import type { TestWorker } from "../testing/worker-harness.ts";
 import { generateToken, generateTokenId, hashToken } from "../token.ts";
+import { MAX_ROOMS_PER_VIEWER } from "./room-registry.ts";
 
 // 起動（バンドルと workerd の立ち上げ）に数秒かかる。
 const STARTUP_TIMEOUT = 60_000;
@@ -787,6 +789,133 @@ describe("Data warehouse と WebSocket（workerd 上の結合テスト）", () =
       await a.client.close();
       await b.client.close();
     });
+
+    it("任意のルーム名を次々に開いても 1 閲覧者のアクティブ上限で 429 になり、閉じれば新しいルームを開ける", async () => {
+      const site = await seedSite("public");
+
+      const openAsIp = (room: string, ip: string) => {
+        const headers = new Headers({
+          "cf-connecting-ip": ip,
+          origin: `https://${site}.${TEST_BASE_DOMAIN}`,
+          "x-test-host": `${site}.${TEST_BASE_DOMAIN}`,
+        });
+
+        const query = new URLSearchParams({
+          __headers: JSON.stringify(Object.fromEntries(headers)),
+        });
+
+        return openClient(
+          `${worker.origin.replace(/^http/u, "ws")}/_yoyou/api/rooms/${room}?${query.toString()}`
+        );
+      };
+
+      const opened = await Promise.all(
+        Array.from({ length: MAX_ROOMS_PER_VIEWER }, async (_, index) => {
+          const client = openAsIp(`arbitrary-${index}`, "198.51.100.11");
+
+          await client.next(Welcome);
+
+          return client;
+        })
+      );
+
+      // 上限を超えた別ルーム名は Room DO を起動する前に 429 と Retry-After で拒否される。
+      const blockedQuery = new URLSearchParams({
+        __headers: JSON.stringify({
+          "cf-connecting-ip": "198.51.100.11",
+          origin: `https://${site}.${TEST_BASE_DOMAIN}`,
+          upgrade: "websocket",
+          "x-test-host": `${site}.${TEST_BASE_DOMAIN}`,
+        }),
+      });
+
+      const blocked = await fetch(
+        `${worker.origin}/_yoyou/api/rooms/arbitrary-overflow?${blockedQuery.toString()}`
+      );
+
+      await blocked.body?.cancel();
+
+      const blockedWs = openAsIp("arbitrary-overflow", "198.51.100.11");
+      const blockedWsOpened = await blockedWs.opened;
+
+      // 別の IP の閲覧者は同じ新しいルームを開ける。
+      const otherIp = openAsIp("arbitrary-overflow", "198.51.100.22");
+      const otherWelcome = await otherIp.next(Welcome);
+
+      // 1 ルーム閉じればスロットが解放され、元の IP も新しいルームを開ける。
+      await opened[0]?.close();
+
+      const waitSlotRelease = async (attempts: number): Promise<Client> => {
+        const next = openAsIp("arbitrary-after-close", "198.51.100.11");
+
+        if (await next.opened) {
+          return next;
+        }
+
+        if (attempts <= 1) {
+          return next;
+        }
+
+        await delay(100);
+
+        return await waitSlotRelease(attempts - 1);
+      };
+
+      const reopened = await waitSlotRelease(10);
+      const reopenedOk = await reopened.opened;
+
+      expect({
+        blockedRetryAfter: Number(blocked.headers.get("retry-after")) > 0,
+        blockedStatus: blocked.status,
+        blockedWsOpened,
+        otherJoined: otherWelcome.type === "welcome",
+        reopenedOk,
+      }).toStrictEqual({
+        blockedRetryAfter: true,
+        blockedStatus: 429,
+        blockedWsOpened: false,
+        otherJoined: true,
+        reopenedOk: true,
+      });
+
+      await Promise.all(
+        [...opened.slice(1), otherIp, ...(reopenedOk ? [reopened] : [])].map(
+          async (client) => {
+            await client.close();
+          }
+        )
+      );
+    });
+
+    it(
+      "アイドル状態のルーム接続も期限（expiresAt）が来ると Durable Object の alarm で 4001 で閉じられる",
+      async () => {
+        const site = await seedSite("public");
+
+        const shortLivedQuery = new URLSearchParams({
+          __attachment: JSON.stringify({
+            canSend: false,
+            expiresAt: Date.now() + 300,
+            incarnation: new Date().toISOString(),
+            kind: "room",
+            peer: { displayName: null, email: null, id: "alarm-peer" },
+            showEmails: false,
+            site,
+            viewer: "ip:198.51.100.55",
+          }),
+        });
+
+        const idle = openClient(
+          `${worker.origin.replace(/^http/u, "ws")}/__test/room/room/${site}/idle-alarm?${shortLivedQuery.toString()}`
+        );
+
+        await idle.next(Welcome);
+
+        // メッセージも別ピアの参加も無いまま、alarm によって能動的に 4001 で閉じられる。
+        await expect(idle.closedCode).resolves.toBe(4001);
+      },
+      CLOSE_HANDSHAKE_TIMEOUT
+    );
   });
 
   describe("Database の変更通知", () => {

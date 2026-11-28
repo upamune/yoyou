@@ -26,7 +26,7 @@ import { Effect } from "effect";
 import { TooManyRequests } from "../errors.ts";
 import type { PlatformContext } from "./viewer.ts";
 
-export type LimitedApi = "db" | "files" | "warehouse";
+export type LimitedApi = "db" | "files" | "rooms" | "warehouse";
 
 /** 数える窓の長さ。 */
 export const RATE_WINDOW_MS = 60 * 1000;
@@ -149,11 +149,12 @@ interface ApiLimits {
 export const DEFAULT_LIMITS: Readonly<Record<LimitedApi, ApiLimits>> = {
   db: { site: 3000, viewer: 300 },
   files: { site: 3000, viewer: 600 },
+  rooms: { site: 600, viewer: 60 },
   warehouse: { site: 3000, viewer: 300 },
 };
 
 type LimitVariable =
-  `RATE_LIMIT_${"DB" | "FILES" | "WAREHOUSE"}_${"SITE" | "VIEWER"}`;
+  `RATE_LIMIT_${"DB" | "FILES" | "ROOMS" | "WAREHOUSE"}_${"SITE" | "VIEWER"}`;
 
 const VARIABLES: Readonly<
   Record<
@@ -163,6 +164,7 @@ const VARIABLES: Readonly<
 > = {
   db: { site: "RATE_LIMIT_DB_SITE", viewer: "RATE_LIMIT_DB_VIEWER" },
   files: { site: "RATE_LIMIT_FILES_SITE", viewer: "RATE_LIMIT_FILES_VIEWER" },
+  rooms: { site: "RATE_LIMIT_ROOMS_SITE", viewer: "RATE_LIMIT_ROOMS_VIEWER" },
   warehouse: {
     site: "RATE_LIMIT_WAREHOUSE_SITE",
     viewer: "RATE_LIMIT_WAREHOUSE_VIEWER",
@@ -206,7 +208,12 @@ export const rulesFor = (
 export const limitedApiOf = (
   segment: string | undefined
 ): LimitedApi | null => {
-  if (segment === "db" || segment === "files" || segment === "warehouse") {
+  if (
+    segment === "db" ||
+    segment === "files" ||
+    segment === "rooms" ||
+    segment === "warehouse"
+  ) {
     return segment;
   }
 

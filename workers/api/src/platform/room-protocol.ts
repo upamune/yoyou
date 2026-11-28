@@ -75,6 +75,8 @@ export const Attachment = Schema.Struct({
    * この仕組みより前に繋がった接続には無い。
    */
   incarnation: Schema.optionalKey(Schema.String),
+  /** 接続先のサイト名（Room DO が切断・期限切れ時に Limiter のスロットを解放するために使う）。 */
+  site: Schema.optionalKey(Schema.String),
   /** db の購読の絞り込み。あれば条件に合う文書の変更だけを届ける。 */
   filter: Schema.optionalKey(SubscriptionFilter),
   /**
@@ -111,6 +113,16 @@ export const CLOSE_EXPIRED = 4001;
 
 export const isExpired = (attachment: AttachmentValue, now: number): boolean =>
   attachment.expiresAt <= now;
+
+/** 生きている接続の中で最も早い期限切れ時刻（接続が無ければ null）。alarm の予約に使う。 */
+export const nextExpiration = (
+  connections: readonly { readonly attachment: AttachmentValue }[]
+): number | null =>
+  connections.length === 0
+    ? null
+    : Math.min(
+        ...connections.map((connection) => connection.attachment.expiresAt)
+      );
 
 /** 参加させてよいか。断るならその理由（error の種類）。 */
 export const admit = (

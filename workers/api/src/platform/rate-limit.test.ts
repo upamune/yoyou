@@ -129,12 +129,12 @@ describe("回数の数え方", () => {
     );
   });
 
-  it("数えるのは db / files / warehouse の API だけ", () => {
+  it("数えるのは db / files / rooms / warehouse の API だけ", () => {
     expect(
       ["db", "files", "warehouse", "ai", "identity", "rooms", undefined].map(
         limitedApiOf
       )
-    ).toStrictEqual(["db", "files", "warehouse", null, null, null, null]);
+    ).toStrictEqual(["db", "files", "warehouse", null, null, "rooms", null]);
   });
 });
 
@@ -297,6 +297,8 @@ describe("回数の上限（workerd 上の結合テスト）", () => {
       RATE_LIMIT_DB_VIEWER: "3",
       RATE_LIMIT_FILES_SITE: "0",
       RATE_LIMIT_FILES_VIEWER: "0",
+      RATE_LIMIT_ROOMS_SITE: "4",
+      RATE_LIMIT_ROOMS_VIEWER: "2",
       RATE_LIMIT_WAREHOUSE_SITE: "100",
       RATE_LIMIT_WAREHOUSE_VIEWER: "2",
     });
@@ -388,5 +390,34 @@ describe("回数の上限（workerd 上の結合テスト）", () => {
     await expect(statuses(8, "/identity")).resolves.toStrictEqual(
       Array.from({ length: 8 }, () => 200)
     );
+  });
+
+  it("WebSocket ルームも匿名 IP ごと・サイト全体で 429 と Retry-After で制限する", async () => {
+    const first = [
+      await get("/rooms/r1", undefined, "198.51.100.10"),
+      await get("/rooms/r2", undefined, "198.51.100.10"),
+      await get("/rooms/r3", undefined, "198.51.100.10"),
+    ];
+
+    const second = [
+      await get("/rooms/r4", undefined, "198.51.100.20"),
+      await get("/rooms/r5", undefined, "198.51.100.20"),
+      await get("/rooms/r6", undefined, "198.51.100.20"),
+    ];
+
+    // サイト上限（4）に達したあとは別 IP でも 429 になる。
+    const third = await get("/rooms/r7", undefined, "198.51.100.30");
+
+    expect({
+      firstStatuses: first.map((item) => item.status),
+      retryAfterPositive: Number(first[2]?.retryAfter) > 0,
+      secondStatuses: second.map((item) => item.status),
+      thirdStatus: third.status,
+    }).toStrictEqual({
+      firstStatuses: [400, 400, 429],
+      retryAfterPositive: true,
+      secondStatuses: [400, 400, 429],
+      thirdStatus: 429,
+    });
   });
 });

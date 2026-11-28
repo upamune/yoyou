@@ -1,7 +1,8 @@
-import { Option, Schema } from "effect";
+import { Effect, Exit, Option, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import { extractDelta, extractText, normalizeStream } from "./ai.ts";
+import { connectRoom } from "./realtime.ts";
 import {
   admit,
   Attachment,
@@ -25,6 +26,17 @@ import {
   takeToken,
 } from "./room-protocol.ts";
 import type { AttachmentValue, Bucket, Delivery } from "./room-protocol.ts";
+import {
+  acquireRoomSlot,
+  clearRoomSlots,
+  MAX_ROOM_CONNECTIONS_PER_SITE,
+  MAX_ROOM_CONNECTIONS_PER_VIEWER,
+  MAX_ROOMS_PER_SITE,
+  MAX_ROOMS_PER_VIEWER,
+  releaseRoomSlots,
+} from "./room-registry.ts";
+import type { RoomSlot } from "./room-registry.ts";
+import type { PlatformContext } from "./viewer.ts";
 
 const member = (
   id: string,
@@ -421,5 +433,237 @@ describe("AI の応答の取り出し", () => {
     await expect(readAll(normalizeStream(source))).resolves.toBe(
       'data: {"delta":"hi"}\n\ndata: [DONE]\n\n'
     );
+  });
+});
+
+describe("サイト全体のルーム同時数・接続数の上限（room-registry）", () => {
+  const INC_1 = "2026-01-01T00:00:00.000Z";
+  const INC_2 = "2026-01-02T00:00:00.000Z";
+
+  const slotOf = (
+    peerId: string,
+    room: string,
+    viewer = "ip:198.51.100.1",
+    overrides: Partial<RoomSlot> = {}
+  ): RoomSlot => ({
+    expiresAt: 100_000,
+    incarnation: INC_1,
+    peerId,
+    room,
+    viewer,
+    ...overrides,
+  });
+
+  it("1 閲覧者の同時ルーム数上限を超えると ViewerRoomLimit、既存ルームへの追加は総接続数上限まで通す", () => {
+    const slots = new Map<string, RoomSlot>();
+
+    for (let index = 0; index < MAX_ROOMS_PER_VIEWER; index += 1) {
+      expect(
+        acquireRoomSlot(slots, slotOf(`p-${index}`, `room-${index}`), 0)
+      ).toStrictEqual({ ok: true });
+    }
+
+    const extraRoom = acquireRoomSlot(slots, slotOf("p-extra", "room-new"), 0);
+
+    // すでに開いている room-0 には 1 閲覧者の総接続数上限まで追加できる。
+    const fillExisting = Array.from(
+      { length: MAX_ROOM_CONNECTIONS_PER_VIEWER - MAX_ROOMS_PER_VIEWER },
+      (_, index) => acquireRoomSlot(slots, slotOf(`same-${index}`, "room-0"), 0)
+    );
+
+    const overConns = acquireRoomSlot(slots, slotOf("p-over", "room-0"), 0);
+
+    expect({
+      allExistingAllowed: fillExisting.every((decision) => decision.ok),
+      extraRoom,
+      overConns,
+    }).toStrictEqual({
+      allExistingAllowed: true,
+      extraRoom: { ok: false, reason: "ViewerRoomLimit", retryAfter: 60 },
+      overConns: {
+        ok: false,
+        reason: "ViewerConnectionLimit",
+        retryAfter: 60,
+      },
+    });
+  });
+
+  it("サイト全体の同時ルーム数・総接続数の上限を守る", () => {
+    const slots = new Map<string, RoomSlot>();
+
+    for (let index = 0; index < MAX_ROOMS_PER_SITE; index += 1) {
+      acquireRoomSlot(
+        slots,
+        slotOf(`sr-${index}`, `site-room-${index}`, `ip:10.0.0.${index}`),
+        0
+      );
+    }
+
+    const overSiteRooms = acquireRoomSlot(
+      slots,
+      slotOf("sr-over", "site-room-overflow", "ip:10.0.1.1"),
+      0
+    );
+
+    // 既存ルームへ複数閲覧者で接続してサイト総接続数上限まで埋める。
+    for (
+      let index = MAX_ROOMS_PER_SITE;
+      index < MAX_ROOM_CONNECTIONS_PER_SITE;
+      index += 1
+    ) {
+      acquireRoomSlot(
+        slots,
+        slotOf(
+          `sc-${index}`,
+          "site-room-0",
+          `ip:10.1.${Math.floor(index / 10)}.${index % 10}`
+        ),
+        0
+      );
+    }
+
+    const overSiteConns = acquireRoomSlot(
+      slots,
+      slotOf("sc-over", "site-room-0", "ip:10.2.0.1"),
+      0
+    );
+
+    expect({ overSiteConns, overSiteRooms }).toStrictEqual({
+      overSiteConns: {
+        ok: false,
+        reason: "SiteConnectionLimit",
+        retryAfter: 60,
+      },
+      overSiteRooms: { ok: false, reason: "SiteRoomLimit", retryAfter: 60 },
+    });
+  });
+
+  it("解放・期限切れ・サイトの代（incarnation）の更新でスロットが回収される", () => {
+    const slots = new Map<string, RoomSlot>();
+
+    for (let index = 0; index < MAX_ROOMS_PER_VIEWER; index += 1) {
+      acquireRoomSlot(
+        slots,
+        slotOf(`p-${index}`, `r-${index}`, "ip:198.51.100.1", {
+          expiresAt: 5000 + index * 1000,
+        }),
+        0
+      );
+    }
+
+    const released = releaseRoomSlots(slots, ["p-0", "missing"]);
+    const afterRelease = acquireRoomSlot(slots, slotOf("p-new", "r-new"), 0);
+
+    // すべて期限切れの時刻になれば自動的に回収されて新しいルームを開ける。
+    const afterExpiry = acquireRoomSlot(
+      slots,
+      slotOf("p-after-expiry", "r-after-expiry", "ip:198.51.100.1", {
+        expiresAt: 200_000,
+      }),
+      150_000
+    );
+
+    // 新しい incarnation が来ると古い incarnation のスロットはすべて消える。
+    const afterRecreate = acquireRoomSlot(
+      slots,
+      slotOf("p-inc2", "r-inc2", "ip:198.51.100.1", {
+        expiresAt: 300_000,
+        incarnation: INC_2,
+      }),
+      150_000
+    );
+
+    clearRoomSlots(slots, INC_2);
+
+    expect({
+      afterExpiry: afterExpiry.ok,
+      afterRecreate: afterRecreate.ok,
+      afterRelease: afterRelease.ok,
+      remainingAfterClear: slots.size,
+      released,
+    }).toStrictEqual({
+      afterExpiry: true,
+      afterRecreate: true,
+      afterRelease: true,
+      remainingAfterClear: 0,
+      released: 1,
+    });
+  });
+
+  it("Limiter がルーム上限超過で拒否したとき Room Durable Object の stub を一切取得しない", async () => {
+    let roomStubCalls = 0;
+
+    const fakeRooms = {
+      get: () => {
+        roomStubCalls += 1;
+
+        return {
+          fetch: async () =>
+            await Promise.resolve(new Response(null, { status: 200 })),
+        };
+      },
+      idFromName: (name: string) => {
+        roomStubCalls += 1;
+
+        return name;
+      },
+    };
+
+    const fakeLimiter = {
+      get: () => ({
+        acquireRoom: async () =>
+          await Promise.resolve({
+            ok: false as const,
+            reason: "ViewerRoomLimit" as const,
+            retryAfter: 42,
+          }),
+        releaseRooms: async () => await Promise.resolve(0),
+      }),
+      idFromName: (name: string) => name,
+    };
+
+    // SAFETY: connectRoom（kind = "room", email = null）は ROOMS / RATE_LIMITER と access / now しか参照しない。
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+    const ctx = {
+      access: {
+        canWrite: false,
+        email: null,
+        incarnation: INC_1,
+        role: null,
+        site: "lunch",
+        visibility: "public",
+      },
+      env: {
+        RATE_LIMITER: fakeLimiter,
+        ROOMS: fakeRooms,
+      },
+      now: INC_1,
+    } as unknown as PlatformContext;
+
+    const exit = await Effect.runPromiseExit(
+      connectRoom(
+        ctx,
+        new Request("https://lunch.example.test/_yoyou/api/rooms/new-room", {
+          headers: {
+            "CF-Connecting-IP": "198.51.100.9",
+            Upgrade: "websocket",
+          },
+        }),
+        "room",
+        "new-room"
+      )
+    );
+
+    expect({
+      failed: Exit.isFailure(exit),
+      hasTooMany:
+        Exit.isFailure(exit) &&
+        JSON.stringify(exit.cause).includes("TooManyRequests"),
+      roomStubCalls,
+    }).toStrictEqual({
+      failed: true,
+      hasTooMany: true,
+      roomStubCalls: 0,
+    });
   });
 });

@@ -426,9 +426,10 @@ const room = new WebSocket(url("/rooms/lobby"));
 - ルームの中身は保存しない（今いる人どうしの中継だけ）。残したいものは Database / Warehouse に書く
 - 誰も送っていない間はハイバネーションで Durable Object がメモリから降りる（接続は保たれる）。
   長く開いておくなら 30 秒ごとくらいに `ping` を送るとよい
-- 閲覧者の確認は接続のときに行う。接続の寿命は 1 時間で、過ぎると close コード 4001 で閉じる
+- 閲覧者の確認は接続のときに行う。接続の寿命は 1 時間で、過ぎると Durable Object の alarm や次のイベントで close コード 4001 で閉じる
   （招待を外したり公開範囲を変えたりした結果を、再接続で反映させるため）。ページは `close` を受けたら
   繋ぎ直す。寿命の間に招待を外しても、その接続は寿命まで残る
+- サイト全体での同時アクティブ上限: 1 サイトあたり同時に開ける異なるルームは 50 個（合計 500 接続）、1 閲覧者（匿名は接続元 IP ごと）あたり 5 ルーム（合計 20 接続）まで。超えると Room の Durable Object を起動する前に 429 と `Retry-After` を返す
 
 ### Database の変更通知（購読）
 
@@ -469,7 +470,9 @@ const room = new WebSocket(url("/rooms/lobby"));
 - 購読があるコレクションは D1 の登録表（`db_subscriptions`）に期限付きで載る。書き込みの通知は、登録表に行がある
   コレクションにだけ Room の Durable Object を呼ぶ（購読者のいないコレクションへの書き込みで Durable Object を
   呼ばない。[COST.md](COST.md)）。接続の寿命は登録表の期限より前で切るので、登録表から外れたコレクションに
-  生きた購読は残らない。期限の過ぎた行は、次の書き込みで一度だけ通知して期限切れの接続を閉じさせてから消す
+  生きた購読は残らない。期限の過ぎた行は、次の書き込みで一度だけ通知して期限切れの接続を閉じさせてから消すほか、
+  購読登録時にも書き込みの有無によらず件数上限付きで自動掃除する。同時に有効な購読登録は 1 サイトあたり 100 コレクション、
+  1 閲覧者あたり 20 コレクションまで（超えると 429）
 
 ルームも購読も、消して同じ名前で作り直したサイトでは、前のサイトの接続を close コード 4001 で閉じる
 （前のサイトの閲覧者が、作り直したサイトのやりとりを受け取り続けないように。繋ぎ直すと閲覧者を確かめ直す）。
@@ -478,7 +481,7 @@ const room = new WebSocket(url("/rooms/lobby"));
 
 ## 回数の上限
 
-Database・File uploads・Data warehouse の API（`/_yoyou/api/db`・`/files`・`/warehouse` 以下。
+Database・File uploads・WebSocket Rooms・Data warehouse の API（`/_yoyou/api/db`・`/files`・`/rooms`・`/warehouse` 以下。
 Database の購読の接続も数える）は、60 秒あたりの回数を 2 つの単位で数える。どちらかを超えると 429 と
 `Retry-After`（その窓が終わるまでの秒数）を返す。断ったリクエストは数えない。
 
@@ -491,6 +494,8 @@ Database の購読の接続も数える）は、60 秒あたりの回数を 2 �
 | `RATE_LIMIT_DB_VIEWER` | 300 |
 | `RATE_LIMIT_FILES_SITE` | 3,000 |
 | `RATE_LIMIT_FILES_VIEWER` | 600（画像の多いページは 1 回の表示で何十回も読むため多め） |
+| `RATE_LIMIT_ROOMS_SITE` | 600 |
+| `RATE_LIMIT_ROOMS_VIEWER` | 60 |
 | `RATE_LIMIT_WAREHOUSE_SITE` | 3,000 |
 | `RATE_LIMIT_WAREHOUSE_VIEWER` | 300 |
 

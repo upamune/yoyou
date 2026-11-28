@@ -104,6 +104,8 @@ export interface Bindings {
   readonly RATE_LIMIT_DB_VIEWER?: string;
   readonly RATE_LIMIT_FILES_SITE?: string;
   readonly RATE_LIMIT_FILES_VIEWER?: string;
+  readonly RATE_LIMIT_ROOMS_SITE?: string;
+  readonly RATE_LIMIT_ROOMS_VIEWER?: string;
   readonly RATE_LIMIT_WAREHOUSE_SITE?: string;
   readonly RATE_LIMIT_WAREHOUSE_VIEWER?: string;
   /**
