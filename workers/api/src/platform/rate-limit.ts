@@ -395,9 +395,9 @@ export const makeRateLeases = (): RateLeases => {
 const leaseKey = (site: string, rules: readonly RateRule[]): string =>
   `${site}|${rules.map((rule) => `${rule.key}=${rule.limit}`).join("|")}`;
 
-const tooMany = (api: LimitedApi, retryAfter: number) =>
+const tooMany = (scope: string, retryAfter: number) =>
   new TooManyRequests({
-    message: `${api} の API の呼び出し回数の上限に達しました。少し待ってから試してください`,
+    message: `${scope} の API の呼び出し回数の上限に達しました。少し待ってから試してください`,
     retryAfter,
   });
 
@@ -423,23 +423,23 @@ const askLimiter = (
     Effect.orElseSucceed((): RateDecision | null => null)
   );
 
-/**
- * 回数の上限を確かめる。超えていれば 429。数えられなければ（設定なし・失敗）通す。
- * 前借りの残りがある・断られた窓の中なら Durable Object を呼ばない（leases）。
- */
-export const checkPlatformRate = (
+/** 指定した範囲名（scope）と上限でサイト単位・閲覧者単位の回数を数える。 */
+export const checkRouteRate = (
   ctx: PlatformContext,
-  api: LimitedApi,
+  scope: string,
+  limits: ApiLimits,
   request: Request,
   leases: RateLeases
 ) => {
   const namespace = ctx.env.RATE_LIMITER;
 
-  const rules = rulesFor(
-    limitsFor(ctx.env, api),
-    api,
-    viewerKey(ctx.access.email, request)
-  );
+  const rules = [
+    { key: `${scope}:site`, limit: limits.site },
+    {
+      key: `${scope}:viewer:${viewerKey(ctx.access.email, request)}`,
+      limit: limits.viewer,
+    },
+  ].filter((rule) => rule.limit > 0);
 
   if (namespace === undefined || rules.length === 0) {
     return Effect.void;
@@ -453,7 +453,7 @@ export const checkPlatformRate = (
   }
 
   if (local.kind === "blocked") {
-    return Effect.fail(tooMany(api, local.retryAfter));
+    return Effect.fail(tooMany(scope, local.retryAfter));
   }
 
   return askLimiter(namespace, ctx.access.site, rules, local.want).pipe(
@@ -462,7 +462,18 @@ export const checkPlatformRate = (
 
       return decision === null || decision.ok
         ? Effect.void
-        : Effect.fail(tooMany(api, decision.retryAfter));
+        : Effect.fail(tooMany(scope, decision.retryAfter));
     })
   );
 };
+
+/**
+ * 回数の上限を確かめる。超えていれば 429。数えられなければ（設定なし・失敗）通す。
+ * 前借りの残りがある・断られた窓の中なら Durable Object を呼ばない（leases）。
+ */
+export const checkPlatformRate = (
+  ctx: PlatformContext,
+  api: LimitedApi,
+  request: Request,
+  leases: RateLeases
+) => checkRouteRate(ctx, api, limitsFor(ctx.env, api), request, leases);

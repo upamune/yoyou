@@ -24,10 +24,14 @@ import {
 import type { PlatformContext } from "./viewer.ts";
 
 /** 1 ファイルの上限（デプロイと同じ。Workers のリクエスト本体の上限より十分小さく）。 */
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 /** multipart の境界やヘッダの分の余裕。 */
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+
+/** アップロード要求の multipart 本文全体の上限（ファイル以外のフィールドも含む）。 */
+export const MAX_UPLOAD_BODY_BYTES =
+  MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES;
 
 /** 1 サイトのファイルの合計の上限。R2 を 1 サイトで使い切らせない。 */
 const MAX_SITE_UPLOAD_BYTES = 1024 * 1024 * 1024;

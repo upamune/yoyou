@@ -23,8 +23,14 @@ import {
   queryDocuments,
   setDocument,
 } from "./documents.ts";
-import { deleteFile, listFiles, serveFile, uploadFile } from "./files.ts";
-import { getIdentity, putProfile } from "./identity.ts";
+import {
+  deleteFile,
+  listFiles,
+  MAX_UPLOAD_BODY_BYTES,
+  serveFile,
+  uploadFile,
+} from "./files.ts";
+import { getIdentity, MAX_PROFILE_BODY_BYTES, putProfile } from "./identity.ts";
 import { connectRoom, publishDbEvent } from "./realtime.ts";
 import type { PlatformContext } from "./viewer.ts";
 
@@ -83,6 +89,55 @@ const requestBody = (options: PlatformCall) => {
 
 /** 10 分後（購読の登録の期限に使う）。 */
 const future = () => new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+/** チャンクを逐次供給し、pull 回数と cancel されたかを記録するストリーム。 */
+const trackedStream = (chunkBytes: number, totalChunks: number) => {
+  let pulls = 0;
+  let canceled = false;
+
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      cancel: () => {
+        canceled = true;
+      },
+      pull: (controller) => {
+        if (pulls >= totalChunks) {
+          controller.close();
+
+          return;
+        }
+
+        pulls += 1;
+        controller.enqueue(new Uint8Array(chunkBytes).fill(0x20));
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  return {
+    state: () => ({ canceled, pulls }),
+    stream,
+  };
+};
+
+type StreamingRequestInit = RequestInit & { readonly duplex: "half" };
+
+const requestWithStream = (
+  url: string,
+  method: string,
+  headers: HeadersInit,
+  body: ReadableStream<Uint8Array>
+) => {
+  // Node / undici で ReadableStream を body に渡すときは duplex: "half" が要る。
+  const init: StreamingRequestInit = {
+    body,
+    duplex: "half",
+    headers,
+    method,
+  };
+
+  return new Request(url, init);
+};
 
 const delayedBody = (payload: Uint8Array) => {
   const events = new EventTarget();
@@ -1722,6 +1777,181 @@ describe("プラットフォーム API", () => {
       ).first<{ expiresAt: string }>();
 
       expect(sub).toStrictEqual({ expiresAt: expired });
+    });
+  });
+
+  describe("書き込み認可とストリーム上限の順序（匿名 DoS 対策）", () => {
+    it("匿名リクエストは本文ストリームを 1 バイトも読まずに 401 を返す", async () => {
+      await seedSite("blog", "public");
+
+      const cases = [
+        {
+          contentType: "application/json",
+          method: "PUT",
+          path: "/identity/profile",
+        },
+        { contentType: "application/json", method: "POST", path: "/db/posts" },
+        { contentType: "application/json", method: "PUT", path: "/db/posts/1" },
+        {
+          contentType: "application/json",
+          method: "PATCH",
+          path: "/db/posts/1",
+        },
+        {
+          contentType: "multipart/form-data; boundary=----yoyou",
+          method: "POST",
+          path: "/files",
+        },
+      ] as const;
+
+      const results = await Promise.all(
+        cases.map(async ({ contentType, method, path }) => {
+          const tracked = trackedStream(1024, 100);
+
+          const res = await app.request(
+            requestWithStream(
+              `https://blog.example.test/_yoyou/api${path}`,
+              method,
+              {
+                "Content-Type": contentType,
+                Origin: "https://blog.example.test",
+              },
+              tracked.stream
+            ),
+            undefined,
+            t.env
+          );
+
+          return { pulls: tracked.state().pulls, status: res.status };
+        })
+      );
+
+      expect(results).toStrictEqual(
+        cases.map(() => ({ pulls: 0, status: 401 }))
+      );
+    });
+
+    it("Content-Length の無い巨大なプロフィール更新はストリーム途中で打ち切って 413 を返す", async () => {
+      await seedSite("blog", "public");
+
+      const tracked = trackedStream(1024, 200);
+      const token = await jwtFor(STRANGER);
+
+      const res = await app.request(
+        requestWithStream(
+          "https://blog.example.test/_yoyou/api/identity/profile",
+          "PUT",
+          {
+            "Content-Type": "application/json",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://blog.example.test",
+          },
+          tracked.stream
+        ),
+        undefined,
+        t.env
+      );
+
+      const { canceled, pulls } = tracked.state();
+
+      expect({
+        canceled,
+        pulledBeforeLimit:
+          pulls <= Math.ceil(MAX_PROFILE_BODY_BYTES / 1024) + 1,
+        status: res.status,
+      }).toStrictEqual({
+        canceled: true,
+        pulledBeforeLimit: true,
+        status: 413,
+      });
+    });
+
+    it("Content-Length の無い巨大な multipart 本文（非ファイルフィールド含む）はストリーム途中で打ち切って 413 を返す", async () => {
+      await seedSite("blog", "public");
+
+      // 1 MiB × 40 チャンク（40 MiB）で上限（25 MiB + 64 KiB）を超過させる。
+      const chunkSize = 1024 * 1024;
+      const tracked = trackedStream(chunkSize, 40);
+      const token = await jwtFor(STRANGER);
+
+      const res = await app.request(
+        requestWithStream(
+          "https://blog.example.test/_yoyou/api/files",
+          "POST",
+          {
+            "Content-Type": "multipart/form-data; boundary=----yoyou",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://blog.example.test",
+          },
+          tracked.stream
+        ),
+        undefined,
+        t.env
+      );
+
+      const { canceled, pulls } = tracked.state();
+
+      expect({
+        canceled,
+        pulledBeforeEnd:
+          pulls <= Math.ceil(MAX_UPLOAD_BODY_BYTES / chunkSize) + 1,
+        status: res.status,
+      }).toStrictEqual({
+        canceled: true,
+        pulledBeforeEnd: true,
+        status: 413,
+      });
+    });
+
+    it("PUT /identity/profile はレート制限に達すると本文を読む前に 429 を返す", async () => {
+      await seedSite("blog", "public");
+
+      const fakeLimiter = {
+        get: () => ({
+          hit: async () =>
+            await Promise.resolve({
+              ok: false as const,
+              resetAt: Date.now() + 30_000,
+              retryAfter: 30,
+            }),
+        }),
+        idFromName: (name: string) => name,
+      };
+
+      const tracked = trackedStream(1024, 10);
+      const token = await jwtFor(STRANGER);
+
+      // SAFETY: checkRouteRate は idFromName と get(...).hit のみ呼ぶ。
+      const env = {
+        ...t.env,
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/no-chained-type-assertions -- 使うメソッドだけを持つ偽物
+        RATE_LIMITER: fakeLimiter as unknown as typeof t.env.RATE_LIMITER,
+      };
+
+      const res = await app.request(
+        requestWithStream(
+          "https://blog.example.test/_yoyou/api/identity/profile",
+          "PUT",
+          {
+            "Content-Type": "application/json",
+            Cookie: `${SESSION_COOKIE}=${token}`,
+            Origin: "https://blog.example.test",
+          },
+          tracked.stream
+        ),
+        undefined,
+        env
+      );
+
+      expect({
+        pulls: tracked.state().pulls,
+        retryAfter: res.headers.get("retry-after"),
+        status: res.status,
+      }).toStrictEqual({
+        pulls: 0,
+        retryAfter: "30",
+        status: 429,
+      });
     });
   });
 });

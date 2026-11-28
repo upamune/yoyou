@@ -16,8 +16,9 @@ import {
   decode,
   errorResponse,
   readBody,
-  readForm,
-  readOptionalBody,
+  readBoundedBody,
+  readBoundedForm,
+  readBoundedOptionalBody,
   respond,
   respondRaw,
 } from "../http.ts";
@@ -47,15 +48,23 @@ import {
   deleteFile,
   FileId,
   listFiles,
+  MAX_UPLOAD_BODY_BYTES,
+  MAX_UPLOAD_BYTES,
   pickUpload,
   serveFile,
   uploadFile,
 } from "./files.ts";
-import { getIdentity, ProfileBody, putProfile } from "./identity.ts";
+import {
+  getIdentity,
+  MAX_PROFILE_BODY_BYTES,
+  ProfileBody,
+  putProfile,
+} from "./identity.ts";
 import type { Fetcher } from "./ollama.ts";
 import { ListParams, QueryBody } from "./query.ts";
 import {
   checkPlatformRate,
+  checkRouteRate,
   limitedApiOf,
   makeRateLeases,
 } from "./rate-limit.ts";
@@ -76,6 +85,8 @@ import {
   IncrementBody,
   incrementEntry,
   listEntries,
+  MAX_INCREMENT_BODY_BYTES,
+  MAX_VALUE_BYTES,
   putEntry,
   WarehouseKey,
   WarehouseListParams,
@@ -147,7 +158,10 @@ const documentParams = (c: PlatformAppContext) =>
     id: decode(DocumentId)(c.req.param("id")),
   });
 
-const registerIdentityRoutes = (app: Hono<PlatformEnv>) => {
+const PROFILE_RATE_LIMITS = { site: 600, viewer: 60 } as const;
+const MAX_QUERY_BODY_BYTES = 16 * 1024;
+
+const registerIdentityRoutes = (app: Hono<PlatformEnv>, leases: RateLeases) => {
   app.get("/identity", async (c) => await respond(c, getIdentity(ctxOf(c))));
 
   app.put(
@@ -155,9 +169,26 @@ const registerIdentityRoutes = (app: Hono<PlatformEnv>) => {
     async (c) =>
       await respond(
         c,
-        readBody(c, ProfileBody).pipe(
-          Effect.flatMap((body) => putProfile(ctxOf(c), body))
-        )
+        Effect.gen(function* run() {
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+          yield* checkRouteRate(
+            ctx,
+            "profile",
+            PROFILE_RATE_LIMITS,
+            c.req.raw,
+            leases
+          );
+
+          const body = yield* readBoundedBody(
+            c,
+            ProfileBody,
+            MAX_PROFILE_BODY_BYTES
+          );
+
+          return yield* putProfile(ctx, body);
+        })
       )
   );
 };
@@ -286,9 +317,13 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         Effect.gen(function* run() {
           const collection = yield* collectionParam(c);
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+
           const data = yield* readBody(c, DocumentData);
 
-          return yield* createDocument(ctxOf(c), collection, data).pipe(
+          return yield* createDocument(ctx, collection, data).pipe(
             notifying(c, collection, writtenNotice("create"))
           );
         }),
@@ -304,7 +339,12 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         Effect.gen(function* run() {
           const collection = yield* collectionParam(c);
-          const query = yield* readBody(c, QueryBody);
+
+          const query = yield* readBoundedBody(
+            c,
+            QueryBody,
+            MAX_QUERY_BODY_BYTES
+          );
 
           return yield* queryDocuments(ctxOf(c), collection, query);
         })
@@ -331,9 +371,13 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         Effect.gen(function* run() {
           const { collection, id } = yield* documentParams(c);
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+
           const data = yield* readBody(c, DocumentData);
 
-          return yield* setDocument(ctxOf(c), collection, id, data).pipe(
+          return yield* setDocument(ctx, collection, id, data).pipe(
             notifying(c, collection, putNotice)
           );
         })
@@ -347,9 +391,13 @@ const registerDatabaseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         Effect.gen(function* run() {
           const { collection, id } = yield* documentParams(c);
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+
           const patch = yield* readBody(c, DocumentData);
 
-          return yield* patchDocument(ctxOf(c), collection, id, patch).pipe(
+          return yield* patchDocument(ctx, collection, id, patch).pipe(
             notifying(c, collection, writtenNotice("update"))
           );
         })
@@ -389,16 +437,28 @@ const registerFileRoutes = (app: Hono<PlatformEnv>) => {
   );
 
   // multipart/form-data の file フィールドに 1 つ。
+  // 匿名なら本文を読む前に 401 にし、multipart 全体のバイト数をストリームで上限監視する。
   app.post(
     "/files",
     async (c) =>
       await respond(
         c,
-        checkUploadLength(c.req.header("Content-Length")).pipe(
-          Effect.andThen(readForm(c)),
-          Effect.flatMap(pickUpload),
-          Effect.flatMap((file) => uploadFile(ctxOf(c), file))
-        ),
+        Effect.gen(function* run() {
+          const ctx = ctxOf(c);
+
+          yield* requireWrite(ctx.access);
+          yield* checkUploadLength(c.req.header("Content-Length"));
+
+          const form = yield* readBoundedForm(
+            c,
+            MAX_UPLOAD_BODY_BYTES,
+            `ファイルは ${MAX_UPLOAD_BYTES} バイトまで`
+          );
+
+          const file = yield* pickUpload(form);
+
+          return yield* uploadFile(ctx, file);
+        }),
         201
       )
   );
@@ -504,12 +564,18 @@ const registerWarehouseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         Effect.gen(function* run() {
           const key = yield* keyParam(c);
+          const ctx = ctxOf(c);
 
-          yield* requireWrite(ctxOf(c).access);
+          yield* requireWrite(ctx.access);
 
-          const value = yield* readBody(c, Schema.Json);
+          const value = yield* readBoundedBody(
+            c,
+            Schema.Json,
+            MAX_VALUE_BYTES,
+            `値は ${MAX_VALUE_BYTES} バイトまで`
+          );
 
-          return yield* putEntry(ctxOf(c), key, value);
+          return yield* putEntry(ctx, key, value);
         })
       )
   );
@@ -522,12 +588,17 @@ const registerWarehouseRoutes = (app: Hono<PlatformEnv>) => {
         c,
         Effect.gen(function* run() {
           const key = yield* keyParam(c);
+          const ctx = ctxOf(c);
 
-          yield* requireWrite(ctxOf(c).access);
+          yield* requireWrite(ctx.access);
 
-          const body = yield* readOptionalBody(c, IncrementBody);
+          const body = yield* readBoundedOptionalBody(
+            c,
+            IncrementBody,
+            MAX_INCREMENT_BODY_BYTES
+          );
 
-          return yield* incrementEntry(ctxOf(c), key, body.by ?? 1);
+          return yield* incrementEntry(ctx, key, body.by ?? 1);
         })
       )
   );
@@ -630,7 +701,7 @@ export const createPlatformApp = (options: PlatformOptions) => {
     return c.res;
   });
 
-  registerIdentityRoutes(app);
+  registerIdentityRoutes(app, leases);
   registerDatabaseRoutes(app);
   registerFileRoutes(app);
   registerAiRoutes(app, options.upstreamFetch ?? globalFetch);

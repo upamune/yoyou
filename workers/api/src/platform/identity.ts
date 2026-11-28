@@ -12,6 +12,9 @@ import { liveSiteSql, LOGIN_PATH, siteNotFound } from "./viewer.ts";
 import type { PlatformContext, SiteAccess } from "./viewer.ts";
 
 const MAX_DISPLAY_NAME = 64;
+
+/** プロフィール更新リクエストの生本文の上限（UTF-8 バイト数）。 */
+export const MAX_PROFILE_BODY_BYTES = 4 * 1024;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 
 export const ProfileBody = Schema.Struct({

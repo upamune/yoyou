@@ -38,7 +38,10 @@ export const WarehouseKey = Schema.String.pipe(
 );
 
 /** 1 つの値の上限（JSON にしたときの UTF-8 のバイト数）。 */
-const MAX_VALUE_BYTES = 128 * 1024;
+export const MAX_VALUE_BYTES = 128 * 1024;
+
+/** increment リクエスト本文の上限。 */
+export const MAX_INCREMENT_BODY_BYTES = 4 * 1024;
 
 const MAX_LIST_LIMIT = 100;
 
