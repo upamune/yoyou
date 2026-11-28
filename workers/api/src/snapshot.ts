@@ -167,13 +167,30 @@ const r2 = <A>(operation: string, run: () => Promise<A>) =>
     try: run,
   });
 
-const revisionPrefix = (site: string, revision: number): string =>
+export const revisionPrefix = (
+  site: string,
+  incarnation: string,
+  revision: number
+): string =>
+  `sites/${site}/${encodeURIComponent(incarnation)}/revisions/${revision}/`;
+
+const legacyRevisionPrefix = (site: string, revision: number): string =>
   `sites/${site}/revisions/${revision}/`;
 
-/** リビジョンのファイル群を R2 に書く。番号は採番済みで一意なので上書きは起きない。 */
+const snapshotPrefix = (
+  site: string,
+  incarnation: string | null,
+  revision: number
+): string =>
+  incarnation === null
+    ? legacyRevisionPrefix(site, revision)
+    : revisionPrefix(site, incarnation, revision);
+
+/** リビジョンのファイル群を R2 に書く。サイト・代・番号で一意なので他世代や上書きは起きない。 */
 export const writeSnapshot = (
   bucket: R2Bucket,
   site: string,
+  incarnation: string,
   revision: number,
   files: readonly UploadFile[]
 ): Effect.Effect<void, StorageError> =>
@@ -184,7 +201,7 @@ export const writeSnapshot = (
         "snapshot.put",
         async () =>
           await bucket.put(
-            `${revisionPrefix(site, revision)}${file.path}`,
+            `${revisionPrefix(site, incarnation, revision)}${file.path}`,
             file.body,
             { httpMetadata: { contentType: contentTypeFor(file.path) } }
           )
@@ -220,9 +237,10 @@ const deletePage = (
 export const deleteSnapshot = (
   bucket: R2Bucket,
   site: string,
+  incarnation: string | null,
   revision: number
 ): Effect.Effect<void, StorageError> =>
-  deletePage(bucket, revisionPrefix(site, revision), undefined);
+  deletePage(bucket, snapshotPrefix(site, incarnation, revision), undefined);
 
 /** 現行ポインタを消す（書いている間にサイトが消された・作り直されたとき）。 */
 export const deletePointer = (

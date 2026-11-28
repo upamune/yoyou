@@ -8,11 +8,16 @@ import {
   shouldTouchToken,
 } from "./auth.ts";
 import {
+  abandonRevisionStatement,
+  allocateRevision,
+  deleteRetiredRevisionStatement,
+  finishRevisionStatement,
   isRetiredRevision,
   retireRevisions,
   setCurrentRevisionStatement,
 } from "./repo.ts";
 import type { Bindings } from "./sites.ts";
+import { revisionPrefix } from "./snapshot.ts";
 import { seedToken, startTestEnv } from "./testing/env.ts";
 import type { SeedToken, TestEnv } from "./testing/env.ts";
 
@@ -211,6 +216,16 @@ describe("yoyou-api", () => {
     };
   };
 
+  const incarnationOf = async (site: string) => {
+    const row = await t.env.DB.prepare(
+      "SELECT created_at AS createdAt FROM sites WHERE name = ?"
+    )
+      .bind(site)
+      .first<{ createdAt: string }>();
+
+    return row?.createdAt ?? "";
+  };
+
   const pointerOf = async (site: string) => {
     const pointer = await readObject(`sites/${site}/current.json`);
 
@@ -355,15 +370,16 @@ describe("yoyou-api", () => {
         "assets/app.js": "console.log(1)",
         "index.html": "<h1>v1</h1>",
       });
+      const incarnation = await incarnationOf("lunch");
 
       await expect(
-        readObject("sites/lunch/revisions/1/index.html")
+        readObject(`${revisionPrefix("lunch", incarnation, 1)}index.html`)
       ).resolves.toStrictEqual({
         contentType: "text/html; charset=utf-8",
         text: "<h1>v1</h1>",
       });
       await expect(
-        readObject("sites/lunch/revisions/1/assets/app.js")
+        readObject(`${revisionPrefix("lunch", incarnation, 1)}assets/app.js`)
       ).resolves.toMatchObject({
         contentType: "text/javascript; charset=utf-8",
       });
@@ -374,14 +390,15 @@ describe("yoyou-api", () => {
       const token = await tokenFor();
       await deployTo("lunch", token, { "index.html": "v1" });
       const second = await deployTo("lunch", token, { "index.html": "v2" });
+      const incarnation = await incarnationOf("lunch");
 
       expect(second.body).toMatchObject({ revision: 2 });
       await expect(pointerOf("lunch")).resolves.toBe('{"revision":2}');
       await expect(
-        readObject("sites/lunch/revisions/1/index.html")
+        readObject(`${revisionPrefix("lunch", incarnation, 1)}index.html`)
       ).resolves.toMatchObject({ text: "v1" });
       await expect(
-        readObject("sites/lunch/revisions/2/index.html")
+        readObject(`${revisionPrefix("lunch", incarnation, 2)}index.html`)
       ).resolves.toMatchObject({ text: "v2" });
     });
 
@@ -474,8 +491,10 @@ describe("yoyou-api", () => {
   };
 
   const snapshotKeys = async (revision: number) => {
+    const incarnation = await incarnationOf("lunch");
+
     const listed = await t.env.SITES.list({
-      prefix: `sites/lunch/revisions/${revision}/`,
+      prefix: revisionPrefix("lunch", incarnation, revision),
     });
 
     return listed.objects.length;
@@ -610,14 +629,143 @@ describe("yoyou-api", () => {
         "UPDATE revisions SET status = 'failed' WHERE site = 'lunch' AND number = 1"
       ).run();
 
+      const incarnation = await incarnationOf("lunch");
+
       const result = await setCurrentRevisionStatement(
         t.env.DB,
         "lunch",
+        incarnation,
         1,
         new Date().toISOString()
       ).run();
 
       expect(result.meta.changes).toBe(0);
+    });
+
+    it("旧 incarnation のリビジョン操作（採番・仕上げ・中止・切替・片付け削除）は作り直したサイトに効かない", async () => {
+      const token = await tokenFor({ scopes: ["admin"] });
+
+      await deployKeeping(token, "v1", "0");
+      const oldIncarnation = await incarnationOf("lunch");
+
+      await deleteSite("lunch", token);
+      await t.env.DB.prepare(
+        `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
+         VALUES ('lunch', 'private', 'owner@example.test', 1, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`
+      ).run();
+      await t.env.DB.prepare(
+        `INSERT INTO revisions (site, number, status, file_count, total_bytes, created_at, incarnation)
+         VALUES
+           ('lunch', 1, 'ready', 1, 1, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z'),
+           ('lunch', 2, 'uploading', 0, 0, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z'),
+           ('lunch', 3, 'failed', 0, 0, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z')`
+      ).run();
+
+      const now = "2030-01-01T00:01:00.000Z";
+
+      await expect(
+        Effect.runPromise(
+          allocateRevision(t.env.DB, "lunch", oldIncarnation, "tok_old", now)
+        )
+      ).resolves.toBeNull();
+
+      const [finished, abandoned, switched, deleted] = await Promise.all([
+        finishRevisionStatement(t.env.DB, "lunch", oldIncarnation, 2, {
+          fileCount: 1,
+          status: "ready",
+          totalBytes: 1,
+        }).run(),
+        abandonRevisionStatement(t.env.DB, "lunch", oldIncarnation, 2).run(),
+        setCurrentRevisionStatement(
+          t.env.DB,
+          "lunch",
+          oldIncarnation,
+          1,
+          now
+        ).run(),
+        deleteRetiredRevisionStatement(
+          t.env.DB,
+          "lunch",
+          oldIncarnation,
+          3
+        ).run(),
+      ]);
+
+      expect([
+        finished.meta.changes,
+        abandoned.meta.changes,
+        switched.meta.changes,
+        deleted.meta.changes,
+      ]).toStrictEqual([0, 0, 0, 0]);
+      await expect(revisionStatus("lunch", 2)).resolves.toBe("uploading");
+      await expect(revisionStatus("lunch", 3)).resolves.toBe("failed");
+    });
+
+    it("アップロード中にサイトが削除され同名で作り直されても、旧代のデプロイは新代のリビジョンや R2 を壊さない", async () => {
+      const admin = await tokenFor({ scopes: ["admin"] });
+
+      await deployTo("lunch", admin, { "index.html": "old-v1" });
+      await call("/v1/sites/lunch/invitations", {
+        json: { email: "editor@example.test", role: "editor" },
+        method: "PUT",
+        token: admin,
+      });
+
+      const editorToken = await tokenFor({
+        namespaces: ["@invited"],
+        ownerEmail: "editor@example.test",
+        scopes: ["deploy"],
+      });
+
+      const oldIncarnation = await incarnationOf("lunch");
+      let recreated = false;
+      const newIncarnation = "2030-01-01T00:00:00.000Z";
+
+      const racing = await call("/v1/sites/lunch/revisions", {
+        env: {
+          SITES: new FaultyBucket(t.env.SITES, {
+            beforePut: async () => {
+              if (recreated) {
+                return;
+              }
+
+              recreated = true;
+              // 削除猶予を超えた想定で旧サイトを消し、同じ名前で別代を作り直す（同じ番号 2 が進行中）。
+              await t.env.DB.batch([
+                t.env.DB.prepare(
+                  "DELETE FROM site_invitations WHERE site = 'lunch'"
+                ),
+                t.env.DB.prepare("DELETE FROM revisions WHERE site = 'lunch'"),
+                t.env.DB.prepare("DELETE FROM sites WHERE name = 'lunch'"),
+                t.env.DB.prepare(
+                  `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
+                   VALUES ('lunch', 'private', 'owner@example.test', 1, ?1, ?1)`
+                ).bind(newIncarnation),
+                t.env.DB.prepare(
+                  `INSERT INTO revisions (site, number, status, file_count, total_bytes, created_at, incarnation)
+                   VALUES ('lunch', 1, 'ready', 1, 5, ?1, ?1), ('lunch', 2, 'uploading', 0, 0, ?1, ?1)`
+                ).bind(newIncarnation),
+              ]);
+              await t.env.SITES.put(
+                `${revisionPrefix("lunch", newIncarnation, 2)}index.html`,
+                "new-secret"
+              );
+            },
+          }),
+        },
+        form: siteForm({ "index.html": "stale-editor-v2" }),
+        token: editorToken,
+      });
+
+      expect(racing.status).toBe(409);
+      // 旧代の一時ファイルは消え、新代の rev 2 の行と R2 オブジェクトは無傷。
+      await expect(
+        keysUnder(revisionPrefix("lunch", oldIncarnation, 2))
+      ).resolves.toStrictEqual([]);
+      await expect(revisionStatus("lunch", 2)).resolves.toBe("uploading");
+      await expect(
+        readObject(`${revisionPrefix("lunch", newIncarnation, 2)}index.html`)
+      ).resolves.toMatchObject({ text: "new-secret" });
     });
   });
 
@@ -1364,6 +1512,8 @@ describe("yoyou-api", () => {
 
       await deployTo("lunch", admin, { "index.html": "1" });
 
+      const incarnation = await incarnationOf("lunch");
+
       const racing = await call("/v1/sites/lunch/revisions", {
         env: {
           SITES: new FaultyBucket(t.env.SITES, {
@@ -1378,7 +1528,7 @@ describe("yoyou-api", () => {
 
       expect(racing.status).toBe(409);
       await expect(
-        keysUnder("sites/lunch/revisions/2/")
+        keysUnder(revisionPrefix("lunch", incarnation, 2))
       ).resolves.toStrictEqual([]);
       await expect(revisionStatus("lunch", 2)).resolves.toBe("failed");
       // uploading のまま残らないので、削除は進行中のデプロイを待たずに終わる。

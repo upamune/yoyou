@@ -251,7 +251,7 @@ curl -H "Authorization: Bearer $YOYOU_TOKEN" \
 - サイトが無ければ名前空間の範囲で自動作成する（フォルダを投げるだけで公開まで進む）
 - 予約名（`admin` / `api` / `www`）のサイトは作れず、デプロイもできない（400）。予約名を足す前からあるサイトも、
   閲覧・削除はできるがデプロイはできない
-- 新しいリビジョン番号を採番し、R2 の `sites/<site>/revisions/<n>/` に不変で保存する
+- 新しいリビジョン番号を採番し、R2 の `sites/<site>/<incarnation>/revisions/<n>/` に不変で保存する（`incarnation` はサイトの代 `sites.created_at` を URL エンコードした値）
 - 既定で現行ポインタ（D1 の `sites.current_revision` と R2 の `sites/<site>/current.json`）を切り替える。
   `?activate=false` ならアップロードだけ行い、`/rev/<n>/` でプレビューできる
 - 保持数（`REVISION_RETENTION`）を設定していれば、そのあとで古いリビジョンを片付ける（下の「リビジョンの保持」）。

@@ -19,11 +19,11 @@ import {
   deletePathInvitationStatement,
   deleteRetiredRevisionStatement,
   deletePathRuleStatement,
-  findInvitationRole,
   findPathRule,
   findPreviousReadyRevision,
   findRevision,
   findSite,
+  findSiteWithInvitationRole,
   finishRevisionStatement,
   isRetiredRevision,
   insertSiteStatement,
@@ -197,14 +197,18 @@ const audit = (
  * 後から書いた側が D1 の最新値に揃える。失敗時は同じリビジョンへの
  * ロールバックを再実行すれば揃え直せる。
  */
-const syncPointer = (ctx: RequestContext, name: string) =>
+const syncPointer = (ctx: RequestContext, name: string, incarnation: string) =>
   Effect.gen(function* sync() {
     const site = yield* findSite(ctx.env.DB, name);
 
-    // 削除中のサイトには書き出さない（削除が消した R2 にポインタを戻さない）。
-    if (site?.deletingAt === null && site.currentRevision !== null) {
+    // 認可した代が削除中でないときだけ書き出す（削除が消した R2 や別の代にポインタを戻さない）。
+    if (
+      site?.deletingAt === null &&
+      site.createdAt === incarnation &&
+      site.currentRevision !== null
+    ) {
       yield* writePointer(ctx.env.SITES, name, site.currentRevision);
-      yield* dropPointerIfReplaced(ctx, site);
+      yield* dropPointerIfReplaced(ctx, name, incarnation);
     }
   });
 
@@ -212,12 +216,16 @@ const syncPointer = (ctx: RequestContext, name: string) =>
  * 書いている間にサイトが削除に入った・消された・作り直されたなら、書いたポインタを消す
  * （削除が R2 を掃除したあとに書いたポインタを、作り直したサイトに残さない）。
  */
-const dropPointerIfReplaced = (ctx: RequestContext, written: SiteRow) =>
-  findSite(ctx.env.DB, written.name).pipe(
+const dropPointerIfReplaced = (
+  ctx: RequestContext,
+  name: string,
+  incarnation: string
+) =>
+  findSite(ctx.env.DB, name).pipe(
     Effect.flatMap((after) =>
-      after?.deletingAt === null && after.createdAt === written.createdAt
+      after?.deletingAt === null && after.createdAt === incarnation
         ? Effect.void
-        : deletePointer(ctx.env.SITES, written.name)
+        : deletePointer(ctx.env.SITES, name)
     )
   );
 
@@ -253,36 +261,40 @@ const requireNamespace = (ctx: RequestContext, site: string) =>
     ? Effect.void
     : Effect.fail(outsideNamespace(site));
 
-/** トークンが招待経由を有効化していて、その宛先にこのサイトの editor 招待があるか。 */
-const isInvitedEditor = (ctx: RequestContext, site: string) => {
-  const email = invitationEmail(ctx.principal);
-
-  if (email === null) {
-    return Effect.succeed(false);
-  }
-
-  return findInvitationRole(ctx.env.DB, site, email).pipe(
-    Effect.map((role) => role === "editor")
-  );
-};
+const canDeployTo = (
+  ctx: RequestContext,
+  site: string,
+  invitedRole: Role | null
+): boolean =>
+  matchesNamespace(ctx.principal.namespaces, site) ||
+  (invitationEmail(ctx.principal) !== null && invitedRole === "editor");
 
 /**
- * デプロイ・ロールバック・閲覧の権限: deploy スコープ ＋
- * （名前空間に入っている、または @invited を持ち ownerEmail が editor として招待されている）。
+ * デプロイ・ロールバック・閲覧の対象サイトを、権限確認（名前空間または @invited の editor 招待）と
+ * 同じクエリで原子的に読む。返した SiteRow.createdAt が認可時点のサイトの代になる。
  */
-const requireDeploy = (ctx: RequestContext, site: string) =>
-  requireScope(ctx.principal, "deploy").pipe(
-    Effect.andThen(
-      matchesNamespace(ctx.principal.namespaces, site)
-        ? Effect.succeed(true)
-        : isInvitedEditor(ctx, site)
-    ),
-    Effect.filterOrFail(
-      (allowed) => allowed,
-      () => outsideNamespace(site)
-    ),
-    Effect.asVoid
-  );
+const loadAuthorizedSite = (ctx: RequestContext, name: string) =>
+  Effect.gen(function* load() {
+    yield* requireScope(ctx.principal, "deploy");
+
+    const email = matchesNamespace(ctx.principal.namespaces, name)
+      ? null
+      : invitationEmail(ctx.principal);
+
+    const row = yield* findSiteWithInvitationRole(ctx.env.DB, name, email);
+
+    if (row === null) {
+      yield* requireNamespace(ctx, name);
+
+      return yield* new NotFound({ message: `site ${name} not found` });
+    }
+
+    if (!canDeployTo(ctx, name, row.invitedRole)) {
+      return yield* outsideNamespace(name);
+    }
+
+    return row;
+  });
 
 /** 公開範囲・招待の変更権限: share スコープ ＋ 名前空間。editor 招待では変えられない。 */
 const canShare = (ctx: RequestContext, site: string): boolean =>
@@ -371,9 +383,7 @@ export const listVisibleSites = (ctx: RequestContext) =>
 
 export const getSiteDetail = (ctx: RequestContext, name: string) =>
   Effect.gen(function* detail() {
-    yield* requireDeploy(ctx, name);
-
-    const site = yield* loadSite(ctx, name);
+    const site = yield* loadAuthorizedSite(ctx, name);
 
     const [revisions, pathRules] = yield* Effect.all([
       listRevisions(ctx.env.DB, name),
@@ -395,55 +405,74 @@ const requireUnreserved = (name: string) =>
     : Effect.void;
 
 /**
- * デプロイ先のサイトを用意する。無ければ名前空間の範囲で自動作成する。
- * 予約名には作らず、予約名を足す前からあるサイトにもデプロイしない（配信 Worker が返さないため）。
+ * デプロイ先のサイトを用意し、認可時点のサイトの代（created_at）を返す。
+ * 無ければ名前空間の範囲で自動作成する。予約名には作らず、予約名を足す前からあるサイトにも
+ * デプロイしない（配信 Worker が返さないため）。
  */
 const ensureDeployableSite = (ctx: RequestContext, name: string) =>
   Effect.gen(function* ensure() {
     yield* requireScope(ctx.principal, "deploy");
-
     yield* requireUnreserved(name);
 
-    const existing = yield* findSite(ctx.env.DB, name);
+    const email = matchesNamespace(ctx.principal.namespaces, name)
+      ? null
+      : invitationEmail(ctx.principal);
+
+    const existing = yield* findSiteWithInvitationRole(ctx.env.DB, name, email);
 
     if (existing === null) {
       yield* requireNamespace(ctx, name);
-      yield* createSiteRecord(ctx, name, DEFAULT_VISIBILITY);
-    } else {
-      yield* requireDeploy(ctx, name);
-      yield* requireActive(existing);
+
+      const created = yield* createSiteRecord(ctx, name, DEFAULT_VISIBILITY);
+
+      return created ? ctx.now : (yield* loadActiveSite(ctx, name)).createdAt;
     }
+
+    if (!canDeployTo(ctx, name, existing.invitedRole)) {
+      return yield* outsideNamespace(name);
+    }
+
+    yield* requireActive(existing);
+
+    return existing.createdAt;
   });
 
 const uploadRevision = (
   ctx: RequestContext,
   site: string,
+  incarnation: string,
   revision: number,
   files: readonly UploadFile[]
 ) =>
-  writeSnapshot(ctx.env.SITES, site, revision, files).pipe(
-    Effect.onError(() => abandonRevision(ctx, site, revision))
+  writeSnapshot(ctx.env.SITES, site, incarnation, revision, files).pipe(
+    Effect.onError(() => abandonRevision(ctx, site, incarnation, revision))
   );
 
 /** 仕上げられなかったリビジョンを failed にして、書きかけのファイルを消す（ベストエフォート）。 */
-const abandonRevision = (ctx: RequestContext, site: string, revision: number) =>
+const abandonRevision = (
+  ctx: RequestContext,
+  site: string,
+  incarnation: string,
+  revision: number
+) =>
   Effect.all([
     batch(ctx.env.DB, "revisions.fail", [
-      abandonRevisionStatement(ctx.env.DB, site, revision),
+      abandonRevisionStatement(ctx.env.DB, site, incarnation, revision),
     ]),
-    deleteSnapshot(ctx.env.SITES, site, revision),
+    deleteSnapshot(ctx.env.SITES, site, incarnation, revision),
   ]).pipe(Effect.ignore);
 
-/** 仕上げの文が効かなかった（アップロードの間にサイトの削除が始まった）なら、書いたものを捨てて 409。 */
+/** 仕上げの文が効かなかった（アップロードの間にサイトの削除や作り直しが起きた）なら、書いたものを捨てて 409。 */
 const ensureFinished = (
   ctx: RequestContext,
   site: string,
+  incarnation: string,
   revision: number,
   changes: number
 ) =>
   changes > 0
     ? Effect.void
-    : abandonRevision(ctx, site, revision).pipe(
+    : abandonRevision(ctx, site, incarnation, revision).pipe(
         Effect.andThen(Effect.fail(siteBeingDeleted(site)))
       );
 
@@ -473,7 +502,11 @@ const revisionRetention = (env: Bindings): number | null => {
  * 次のデプロイでやり直す。片付けに失敗してもデプロイは成功のまま（ログにだけ出す）。
  * 消したリビジョンの番号を返す。
  */
-const pruneRevisions = (ctx: RequestContext, site: string) => {
+const pruneRevisions = (
+  ctx: RequestContext,
+  site: string,
+  incarnation: string
+) => {
   const keep = revisionRetention(ctx.env);
 
   if (keep === null) {
@@ -481,25 +514,20 @@ const pruneRevisions = (ctx: RequestContext, site: string) => {
   }
 
   return Effect.gen(function* prune() {
-    const current = yield* findSite(ctx.env.DB, site);
-
-    if (current === null) {
-      return [];
-    }
-
-    const { createdAt: incarnation } = current;
-
     const retired = yield* retireRevisions(ctx.env.DB, site, incarnation, keep);
 
     // 消す直前にも確かめる（片付けの間にサイトが消されて同じ名前で作り直されたら、そのサイトの
     // 同じ番号のスナップショットを消さない）。
     const cleared = yield* Effect.forEach(retired, (revision) =>
-      isRetiredRevision(ctx.env.DB, site, incarnation, revision).pipe(
+      isRetiredRevision(ctx.env.DB, site, incarnation, revision.number).pipe(
         Effect.flatMap((stillRetired) =>
           stillRetired
-            ? deleteSnapshot(ctx.env.SITES, site, revision).pipe(
-                Effect.as([revision])
-              )
+            ? deleteSnapshot(
+                ctx.env.SITES,
+                site,
+                revision.incarnation,
+                revision.number
+              ).pipe(Effect.as([revision.number]))
             : Effect.succeed([])
         ),
         Effect.orElseSucceed((): number[] => [])
@@ -509,7 +537,12 @@ const pruneRevisions = (ctx: RequestContext, site: string) => {
     if (cleared.length > 0) {
       yield* batch(ctx.env.DB, "revisions.prune", [
         ...cleared.map((revision) =>
-          deleteRetiredRevisionStatement(ctx.env.DB, site, revision)
+          deleteRetiredRevisionStatement(
+            ctx.env.DB,
+            site,
+            incarnation,
+            revision
+          )
         ),
         audit(ctx, "revision.prune", site, {
           keep,
@@ -540,11 +573,12 @@ export const deploy = (
   options: { readonly activate: boolean }
 ) =>
   Effect.gen(function* run() {
-    yield* ensureDeployableSite(ctx, site);
+    const incarnation = yield* ensureDeployableSite(ctx, site);
 
     const revision = yield* allocateRevision(
       ctx.env.DB,
       site,
+      incarnation,
       ctx.principal.tokenId,
       ctx.now
     ).pipe(
@@ -554,18 +588,24 @@ export const deploy = (
       )
     );
 
-    yield* uploadRevision(ctx, site, revision, files);
+    yield* uploadRevision(ctx, site, incarnation, revision, files);
 
     const fileCount = files.length;
     const totalBytes = files.reduce((sum, file) => sum + file.body.size, 0);
 
-    const finish = finishRevisionStatement(ctx.env.DB, site, revision, {
-      fileCount,
-      status: "ready",
-      totalBytes,
-    });
+    const finish = finishRevisionStatement(
+      ctx.env.DB,
+      site,
+      incarnation,
+      revision,
+      {
+        fileCount,
+        status: "ready",
+        totalBytes,
+      }
+    );
 
-    // 直前の文（仕上げか切り替え）が効いたときだけ記録する（削除中なら どちらも効かない）。
+    // 直前の文（仕上げか切り替え）が効いたときだけ記録する（削除中・別代なら どちらも効かない）。
     const record = auditStatement(
       ctx.env.DB,
       auditEntry(ctx, "revision.deploy", site, {
@@ -580,7 +620,13 @@ export const deploy = (
     const statements = options.activate
       ? [
           finish,
-          setCurrentRevisionStatement(ctx.env.DB, site, revision, ctx.now),
+          setCurrentRevisionStatement(
+            ctx.env.DB,
+            site,
+            incarnation,
+            revision,
+            ctx.now
+          ),
         ]
       : [finish];
 
@@ -589,13 +635,19 @@ export const deploy = (
       record,
     ]);
 
-    yield* ensureFinished(ctx, site, revision, finished?.meta.changes ?? 0);
+    yield* ensureFinished(
+      ctx,
+      site,
+      incarnation,
+      revision,
+      finished?.meta.changes ?? 0
+    );
 
     if (options.activate) {
-      yield* syncPointer(ctx, site);
+      yield* syncPointer(ctx, site, incarnation);
     }
 
-    const pruned = yield* pruneRevisions(ctx, site);
+    const pruned = yield* pruneRevisions(ctx, site, incarnation);
 
     return {
       active: options.activate,
@@ -616,7 +668,12 @@ const resolveRollbackTarget = (
 ) =>
   Effect.gen(function* resolve() {
     if (requested !== undefined) {
-      return yield* findRevision(ctx.env.DB, site.name, requested);
+      return yield* findRevision(
+        ctx.env.DB,
+        site.name,
+        site.createdAt,
+        requested
+      );
     }
 
     if (site.currentRevision === null) {
@@ -626,6 +683,7 @@ const resolveRollbackTarget = (
     return yield* findPreviousReadyRevision(
       ctx.env.DB,
       site.name,
+      site.createdAt,
       site.currentRevision
     );
   });
@@ -640,9 +698,10 @@ export const rollback = (
   requested: number | undefined
 ) =>
   Effect.gen(function* run() {
-    yield* requireDeploy(ctx, name);
+    const site = yield* loadAuthorizedSite(ctx, name);
 
-    const site = yield* loadActiveSite(ctx, name);
+    yield* requireActive(site);
+
     const target = yield* resolveRollbackTarget(ctx, site, requested);
 
     if (target === null || target.status !== "ready") {
@@ -652,7 +711,13 @@ export const rollback = (
     }
 
     const [moved] = yield* batch(ctx.env.DB, "revisions.rollback", [
-      setCurrentRevisionStatement(ctx.env.DB, name, target.number, ctx.now),
+      setCurrentRevisionStatement(
+        ctx.env.DB,
+        name,
+        site.createdAt,
+        target.number,
+        ctx.now
+      ),
       auditStatement(
         ctx.env.DB,
         auditEntry(ctx, "revision.rollback", name, {
@@ -663,14 +728,14 @@ export const rollback = (
       ),
     ]);
 
-    // 確かめたあとに保持数を超えて片付けられた・削除が始まったなら、付け替えは効いていない。
+    // 確かめたあとに保持数を超えて片付けられた・削除や作り直しが起きたなら、付け替えは効いていない。
     if ((moved?.meta.changes ?? 0) === 0) {
       return yield* new NotFound({
         message: "切り替え可能なリビジョンがありません",
       });
     }
 
-    yield* syncPointer(ctx, name);
+    yield* syncPointer(ctx, name, site.createdAt);
 
     return {
       previous: site.currentRevision,

@@ -30,6 +30,14 @@ export interface RevisionRow {
   readonly totalBytes: number;
   readonly tokenId: string | null;
   readonly createdAt: string;
+  /** 採番時のサイトの代（sites.created_at）。移行前の行は null。 */
+  readonly incarnation: string | null;
+}
+
+export interface RetiredRevision {
+  readonly number: number;
+  /** 採番時のサイトの代。null なら移行前の R2 接頭辞を消す。 */
+  readonly incarnation: string | null;
 }
 
 export interface TokenRow {
@@ -85,7 +93,8 @@ const SITE_COLUMNS = `name, visibility, owner_email AS ownerEmail,
   deleting_at AS deletingAt`;
 
 const REVISION_COLUMNS = `number, status, file_count AS fileCount,
-  total_bytes AS totalBytes, token_id AS tokenId, created_at AS createdAt`;
+  total_bytes AS totalBytes, token_id AS tokenId, created_at AS createdAt,
+  incarnation`;
 
 const TOKEN_COLUMNS = `id, name, owner_email AS ownerEmail, namespaces, scopes,
   created_at AS createdAt, expires_at AS expiresAt,
@@ -304,26 +313,29 @@ export const setVisibilityStatement = (
     .bind(visibility, at, site);
 
 /**
- * 現行ポインタを付け替える。付け替え先が ready のときだけ効く（保持数を超えて消している最中の
- * リビジョンへ切り替えない。確認と切り替えを 1 文にして、消す側の文と前後しても食い違わない）。
+ * 現行ポインタを付け替える。認可したサイトの代（incarnation）と一致し、削除中でなく、
+ * 付け替え先がその代の ready リビジョンのときだけ効く（保持数を超えて消している最中の
+ * リビジョンや、消して作り直した別の代へ切り替えない）。
  */
 export const setCurrentRevisionStatement = (
   db: D1Database,
   site: string,
+  incarnation: string,
   revision: number,
   at: string
 ): D1PreparedStatement =>
   db
     .prepare(
       `UPDATE sites SET current_revision = ?1, updated_at = ?2
-        WHERE name = ?3 AND deleting_at IS NULL
+        WHERE name = ?3 AND created_at = ?4 AND deleting_at IS NULL
           AND EXISTS (SELECT 1 FROM revisions
-                       WHERE site = ?3 AND number = ?1 AND status = 'ready')`
+                       WHERE site = ?3 AND number = ?1 AND status = 'ready'
+                         AND (incarnation = ?4 OR incarnation IS NULL))`
     )
-    .bind(revision, at, site);
+    .bind(revision, at, site, incarnation);
 
 /**
- * 保持数（keep）を超えた古いリビジョンを failed にして番号を返す（スナップショットはこのあと消す）。
+ * 保持数（keep）を超えた古いリビジョンを failed にして番号と代を返す（スナップショットはこのあと消す）。
  * 新しい ready を keep 件残し、それより古い ready / failed のうち現行ポインタ以外が対象。
  * failed にした時点で、プレビューもロールバックもできなくなる（配信 Worker は ready だけを返す）。
  */
@@ -340,17 +352,19 @@ export const retireRevisions = (
         .prepare(
           `UPDATE revisions SET status = 'failed'
             WHERE site = ?1 AND status IN ('ready', 'failed')
+              AND (incarnation = ?3 OR incarnation IS NULL)
               AND number < (SELECT number FROM revisions
                              WHERE site = ?1 AND status = 'ready'
+                               AND (incarnation = ?3 OR incarnation IS NULL)
                              ORDER BY number DESC LIMIT 1 OFFSET ?2)
-              AND number IS NOT (SELECT current_revision FROM sites WHERE name = ?1)
+              AND number IS NOT (SELECT current_revision FROM sites WHERE name = ?1 AND created_at = ?3)
               AND EXISTS (SELECT 1 FROM sites
                            WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)
-           RETURNING number`
+           RETURNING number, incarnation`
         )
         .bind(site, keep - 1, incarnation)
-        .all<{ number: number }>()
-  ).pipe(Effect.map((result) => result.results.map((row) => row.number)));
+        .all<RetiredRevision>()
+  ).pipe(Effect.map((result) => result.results));
 
 /**
  * 片付けの途中で、そのリビジョンがまだ片付けの対象か（failed のまま、サイトが削除中でも
@@ -369,6 +383,7 @@ export const isRetiredRevision = (
         .prepare(
           `SELECT 1 AS retired FROM revisions
             WHERE site = ?1 AND number = ?2 AND status = 'failed'
+              AND (incarnation = ?3 OR incarnation IS NULL)
               AND EXISTS (SELECT 1 FROM sites
                            WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)`
         )
@@ -376,29 +391,35 @@ export const isRetiredRevision = (
         .first<{ retired: number }>()
   ).pipe(Effect.map((row) => row !== null));
 
-/** スナップショットを消し終えたリビジョンの行を消す（failed のものだけ）。 */
+/** スナップショットを消し終えたリビジョンの行を消す（同じ代の failed のものだけ）。 */
 export const deleteRetiredRevisionStatement = (
   db: D1Database,
   site: string,
+  incarnation: string,
   revision: number
 ): D1PreparedStatement =>
   db
     .prepare(
-      "DELETE FROM revisions WHERE site = ? AND number = ? AND status = 'failed'"
+      `DELETE FROM revisions
+        WHERE site = ?1 AND number = ?2 AND status = 'failed'
+          AND (incarnation = ?3 OR incarnation IS NULL)
+          AND EXISTS (SELECT 1 FROM sites
+                       WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)`
     )
-    .bind(site, revision);
+    .bind(site, revision, incarnation);
 
 // --- revisions -----------------------------------------------------------
 
 /**
  * 次のリビジョン番号を採番して uploading で確保する。
  * 単一文で MAX+1 を取るので、同時デプロイでも番号は重複しない
- * （競合した側は主キー違反で失敗する）。削除中のサイトには確保せず null を返す
- * （削除が R2 を掃除したあとに書きかけのリビジョンが残らないように）。
+ * （競合した側は主キー違反で失敗する）。認可したサイトの代（incarnation）と一致し、
+ * 削除中でないときだけ確保し、そうでなければ null を返す。
  */
 export const allocateRevision = (
   db: D1Database,
   site: string,
+  incarnation: string,
   tokenId: string,
   at: string
 ) =>
@@ -407,57 +428,80 @@ export const allocateRevision = (
     async () =>
       await db
         .prepare(
-          `INSERT INTO revisions (site, number, status, token_id, created_at)
-         SELECT ?1, next, 'uploading', ?2, ?3
+          `INSERT INTO revisions (site, number, status, token_id, created_at, incarnation)
+         SELECT ?1, next, 'uploading', ?2, ?3, ?4
            FROM (SELECT COALESCE(MAX(number), 0) + 1 AS next
                    FROM revisions WHERE site = ?1)
-          WHERE EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND deleting_at IS NULL)
+          WHERE EXISTS (SELECT 1 FROM sites
+                         WHERE name = ?1 AND created_at = ?4 AND deleting_at IS NULL)
          RETURNING number`
         )
-        .bind(site, tokenId, at)
+        .bind(site, tokenId, at, incarnation)
         .first<{ number: number }>()
   ).pipe(Effect.map((row) => row?.number ?? null));
 
 export const finishRevisionStatement = (
   db: D1Database,
   site: string,
+  incarnation: string,
   revision: number,
   result: Pick<RevisionRow, "fileCount" | "status" | "totalBytes">
 ): D1PreparedStatement =>
   db
     .prepare(
-      // 削除中のサイトのリビジョンは仕上げない（削除が R2 を掃除したあとに ready にしない）。
+      // 認可した代が削除中でなく、同じ代で確保した uploading の行だけを仕上げる。
       `UPDATE revisions SET status = ?1, file_count = ?2, total_bytes = ?3
-        WHERE site = ?4 AND number = ?5
-          AND EXISTS (SELECT 1 FROM sites WHERE name = ?4 AND deleting_at IS NULL)`
+        WHERE site = ?4 AND number = ?5 AND status = 'uploading'
+          AND incarnation = ?6
+          AND EXISTS (SELECT 1 FROM sites
+                       WHERE name = ?4 AND created_at = ?6 AND deleting_at IS NULL)`
     )
-    .bind(result.status, result.fileCount, result.totalBytes, site, revision);
+    .bind(
+      result.status,
+      result.fileCount,
+      result.totalBytes,
+      site,
+      revision,
+      incarnation
+    );
 
 /**
- * 仕上げられなかったリビジョンを failed にする（削除中でも効く。uploading のまま残すと、
- * サイトの削除が「進行中のデプロイ」とみなして止まるため）。
+ * 仕上げられなかったリビジョンを failed にする（同じ代の削除中でも効くが、
+ * 作り直された別の代のリビジョンは絶対に触らない）。
  */
 export const abandonRevisionStatement = (
   db: D1Database,
   site: string,
+  incarnation: string,
   revision: number
 ): D1PreparedStatement =>
   db
     .prepare(
       `UPDATE revisions SET status = 'failed', file_count = 0, total_bytes = 0
-        WHERE site = ? AND number = ? AND status = 'uploading'`
+        WHERE site = ?1 AND number = ?2 AND status = 'uploading'
+          AND incarnation = ?3
+          AND EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND created_at = ?3)`
     )
-    .bind(site, revision);
+    .bind(site, revision, incarnation);
 
-export const findRevision = (db: D1Database, site: string, revision: number) =>
+export const findRevision = (
+  db: D1Database,
+  site: string,
+  incarnation: string,
+  revision: number
+) =>
   d1(
     "revisions.find",
     async () =>
       await db
         .prepare(
-          `SELECT ${REVISION_COLUMNS} FROM revisions WHERE site = ? AND number = ?`
+          `SELECT ${REVISION_COLUMNS} FROM revisions
+            WHERE site = ?1 AND number = ?2
+              AND (incarnation = ?3 OR incarnation IS NULL)
+              AND EXISTS (SELECT 1 FROM sites
+                           WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)`
         )
-        .bind(site, revision)
+        .bind(site, revision, incarnation)
         .first<RevisionRow>()
   );
 
@@ -465,6 +509,7 @@ export const findRevision = (db: D1Database, site: string, revision: number) =>
 export const findPreviousReadyRevision = (
   db: D1Database,
   site: string,
+  incarnation: string,
   before: number
 ) =>
   d1(
@@ -473,10 +518,13 @@ export const findPreviousReadyRevision = (
       await db
         .prepare(
           `SELECT ${REVISION_COLUMNS} FROM revisions
-          WHERE site = ? AND number < ? AND status = 'ready'
+          WHERE site = ?1 AND number < ?2 AND status = 'ready'
+            AND (incarnation = ?3 OR incarnation IS NULL)
+            AND EXISTS (SELECT 1 FROM sites
+                         WHERE name = ?1 AND created_at = ?3 AND deleting_at IS NULL)
           ORDER BY number DESC LIMIT 1`
         )
-        .bind(site, before)
+        .bind(site, before, incarnation)
         .first<RevisionRow>()
   );
 
@@ -490,21 +538,33 @@ export const listRevisions = (db: D1Database, site: string) =>
 
 // --- invitations ---------------------------------------------------------
 
-export const findInvitationRole = (
+export interface SiteWithInvitationRow extends SiteRow {
+  readonly invitedRole: Role | null;
+}
+
+/** サイトと指定メールのサイト単位招待ロールを 1 文で原子的に読む。サイトが無ければ null。 */
+export const findSiteWithInvitationRole = (
   db: D1Database,
   site: string,
-  email: string
+  email: string | null
 ) =>
   d1(
-    "invitations.find",
+    "sites.findWithInvitation",
     async () =>
       await db
         .prepare(
-          "SELECT role FROM site_invitations WHERE site = ? AND email = ?"
+          `SELECT s.name, s.visibility, s.owner_email AS ownerEmail,
+                  s.current_revision AS currentRevision, s.created_at AS createdAt,
+                  s.updated_at AS updatedAt, s.deleting_at AS deletingAt,
+                  i.role AS invitedRole
+             FROM sites AS s
+             LEFT JOIN site_invitations AS i
+               ON i.site = s.name AND i.email = ?2
+            WHERE s.name = ?1`
         )
         .bind(site, email)
-        .first<{ role: Role }>()
-  ).pipe(Effect.map((row) => row?.role ?? null));
+        .first<SiteWithInvitationRow>()
+  );
 
 /** email に editor 招待があるサイト名の一覧。 */
 export const listEditableSiteNames = (db: D1Database, email: string) =>
@@ -654,30 +714,38 @@ export const deletePathRuleStatement = (
 
 // --- site deletion -------------------------------------------------------
 
-/** 削除を始める（削除中の印を立てる）。すでに削除中なら何もしない（meta.changes が 0）。 */
+/** 削除を始める（同じ代に削除中の印を立てる）。すでに削除中や別代なら何もしない（meta.changes が 0）。 */
 export const markDeletingStatement = (
   db: D1Database,
   site: string,
+  incarnation: string,
   at: string
 ): D1PreparedStatement =>
   db
     .prepare(
-      `UPDATE sites SET deleting_at = ?, updated_at = ?
-        WHERE name = ? AND deleting_at IS NULL`
+      `UPDATE sites SET deleting_at = ?1, updated_at = ?2
+        WHERE name = ?3 AND created_at = ?4 AND deleting_at IS NULL`
     )
-    .bind(at, at, site);
+    .bind(at, at, site, incarnation);
 
-/** since より後に確保された uploading のリビジョンの数（進行中のデプロイ）。 */
-export const countLiveUploads = (db: D1Database, site: string, since: string) =>
+/** since より後に確保された同じ代の uploading のリビジョンの数（進行中のデプロイ）。 */
+export const countLiveUploads = (
+  db: D1Database,
+  site: string,
+  incarnation: string,
+  since: string
+) =>
   d1(
     "revisions.countUploading",
     async () =>
       await db
         .prepare(
           `SELECT COUNT(*) AS count FROM revisions
-            WHERE site = ? AND status = 'uploading' AND created_at > ?`
+            WHERE site = ?1 AND status = 'uploading' AND created_at > ?2
+              AND (incarnation = ?3 OR incarnation IS NULL)
+              AND EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND created_at = ?3)`
         )
-        .bind(site, since)
+        .bind(site, since, incarnation)
         .first<{ count: number }>()
   ).pipe(Effect.map((row) => row?.count ?? 0));
 
@@ -694,22 +762,42 @@ const SITE_CHILD_TABLES = [
 ] as const;
 
 const IS_DELETING =
-  "EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND deleting_at IS NOT NULL)";
+  "EXISTS (SELECT 1 FROM sites WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NOT NULL)";
+
+/** 対象の代がまだ削除中の状態か（別代に作り直されていれば false）。 */
+export const isDeletingIncarnation = (
+  db: D1Database,
+  site: string,
+  incarnation: string
+) =>
+  d1(
+    "sites.isDeleting",
+    async () =>
+      await db
+        .prepare(
+          "SELECT 1 AS deleting FROM sites WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NOT NULL"
+        )
+        .bind(site, incarnation)
+        .first<{ deleting: number }>()
+  ).pipe(Effect.map((row) => row !== null));
 
 /**
- * 削除中のサイトの D1 の行をすべて消す文（1 つの batch で流す）。削除中でなければ何も消さない。
+ * 削除中のサイトの D1 の行をすべて消す文（1 つの batch で流す）。対象の代が削除中でなければ何も消さない。
  * 外部キーの ON DELETE CASCADE に頼らず、子の表も明示的に消す。
  */
 export const purgeSiteStatements = (
   db: D1Database,
-  site: string
+  site: string,
+  incarnation: string
 ): D1PreparedStatement[] => [
   ...SITE_CHILD_TABLES.map((table) =>
     db
       .prepare(`DELETE FROM ${table} WHERE site = ?1 AND ${IS_DELETING}`)
-      .bind(site)
+      .bind(site, incarnation)
   ),
   db
-    .prepare("DELETE FROM sites WHERE name = ? AND deleting_at IS NOT NULL")
-    .bind(site),
+    .prepare(
+      "DELETE FROM sites WHERE name = ?1 AND created_at = ?2 AND deleting_at IS NOT NULL"
+    )
+    .bind(site, incarnation),
 ];

@@ -31,6 +31,7 @@ import {
   countLiveUploads,
   d1 as storage,
   findSite,
+  isDeletingIncarnation,
   markDeletingStatement,
   purgeSiteStatements,
 } from "./repo.ts";
@@ -98,7 +99,7 @@ const step =
 const begin = (ctx: RequestContext, site: SiteRow) =>
   site.deletingAt === null
     ? batch(ctx.env.DB, "sites.markDeleting", [
-        markDeletingStatement(ctx.env.DB, site.name, ctx.now),
+        markDeletingStatement(ctx.env.DB, site.name, site.createdAt, ctx.now),
         auditOf(
           ctx,
           "site.delete.start",
@@ -109,15 +110,15 @@ const begin = (ctx: RequestContext, site: SiteRow) =>
       ]).pipe(Effect.asVoid)
     : Effect.void;
 
-const ensureNoLiveDeploy = (ctx: RequestContext, site: string) => {
+const ensureNoLiveDeploy = (ctx: RequestContext, site: SiteRow) => {
   const since = new Date(Date.parse(ctx.now) - STALE_UPLOAD_MS).toISOString();
 
-  return countLiveUploads(ctx.env.DB, site, since).pipe(
+  return countLiveUploads(ctx.env.DB, site.name, site.createdAt, since).pipe(
     Effect.filterOrFail(
       (count) => count === 0,
       () =>
         new Conflict({
-          message: `site ${site} にはデプロイが進行中です。終わってから DELETE をやり直してください`,
+          message: `site ${site.name} にはデプロイが進行中です。終わってから DELETE をやり直してください`,
         })
     ),
     Effect.asVoid
@@ -143,26 +144,42 @@ interface Purged {
   readonly done: boolean;
 }
 
+/** この代に属する R2 のスナップショット・現行ポインタ・移行前スナップショットのキーか。 */
+const ownsSiteKey = (site: string, incarnation: string, key: string): boolean =>
+  key.startsWith(`sites/${site}/${encodeURIComponent(incarnation)}/`) ||
+  key.startsWith(`sites/${site}/revisions/`) ||
+  key === `sites/${site}/current.json`;
+
 /**
  * prefix の下を最大 pages ページ消す。消したぶん一覧の先頭が進むので、毎回先頭から取り直す
  * （cursor を持ち越さないので、途中で失敗してもやり直せば続きから消える）。
+ * 各ページを消す前にその代が削除中か確かめ、別代へ作り直されたあとに R2 を消さない。
  */
 const purgePrefix = (
-  bucket: R2Bucket,
+  ctx: RequestContext,
+  site: SiteRow,
   prefix: string,
-  pages: number
+  pages: number,
+  filter?: (key: string) => boolean
 ): Effect.Effect<Purged, StorageError> =>
   Effect.gen(function* purge() {
+    if (
+      !(yield* isDeletingIncarnation(ctx.env.DB, site.name, site.createdAt))
+    ) {
+      return { done: false, removed: 0 };
+    }
+
     const listed = yield* storage(
       "site.delete.list",
-      async () => await bucket.list({ prefix })
+      async () => await ctx.env.SITES.list({ prefix })
     );
 
-    const keys = listed.objects.map((object) => object.key);
+    const rawKeys = listed.objects.map((object) => object.key);
+    const keys = filter === undefined ? rawKeys : rawKeys.filter(filter);
 
     if (keys.length > 0) {
       yield* storage("site.delete.objects", async () => {
-        await bucket.delete(keys);
+        await ctx.env.SITES.delete(keys);
       });
     }
 
@@ -170,18 +187,20 @@ const purgePrefix = (
       return { done: !listed.truncated, removed: keys.length };
     }
 
-    const rest = yield* purgePrefix(bucket, prefix, pages - 1);
+    const rest = yield* purgePrefix(ctx, site, prefix, pages - 1, filter);
 
     return { done: rest.done, removed: keys.length + rest.removed };
   });
 
 /** サイトの R2 のオブジェクト（デプロイしたリビジョンと現行ポインタ、アップロード）を消す。 */
-const purgeObjects = (bucket: R2Bucket, site: string) =>
+const purgeObjects = (ctx: RequestContext, site: SiteRow) =>
   Effect.gen(function* purge() {
     const revisions = yield* purgePrefix(
-      bucket,
-      `sites/${site}/`,
-      MAX_PURGE_PAGES
+      ctx,
+      site,
+      `sites/${site.name}/`,
+      MAX_PURGE_PAGES,
+      (key) => ownsSiteKey(site.name, site.createdAt, key)
     );
 
     if (!revisions.done) {
@@ -189,8 +208,9 @@ const purgeObjects = (bucket: R2Bucket, site: string) =>
     }
 
     const uploads = yield* purgePrefix(
-      bucket,
-      `uploads/${site}/`,
+      ctx,
+      site,
+      `uploads/${site.name}/`,
       MAX_PURGE_PAGES
     );
 
@@ -201,9 +221,9 @@ const purgeObjects = (bucket: R2Bucket, site: string) =>
   });
 
 /** D1 の行を消して名前を空ける（監査ログ site.delete と同じ batch）。 */
-const finish = (ctx: RequestContext, result: SiteDeletion) =>
+const finish = (ctx: RequestContext, site: SiteRow, result: SiteDeletion) =>
   batch(ctx.env.DB, "sites.purge", [
-    ...purgeSiteStatements(ctx.env.DB, result.site),
+    ...purgeSiteStatements(ctx.env.DB, site.name, site.createdAt),
     auditOf(
       ctx,
       "site.delete",
@@ -227,7 +247,7 @@ export const deleteSite = (ctx: RequestContext, name: string) =>
     }
 
     yield* step(ctx, name, "begin")(begin(ctx, site));
-    yield* step(ctx, name, "deploys")(ensureNoLiveDeploy(ctx, name));
+    yield* step(ctx, name, "deploys")(ensureNoLiveDeploy(ctx, site));
 
     const warehouseCleared = yield* step(
       ctx,
@@ -235,11 +255,7 @@ export const deleteSite = (ctx: RequestContext, name: string) =>
       "warehouse"
     )(clearWarehouse(ctx, site));
 
-    const objects = yield* step(
-      ctx,
-      name,
-      "objects"
-    )(purgeObjects(ctx.env.SITES, name));
+    const objects = yield* step(ctx, name, "objects")(purgeObjects(ctx, site));
 
     const result: SiteDeletion = {
       deleted: objects.done,
@@ -249,7 +265,7 @@ export const deleteSite = (ctx: RequestContext, name: string) =>
     };
 
     if (objects.done) {
-      yield* step(ctx, name, "records")(finish(ctx, result));
+      yield* step(ctx, name, "records")(finish(ctx, site, result));
     }
 
     return result;
