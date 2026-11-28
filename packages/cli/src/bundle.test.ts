@@ -20,8 +20,10 @@ import {
 } from "./bundle.ts";
 import {
   openChildFileNoFollow,
+  openDirBeneath,
   openRootDir,
   readBoundedFile,
+  readDirEntries,
 } from "./safe-fs.ts";
 
 const write = async (root: string, file: string, content = "x") => {
@@ -314,6 +316,93 @@ describe(collectDirectory, () => {
     }
 
     expect(afterSwap).toBe(dir.useProcFd ? "PINNED_INSIDE" : "REJECTED_SWAP");
+  });
+
+  it("workspace 指定時はワークスペース内だけを許可し、外へ出る相対・絶対・シンボリックリンク経路を断る", async () => {
+    const workspace = path.join(base, "ws");
+    const outside = path.join(base, "outside");
+
+    await mkdir(workspace);
+    await mkdir(outside);
+    await write(workspace, "app/index.html", "<h1>ok</h1>");
+    await write(outside, "id_rsa", "PRIVATE_KEY");
+    await symlink(outside, path.join(workspace, "keys"));
+    await symlink(path.join(workspace, "app"), path.join(workspace, "alias"));
+
+    const ok = await Effect.runPromise(
+      collectDirectory("app", { allowProjectRoot: false, workspace })
+    );
+
+    const viaInternalLink = await Effect.runPromise(
+      collectDirectory("alias", { allowProjectRoot: false, workspace })
+    );
+
+    const rejected = await Promise.all([
+      Effect.runPromise(
+        Effect.flip(
+          collectDirectory("../outside", { allowProjectRoot: false, workspace })
+        )
+      ),
+      Effect.runPromise(
+        Effect.flip(
+          collectDirectory(outside, { allowProjectRoot: false, workspace })
+        )
+      ),
+      Effect.runPromise(
+        Effect.flip(
+          collectDirectory("keys", { allowProjectRoot: false, workspace })
+        )
+      ),
+    ]);
+
+    expect(ok.entries.map((entry) => entry.path)).toStrictEqual(["index.html"]);
+    expect(viaInternalLink.entries.map((entry) => entry.path)).toStrictEqual([
+      "index.html",
+    ]);
+    expect(
+      rejected.every((error) => error.message.includes("プロジェクト"))
+    ).toBeTruthy();
+  });
+
+  it("openDirBeneath は対象フォルダを開いた直後に外部リンクへ差し替えられても外部を読まない", async () => {
+    const workspace = path.join(base, "ws-race");
+    const outside = path.join(base, "outside-race");
+
+    await mkdir(workspace);
+    await mkdir(outside);
+    await write(workspace, "site/index.html", "SAFE_WS");
+    await write(outside, "id_rsa", "SSH_PRIVATE_KEY");
+
+    const opened = await openDirBeneath(workspace, "site");
+
+    expect(opened.kind).toBe("ok");
+
+    if (opened.kind !== "ok") {
+      throw new Error("openDirBeneath should open workspace/site");
+    }
+
+    let entries: string[];
+
+    try {
+      await rename(path.join(workspace, "site"), path.join(base, "moved-site"));
+      await symlink(outside, path.join(workspace, "site"));
+
+      if (opened.dir.useProcFd) {
+        const listed = await readDirEntries(opened.dir);
+
+        entries = listed.map((item) => item.name);
+      } else {
+        entries = await readDirEntries(opened.dir)
+          .then((listed) => listed.map((item) => item.name))
+          .catch(() => ["REJECTED_SWAP"]);
+      }
+    } finally {
+      await opened.dir.close();
+    }
+
+    expect(entries).toStrictEqual(
+      opened.dir.useProcFd ? ["index.html"] : ["REJECTED_SWAP"]
+    );
   });
 });
 

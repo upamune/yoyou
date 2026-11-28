@@ -166,13 +166,39 @@ export const readDirEntries = async (dir: DirHandle): Promise<Dirent[]> => {
   return await readdir(dir.realPath, { withFileTypes: true });
 };
 
+const rethrowSymlinkAsEloop = async (
+  target: string,
+  error: Error
+): Promise<never> => {
+  // Linux では O_DIRECTORY | O_NOFOLLOW をシンボリックリンクへ渡すと ENOTDIR が返る。
+  if (errnoOf(error) === "ENOTDIR") {
+    const info = await lstat(target).catch(() => null);
+
+    if (info?.isSymbolicLink() === true) {
+      throw makeErrnoError("ELOOP", `symbolic link encountered: ${target}`);
+    }
+  }
+
+  throw error;
+};
+
 /** 親ディレクトリハンドル直下の子ディレクトリをシンボリックリンクを辿らずに開く。 */
 export const openChildDir = async (
   parent: DirHandle,
   name: string
 ): Promise<DirHandle> => {
   const target = await childPath(parent, name);
-  const handle = await open(target, DIR_OPEN_FLAGS);
+  let handle: FileHandle;
+
+  try {
+    handle = await open(target, DIR_OPEN_FLAGS);
+  } catch (error) {
+    if (error instanceof Error) {
+      await rethrowSymlinkAsEloop(target, error);
+    }
+
+    throw error;
+  }
 
   try {
     const info = await handle.stat();
@@ -318,4 +344,246 @@ export const relativeSegmentsBeneath = (
   }
 
   return relative.split(path.sep).filter((segment) => segment !== "");
+};
+
+/** 絶対パスが指定した基準ディレクトリ自身またはその配下なら相対セグメント列を返す（自身なら空配列）。外なら null。 */
+const relativeSegmentsOrSelf = (
+  base: string,
+  target: string
+): readonly string[] | null => {
+  const relative = path.relative(base, target);
+
+  if (relative === "") {
+    return [];
+  }
+
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    return null;
+  }
+
+  return relative.split(path.sep).filter((segment) => segment !== "");
+};
+
+const MAX_DIR_SYMLINK_HOPS = 40;
+
+export type OpenBeneathResult =
+  | { readonly kind: "ok"; readonly dir: DirHandle }
+  | { readonly kind: "outside" }
+  | { readonly kind: "not-found" }
+  | { readonly kind: "not-directory" }
+  | { readonly kind: "error" };
+
+interface BeneathState {
+  readonly inputWorkspace: string;
+  readonly owned: DirHandle[];
+  readonly queue: string[];
+  readonly stack: DirHandle[];
+  readonly workspaceRealPath: string;
+  hops: number;
+}
+
+const splitSegments = (raw: string): string[] =>
+  raw.split(/[\\/]/u).filter((segment) => segment !== "");
+
+const initialSegmentsFor = (
+  workspaceRealPath: string,
+  inputWorkspace: string,
+  directory: string
+): string[] | null => {
+  if (!path.isAbsolute(directory)) {
+    return splitSegments(directory);
+  }
+
+  const relative =
+    relativeSegmentsOrSelf(workspaceRealPath, directory) ??
+    relativeSegmentsOrSelf(inputWorkspace, directory);
+
+  return relative === null ? null : [...relative];
+};
+
+const applyDirSymlink = (
+  state: BeneathState,
+  target: string
+): "ok" | "outside" | "error" => {
+  state.hops += 1;
+
+  if (state.hops > MAX_DIR_SYMLINK_HOPS) {
+    return "error";
+  }
+
+  if (path.isAbsolute(target)) {
+    const relative =
+      relativeSegmentsOrSelf(state.workspaceRealPath, target) ??
+      relativeSegmentsOrSelf(state.inputWorkspace, target);
+
+    if (relative === null) {
+      return "outside";
+    }
+
+    state.stack.length = 1;
+    state.queue.unshift(...relative);
+
+    return "ok";
+  }
+
+  state.queue.unshift(...splitSegments(target));
+
+  return "ok";
+};
+
+const mapOpenDirError = (code: string | null): OpenBeneathResult => {
+  if (code === "ENOTDIR") {
+    return { kind: "not-directory" };
+  }
+
+  return code === "ENOENT" ? { kind: "not-found" } : { kind: "error" };
+};
+
+const descendIntoSegment = async (
+  state: BeneathState,
+  top: DirHandle,
+  segment: string
+): Promise<OpenBeneathResult | "continue"> => {
+  try {
+    const child = await openChildDir(top, segment);
+
+    state.owned.push(child);
+    state.stack.push(child);
+
+    return "continue";
+  } catch (error) {
+    const code = error instanceof Error ? errnoOf(error) : null;
+
+    if (code !== "ELOOP") {
+      return mapOpenDirError(code);
+    }
+
+    const nested = await readChildLink(top, segment);
+    const applied = applyDirSymlink(state, nested);
+
+    return applied === "ok" ? "continue" : { kind: applied };
+  }
+};
+
+const stepBeneathSegment = async (
+  state: BeneathState,
+  segment: string
+): Promise<OpenBeneathResult | "continue"> => {
+  if (segment === ".") {
+    return "continue";
+  }
+
+  if (segment === "..") {
+    if (state.stack.length === 1) {
+      return { kind: "outside" };
+    }
+
+    state.stack.pop();
+
+    return "continue";
+  }
+
+  const top = state.stack.at(-1);
+
+  return top === undefined
+    ? { kind: "outside" }
+    : await descendIntoSegment(state, top, segment);
+};
+
+const drainBeneathQueue = async (
+  state: BeneathState
+): Promise<OpenBeneathResult> => {
+  while (state.queue.length > 0) {
+    const segment = state.queue.shift();
+
+    if (segment === undefined) {
+      break;
+    }
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- ワークスペースから順に記述子相対でたどる必要がある
+    const outcome = await stepBeneathSegment(state, segment);
+
+    if (outcome !== "continue") {
+      return outcome;
+    }
+  }
+
+  const target = state.stack.at(-1);
+
+  return target === undefined
+    ? { kind: "outside" }
+    : { dir: target, kind: "ok" };
+};
+
+const closeHandlesExcept = async (
+  handles: readonly DirHandle[],
+  keep: DirHandle | null
+): Promise<void> => {
+  await Promise.all(
+    handles.flatMap((handle) =>
+      handle === keep
+        ? []
+        : [
+            handle.close().catch(() => {
+              // close 時のエラーは無視する。
+            }),
+          ]
+    )
+  );
+};
+
+/**
+ * ワークスペースのディレクトリハンドルを開き、そこから記述子相対かつ O_NOFOLLOW で
+ * 対象ディレクトリまでたどってハンドルを返す（検証と利用の間にパス文字列を再解決しない）。
+ */
+export const openDirBeneath = async (
+  workspace: string,
+  directory: string
+): Promise<OpenBeneathResult> => {
+  let workspaceDir: DirHandle;
+
+  try {
+    workspaceDir = await openRootDir(workspace);
+  } catch (error) {
+    return mapOpenDirError(error instanceof Error ? errnoOf(error) : null);
+  }
+
+  const inputWorkspace = path.resolve(workspace);
+
+  const initial = initialSegmentsFor(
+    workspaceDir.realPath,
+    inputWorkspace,
+    directory
+  );
+
+  if (initial === null) {
+    await workspaceDir.close();
+
+    return { kind: "outside" };
+  }
+
+  const state: BeneathState = {
+    hops: 0,
+    inputWorkspace,
+    owned: [workspaceDir],
+    queue: initial,
+    stack: [workspaceDir],
+    workspaceRealPath: workspaceDir.realPath,
+  };
+
+  let keep: DirHandle | null = null;
+
+  try {
+    const result = await drainBeneathQueue(state);
+
+    if (result.kind === "ok") {
+      keep = result.dir;
+    }
+
+    return result;
+  } catch {
+    return { kind: "error" };
+  } finally {
+    await closeHandlesExcept(state.owned, keep);
+  }
 };

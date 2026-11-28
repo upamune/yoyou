@@ -23,6 +23,7 @@ import {
   lstatChild,
   openChildDir,
   openChildFileNoFollow,
+  openDirBeneath,
   openRootDir,
   readBoundedFile,
   readChildLink,
@@ -688,12 +689,61 @@ const looksLikeProjectRoot = (names: ReadonlySet<string>): boolean =>
 export interface CollectOptions {
   /** プロジェクトのルートらしいフォルダも送る（CLI の --yes）。 */
   readonly allowProjectRoot: boolean;
+  /**
+   * 指定すると、対象フォルダをこのワークスペースの中に限る（MCP の deploy 用）。
+   * ワークスペースのハンドルを開いたうえで記述子相対に対象ディレクトリまでたどり、
+   * そのハンドルからそのまま収集する（検証と収集の間でパス文字列を再解決しない）。
+   */
+  readonly workspace?: string;
 }
 
-const openTargetRoot = (
+const outsideWorkspaceError = (workspace: string) =>
+  new BundleError({
+    message: `directory はプロジェクト（${workspace}）の中のフォルダにしてください。外のファイルを公開したいときは、プロジェクトの中にコピーしてからデプロイします`,
+  });
+
+const openContainedRoot = (
+  workspace: string,
   directory: string
 ): Effect.Effect<DirHandle, BundleError> =>
-  Effect.tryPromise({
+  Effect.promise(async () => await openDirBeneath(workspace, directory)).pipe(
+    Effect.flatMap((result) => {
+      if (result.kind === "ok") {
+        return Effect.succeed(result.dir);
+      }
+
+      if (result.kind === "outside") {
+        return Effect.fail(outsideWorkspaceError(workspace));
+      }
+
+      if (result.kind === "not-directory") {
+        return Effect.fail(
+          new BundleError({
+            message: `フォルダを指定してください: ${directory}`,
+          })
+        );
+      }
+
+      return Effect.fail(
+        new BundleError({
+          message:
+            result.kind === "not-found"
+              ? `フォルダが見つかりません: ${directory}`
+              : `フォルダを読めません: ${directory}`,
+        })
+      );
+    })
+  );
+
+const openTargetRoot = (
+  directory: string,
+  workspace?: string
+): Effect.Effect<DirHandle, BundleError> => {
+  if (workspace !== undefined) {
+    return openContainedRoot(workspace, directory);
+  }
+
+  return Effect.tryPromise({
     catch: (error) => {
       const code = error instanceof Error ? errnoOf(error) : null;
 
@@ -712,6 +762,7 @@ const openTargetRoot = (
     },
     try: async () => await openRootDir(directory),
   });
+};
 
 const collectFromRootDir = (
   rootDir: DirHandle,
@@ -735,7 +786,10 @@ const collectFromRootDir = (
 
     const walk: Walk = {
       count: yield* Ref.make(0),
-      inputRoot: path.resolve(directory),
+      inputRoot:
+        options.workspace === undefined
+          ? path.resolve(directory)
+          : rootDir.realPath,
       rootDir,
       totalBytes: yield* Ref.make(0),
     };
@@ -760,7 +814,7 @@ export const collectDirectory = (
   options: CollectOptions
 ): Effect.Effect<Bundle, BundleError> =>
   Effect.acquireUseRelease(
-    openTargetRoot(directory),
+    openTargetRoot(directory, options.workspace),
     (rootDir) => collectFromRootDir(rootDir, directory, options),
     (rootDir) =>
       Effect.promise(async () => {

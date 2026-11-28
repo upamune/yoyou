@@ -8,9 +8,6 @@
  * 接続先とトークンはツールを呼ぶたびに読む（`yoyou login` をサーバーの起動後にしても効く）。
  * 設定が無くてもサーバーは起動し、ツールの結果で設定の仕方を伝える。
  */
-import { realpath } from "node:fs/promises";
-import path from "node:path";
-
 import { Effect, Layer, Logger, Schema } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 
@@ -355,41 +352,6 @@ export interface ToolDeps {
   readonly workspace: string;
 }
 
-/**
- * deploy の directory を作業ディレクトリの中に限る。
- * エージェントがプロンプトインジェクションで ~/.ssh などを公開させられないようにする。
- */
-const outsideWorkspace = (workspace: string) =>
-  new YoyouToolError({
-    message: `directory はプロジェクト（${workspace}）の中のフォルダにしてください。外のファイルを公開したいときは、プロジェクトの中にコピーしてからデプロイします`,
-  });
-
-/**
- * シンボリックリンクを解決した実体どうしで比べる（ws/keys -> ~/.ssh のようなリンクで外に出さない）。
- * 返すのは解決済みの実体のパスで、そのまま走査に使う。
- */
-const resolveDirectory = (workspace: string, directory: string) =>
-  Effect.gen(function* resolve() {
-    const real = (target: string) =>
-      Effect.tryPromise({
-        catch: () =>
-          new YoyouToolError({
-            message: `フォルダが見つかりません: ${directory}`,
-          }),
-        try: async () => await realpath(target),
-      });
-
-    const root = yield* real(workspace);
-    const target = yield* real(path.resolve(workspace, directory));
-    const relative = path.relative(root, target);
-
-    if (relative.startsWith("..") || path.isAbsolute(relative)) {
-      return yield* outsideWorkspace(workspace);
-    }
-
-    return target;
-  });
-
 const deployHandler =
   (deps: ToolDeps) =>
   (params: {
@@ -407,13 +369,15 @@ const deployHandler =
 
       const site = yield* checkSiteName(params.site);
 
+      // ワークスペース閉じ込めは collectDirectory 内でハンドルを保ったまま行う
+      // （パス文字列の事前検証と再解決の間のシンボリックリンク差し替えを防ぐ）。
       const bundle =
         params.directory === undefined
           ? yield* collectInline(params.files ?? {})
-          : yield* collectDirectory(
-              yield* resolveDirectory(deps.workspace, params.directory),
-              { allowProjectRoot: false }
-            );
+          : yield* collectDirectory(params.directory, {
+              allowProjectRoot: false,
+              workspace: deps.workspace,
+            });
 
       const client = yield* deps.client;
 
