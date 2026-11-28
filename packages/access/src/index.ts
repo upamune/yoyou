@@ -190,39 +190,72 @@ const defaultFetchJwks: FetchJwks = async (url) => await fetch(url);
 
 const RSA_ALGORITHM = { hash: "SHA-256", name: "RSASSA-PKCS1-v1_5" };
 
-const importKey = (jwk: typeof RsaJwk.Type) =>
-  Effect.tryPromise({
-    catch: () => invalid(`unusable key ${jwk.kid}`),
-    try: async () =>
-      await crypto.subtle.importKey(
-        "jwk",
-        { alg: "RS256", e: jwk.e, ext: true, kty: "RSA", n: jwk.n },
-        RSA_ALGORITHM,
-        false,
-        ["verify"]
-      ),
-  }).pipe(Effect.map((key) => [jwk.kid, key] as const));
-
+const decodeJwksJson = Schema.decodeUnknownOption(JwksJson);
 const decodeRsaJwk = Schema.decodeUnknownOption(RsaJwk);
 
-const importKeys = (keys: readonly unknown[]) =>
-  Effect.forEach(
-    keys.flatMap((key) => {
-      const jwk = decodeRsaJwk(key);
+const importRsaKey = async (
+  jwk: typeof RsaJwk.Type
+): Promise<readonly [string, CryptoKey] | null> => {
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      { alg: "RS256", e: jwk.e, ext: true, kty: "RSA", n: jwk.n },
+      RSA_ALGORITHM,
+      false,
+      ["verify"]
+    );
 
-      return jwk._tag === "Some" ? [jwk.value] : [];
-    }),
-    (jwk) => importKey(jwk).pipe(Effect.option)
-  ).pipe(
-    Effect.map(
-      (entries) =>
-        new Map(
-          entries.flatMap((entry) =>
-            entry._tag === "Some" ? [entry.value] : []
-          )
-        )
-    )
-  );
+    return [jwk.kid, key];
+  } catch {
+    return null;
+  }
+};
+
+const importJwksKeys = async (
+  rawKeys: readonly unknown[]
+): Promise<ReadonlyMap<string, CryptoKey>> => {
+  const jwks = rawKeys.flatMap((item) => {
+    const parsed = decodeRsaJwk(item);
+
+    return parsed._tag === "Some" ? [parsed.value] : [];
+  });
+
+  const imported = await Promise.all(jwks.map(importRsaKey));
+
+  return new Map(imported.filter((pair) => pair !== null));
+};
+
+const fetchJwksKeys = async (
+  fetchJwks: FetchJwks,
+  certsUrl: string
+): Promise<ReadonlyMap<string, CryptoKey> | null> => {
+  try {
+    const response = await fetchJwks(certsUrl);
+
+    if (!response.ok) {
+      console.warn(
+        "access JWKS refresh failed:",
+        `JWKS responded ${response.status}`
+      );
+
+      return null;
+    }
+
+    const decoded = Option.getOrNull(decodeJwksJson(await response.text()));
+
+    if (decoded === null) {
+      console.warn("access JWKS refresh failed:", "JWKS is malformed");
+
+      return null;
+    }
+
+    return await importJwksKeys(decoded.keys);
+  } catch {
+    console.warn("access JWKS refresh failed:", "JWKS fetch failed");
+
+    return null;
+  }
+};
 
 interface CachedKeys {
   readonly keys: ReadonlyMap<string, CryptoKey>;
@@ -230,12 +263,15 @@ interface CachedKeys {
   readonly fetchedAt: number | null;
   /** 最後に取りに行った時刻（失敗を含む）。 */
   readonly attemptedAt: number;
+  /** キャッシュ更新の世代番号（古い並行更新で新しい状態を上書きしない）。 */
+  readonly version: number;
 }
 
 const NO_KEYS: CachedKeys = {
   attemptedAt: Number.NEGATIVE_INFINITY,
   fetchedAt: null,
   keys: new Map(),
+  version: 0,
 };
 
 export interface KeyStore {
@@ -254,10 +290,25 @@ const wantsRefresh = (entry: CachedKeys, kid: string, at: number): boolean => {
   return !entry.keys.has(kid) && at - entry.fetchedAt >= JWKS_MIN_REFRESH_MS;
 };
 
+/** 期限内で既知の kid なら、進行中の未知 kid 再取得を待たずにそのまま返す。 */
+const freshKnownKey = (
+  entry: CachedKeys,
+  kid: string,
+  at: number
+): CryptoKey | null => {
+  if (entry.fetchedAt === null || at - entry.fetchedAt >= JWKS_TTL_MS) {
+    return null;
+  }
+
+  return entry.keys.get(kid) ?? null;
+};
+
 /**
  * チームの公開鍵（JWKS）を取ってキャッシュする。isolate 内で使い回す前提。
  * 取得に失敗しても手持ちの鍵は捨てず（鍵は重なりを持ってローテーションされる）、
  * 再試行は JWKS_RETRY_MS 空ける（JWKS が落ちている間に外向きの取得を連打しない）。
+ * 同じ certsUrl への並行する再取得は 1 本にまとめ（inFlight）、取得開始前に attemptedAt を
+ * 記録して、偽造 JWT の同時送信でスロットルを迂回させない。
  */
 export const makeKeyStore = (
   fetchJwks: FetchJwks = defaultFetchJwks,
@@ -265,56 +316,100 @@ export const makeKeyStore = (
 ): KeyStore => {
   const cache = new Map<string, CachedKeys>();
 
-  const fetchKeys = (certsUrl: string) =>
-    Effect.tryPromise({
-      catch: () => invalid("JWKS fetch failed"),
-      try: async () => {
-        const response = await fetchJwks(certsUrl);
+  const inFlight = new Map<
+    string,
+    { readonly promise: Promise<CachedKeys>; readonly version: number }
+  >();
 
-        if (!response.ok) {
-          throw new Error(`JWKS responded ${response.status}`);
+  const commit = (
+    certsUrl: string,
+    attemptVersion: number,
+    startedAt: number,
+    keys: ReadonlyMap<string, CryptoKey> | null
+  ): CachedKeys => {
+    const latest = cache.get(certsUrl) ?? NO_KEYS;
+
+    if (latest.version > attemptVersion) {
+      return latest;
+    }
+
+    const attemptedAt = Math.max(latest.attemptedAt, startedAt, now());
+
+    const next: CachedKeys =
+      keys === null
+        ? { ...latest, attemptedAt, version: attemptVersion }
+        : {
+            attemptedAt,
+            fetchedAt: startedAt,
+            keys,
+            version: attemptVersion,
+          };
+
+    cache.set(certsUrl, next);
+
+    return next;
+  };
+
+  const startRefresh = (
+    certsUrl: string,
+    cached: CachedKeys,
+    startedAt: number
+  ): Effect.Effect<CachedKeys> => {
+    const attemptVersion = cached.version + 1;
+
+    cache.set(certsUrl, {
+      ...cached,
+      attemptedAt: startedAt,
+      version: attemptVersion,
+    });
+
+    const promise = (async (): Promise<CachedKeys> => {
+      try {
+        const keys = await fetchJwksKeys(fetchJwks, certsUrl);
+
+        return commit(certsUrl, attemptVersion, startedAt, keys);
+      } finally {
+        if (inFlight.get(certsUrl)?.version === attemptVersion) {
+          inFlight.delete(certsUrl);
         }
+      }
+    })();
 
-        return await response.text();
-      },
-    }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(JwksJson)),
-      Effect.mapError(() => invalid("JWKS is unavailable or malformed")),
-      Effect.flatMap((document) => importKeys(document.keys))
-    );
+    inFlight.set(certsUrl, { promise, version: attemptVersion });
 
-  const refresh = (certsUrl: string, entry: CachedKeys, at: number) =>
-    fetchKeys(certsUrl).pipe(
-      Effect.map((keys): CachedKeys => ({
-        attemptedAt: at,
-        fetchedAt: at,
-        keys,
-      })),
-      Effect.catchTag("InvalidAccessToken", (failure) =>
-        Effect.sync((): CachedKeys => {
-          console.warn("access JWKS refresh failed:", failure.reason);
+    return Effect.promise(async () => await promise);
+  };
 
-          return { ...entry, attemptedAt: at };
-        })
-      ),
-      Effect.tap((next) =>
-        Effect.sync(() => {
-          cache.set(certsUrl, next);
-        })
-      )
-    );
+  const resolveEntry = (
+    certsUrl: string,
+    kid: string,
+    at: number
+  ): Effect.Effect<CachedKeys> => {
+    const cached = cache.get(certsUrl) ?? NO_KEYS;
+    const existing = inFlight.get(certsUrl);
+
+    if (existing !== undefined) {
+      return Effect.promise(async () => await existing.promise);
+    }
+
+    const due =
+      wantsRefresh(cached, kid, at) && at - cached.attemptedAt >= JWKS_RETRY_MS;
+
+    return due ? startRefresh(certsUrl, cached, at) : Effect.succeed(cached);
+  };
 
   return {
     getKey: (certsUrl, kid) =>
       Effect.gen(function* getKey() {
         const at = now();
         const cached = cache.get(certsUrl) ?? NO_KEYS;
+        const fresh = freshKnownKey(cached, kid, at);
 
-        const due =
-          wantsRefresh(cached, kid, at) &&
-          at - cached.attemptedAt >= JWKS_RETRY_MS;
+        if (fresh !== null) {
+          return fresh;
+        }
 
-        const entry = due ? yield* refresh(certsUrl, cached, at) : cached;
+        const entry = yield* resolveEntry(certsUrl, kid, at);
 
         return entry.keys.get(kid) ?? (yield* invalid(`unknown kid ${kid}`));
       }),

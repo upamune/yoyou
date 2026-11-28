@@ -1,4 +1,4 @@
-import { Effect, Exit } from "effect";
+import { Deferred, Effect, Exit } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -482,6 +482,27 @@ describe(verifyAccessToken, () => {
   );
 });
 
+const forgedJwt = (kid: string): string =>
+  `${encodeSegment({ alg: "RS256", kid })}.${encodeSegment(
+    accessClaims("attacker@example.test", NOW)
+  )}.sig`;
+
+interface DeferredResponse {
+  readonly resolve: (response: Response) => void;
+  readonly wait: () => Promise<Response>;
+}
+
+const deferredResponse = (): DeferredResponse => {
+  const gate = Deferred.makeUnsafe<Response>();
+
+  return {
+    resolve: (response: Response) => {
+      Deferred.doneUnsafe(gate, Exit.succeed(response));
+    },
+    wait: async () => await Effect.runPromise(Deferred.await(gate)),
+  };
+};
+
 describe("鍵のキャッシュ", () => {
   let first: TestSigner;
   let second: TestSigner;
@@ -577,6 +598,181 @@ describe("鍵のキャッシュ", () => {
     );
 
     await expect(verifierFor(jwks.keyStore)(first)).resolves.toBeFalsy();
+  });
+
+  it("コールドキャッシュへ並行して偽造 JWT が届いても JWKS 取得は 1 回にまとめる", async () => {
+    let calls = 0;
+    const gate = deferredResponse();
+
+    const keyStore = makeKeyStore(
+      async () => {
+        calls += 1;
+
+        return await gate.wait();
+      },
+      () => NOW * 1000
+    );
+
+    const pending = Promise.all(
+      Array.from(
+        { length: 10 },
+        async (_, index) =>
+          await Effect.runPromiseExit(
+            verifyAccessToken(
+              forgedJwt(`forged-${index}`),
+              testAccessConfig,
+              keyStore,
+              NOW
+            )
+          )
+      )
+    );
+
+    const callsInFlight = calls;
+
+    gate.resolve(Response.json({ keys: [first.jwk] }));
+
+    const results = await pending;
+
+    expect({
+      allFailed: results.every(Exit.isFailure),
+      callsAfter: calls,
+      callsInFlight,
+    }).toStrictEqual({
+      allFailed: true,
+      callsAfter: 1,
+      callsInFlight: 1,
+    });
+  });
+
+  it("30 秒経過後に未知の kid の偽造 JWT が並行しても JWKS 再取得は 1 回にまとめ、既知の鍵は待たずに検証できる", async () => {
+    let calls = 0;
+    let nowMs = NOW * 1000;
+    const secondGate = deferredResponse();
+
+    const keyStore = makeKeyStore(
+      async () => {
+        calls += 1;
+
+        if (calls === 1) {
+          return await Promise.resolve(Response.json({ keys: [first.jwk] }));
+        }
+
+        return await secondGate.wait();
+      },
+      () => nowMs
+    );
+
+    const verifies = verifierFor(keyStore);
+    const warmed = await verifies(first);
+
+    nowMs += 31_000;
+
+    const forgedBurst = Promise.all(
+      Array.from(
+        { length: 8 },
+        async (_, index) =>
+          await Effect.runPromiseExit(
+            verifyAccessToken(
+              forgedJwt(`unknown-${index}`),
+              testAccessConfig,
+              keyStore,
+              NOW
+            )
+          )
+      )
+    );
+
+    // 再取得が進行中でも、期限内の既知 kid（first）は待たずに検証を通過する。
+    const knownWhileRefreshing = await verifies(first);
+    const callsInFlight = calls;
+
+    secondGate.resolve(Response.json({ keys: [first.jwk, second.jwk] }));
+
+    const burstResults = await forgedBurst;
+    // 同じ再取得で取り込まれた新しい鍵（second）も追加取得なしで使える。
+    const rotated = await verifies(second);
+
+    expect({
+      allForgedFailed: burstResults.every(Exit.isFailure),
+      callsAfter: calls,
+      callsInFlight,
+      knownWhileRefreshing,
+      rotated,
+      warmed,
+    }).toStrictEqual({
+      allForgedFailed: true,
+      callsAfter: 2,
+      callsInFlight: 2,
+      knownWhileRefreshing: true,
+      rotated: true,
+      warmed: true,
+    });
+  });
+
+  it("コールドキャッシュでの JWKS 取得失敗が並行しても 1 回にまとめ、直後の再試行を 5 秒抑える", async () => {
+    let calls = 0;
+    let nowMs = NOW * 1000;
+    const gate = deferredResponse();
+
+    const keyStore = makeKeyStore(
+      async () => {
+        calls += 1;
+
+        return calls === 1
+          ? await gate.wait()
+          : await Promise.resolve(new Response("down", { status: 503 }));
+      },
+      () => nowMs
+    );
+
+    const [firstToken, secondToken] = await Promise.all([
+      first.sign(accessClaims("a@example.test", NOW)),
+      second.sign(accessClaims("a@example.test", NOW)),
+    ]);
+
+    const verifyToken = async (token: string) =>
+      Exit.isSuccess(
+        await Effect.runPromiseExit(
+          verifyAccessToken(token, testAccessConfig, keyStore, NOW)
+        )
+      );
+
+    const burst = Promise.all([
+      verifyToken(firstToken),
+      verifyToken(firstToken),
+      verifyToken(secondToken),
+    ]);
+
+    const callsInFlight = calls;
+
+    gate.resolve(new Response("down", { status: 503 }));
+
+    const burstResults = await burst;
+
+    // 5 秒未満は再試行しない。
+    nowMs += 4000;
+    const beforeRetry = await verifyToken(firstToken);
+    const callsBeforeRetry = calls;
+
+    nowMs += 1000;
+    const afterRetry = await verifyToken(firstToken);
+
+    expect({
+      afterRetry,
+      beforeRetry,
+      burstResults,
+      callsAfterRetry: calls,
+      callsBeforeRetry,
+      callsInFlight,
+    }).toStrictEqual({
+      afterRetry: false,
+      beforeRetry: false,
+      burstResults: [false, false, false],
+      callsAfterRetry: 2,
+      callsBeforeRetry: 1,
+      callsInFlight: 1,
+    });
   });
 });
 
