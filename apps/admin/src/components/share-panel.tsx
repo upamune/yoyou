@@ -6,6 +6,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { SubmitEvent, ReactNode } from "react";
 
+import {
+  useInvitationPending,
+  usePathRuleDeleting,
+  usePathRulePending,
+  useVisibilityPending,
+} from "../lib/acl-coordinator.ts";
 import { errorMessage } from "../lib/api/client.ts";
 import type {
   CreatedInviteLink,
@@ -103,78 +109,129 @@ const targetUrl = (site: SiteDetail, path: string | null) =>
 
 // --- 公開範囲 -----------------------------------------------------------------
 
+const visibilityNote = (input: {
+  readonly current: Visibility;
+  readonly deleting: boolean;
+  readonly inherited: boolean;
+  readonly siteVisibility: Visibility;
+}): string => {
+  if (input.deleting) {
+    return "このパス規則を外しています。取り消すにはトーストの「元に戻す」を押してください。";
+  }
+
+  const base = `${VISIBILITY_HINT[input.current]}が見られます。`;
+
+  return input.inherited
+    ? `${base}いまはサイト全体の設定（${VISIBILITY_LABEL[input.siteVisibility]}）を引き継いでいます。`
+    : base;
+};
+
+const SiteVisibilitySection = ({ site }: { readonly site: SiteDetail }) => {
+  const setVisibility = useSetVisibility();
+  const disabled = useVisibilityPending(site.name);
+
+  return (
+    <Section title="公開範囲">
+      <Segmented
+        className="w-full"
+        disabled={disabled}
+        label="公開範囲"
+        onChange={(visibility) => {
+          if (!disabled) {
+            setVisibility.mutate({
+              previous: site.visibility,
+              site: site.name,
+              visibility,
+            });
+          }
+        }}
+        options={VISIBILITY_SEGMENTS}
+        value={site.visibility}
+      />
+      <p className="text-fg-muted text-xs">
+        {visibilityNote({
+          current: site.visibility,
+          deleting: false,
+          inherited: false,
+          siteVisibility: site.visibility,
+        })}
+      </p>
+    </Section>
+  );
+};
+
+const PathVisibilitySection = ({
+  site,
+  path,
+}: {
+  readonly site: SiteDetail;
+  readonly path: string;
+}) => {
+  const putRule = usePutPathRule();
+  const deleteRule = useDeletePathRule();
+  const disabled = usePathRulePending(site.name, path);
+  const deleting = usePathRuleDeleting(site.name, path);
+  const rule = site.pathRules.find((item) => item.pathPrefix === path);
+
+  const current =
+    rule?.visibility ??
+    effectiveVisibility(site.visibility, site.pathRules, path);
+
+  const removeButton =
+    rule === undefined ? null : (
+      <Button
+        disabled={disabled}
+        onClick={() => deleteRule(site.name, path)}
+        size="sm"
+        variant="ghost"
+      >
+        規則を外す
+      </Button>
+    );
+
+  return (
+    <Section aside={removeButton} title="公開範囲">
+      <Segmented
+        className="w-full"
+        disabled={disabled}
+        label="公開範囲"
+        onChange={(visibility) => {
+          if (!disabled) {
+            putRule.mutate({
+              path,
+              previous: rule?.visibility ?? null,
+              site: site.name,
+              visibility,
+            });
+          }
+        }}
+        options={VISIBILITY_SEGMENTS}
+        value={current}
+      />
+      <p className="text-fg-muted text-xs">
+        {visibilityNote({
+          current,
+          deleting,
+          inherited: rule === undefined,
+          siteVisibility: site.visibility,
+        })}
+      </p>
+    </Section>
+  );
+};
+
 const VisibilitySection = ({
   site,
   path,
 }: {
   readonly site: SiteDetail;
   readonly path: string | null;
-}) => {
-  const setVisibility = useSetVisibility();
-  const putRule = usePutPathRule();
-  const deleteRule = useDeletePathRule();
-
-  const rule =
-    path === null
-      ? undefined
-      : site.pathRules.find((item) => item.pathPrefix === path);
-
-  const current =
-    path === null
-      ? site.visibility
-      : (rule?.visibility ??
-        effectiveVisibility(site.visibility, site.pathRules, path));
-
-  const change = (visibility: Visibility) => {
-    if (path === null) {
-      setVisibility.mutate({
-        previous: site.visibility,
-        site: site.name,
-        visibility,
-      });
-
-      return;
-    }
-
-    putRule.mutate({
-      path,
-      previous: rule?.visibility ?? null,
-      site: site.name,
-      visibility,
-    });
-  };
-
-  return (
-    <Section
-      aside={
-        rule === undefined || path === null ? null : (
-          <Button
-            onClick={() => deleteRule(site.name, path)}
-            size="sm"
-            variant="ghost"
-          >
-            規則を外す
-          </Button>
-        )
-      }
-      title="公開範囲"
-    >
-      <Segmented
-        className="w-full"
-        label="公開範囲"
-        onChange={change}
-        options={VISIBILITY_SEGMENTS}
-        value={current}
-      />
-      <p className="text-fg-muted text-xs">
-        {VISIBILITY_HINT[current]}が見られます。
-        {path !== null && rule === undefined
-          ? `いまはサイト全体の設定（${VISIBILITY_LABEL[site.visibility]}）を引き継いでいます。`
-          : null}
-      </p>
-    </Section>
+}) =>
+  path === null ? (
+    <SiteVisibilitySection site={site} />
+  ) : (
+    <PathVisibilitySection path={path} site={site} />
   );
-};
 
 // --- 招待（メール） ---------------------------------------------------------------
 
@@ -188,12 +245,14 @@ const InviteForm = ({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("viewer");
   const invite = usePutInvitation();
+  const trimmed = email.trim();
+  const targetPending = useInvitationPending(site.name, path, trimmed);
+  const busy = invite.isPending || (trimmed !== "" && targetPending);
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
-    const trimmed = email.trim();
 
-    if (trimmed === "") {
+    if (trimmed === "" || busy) {
       return;
     }
 
@@ -229,11 +288,7 @@ const InviteForm = ({
         options={ROLE_OPTIONS}
         value={role}
       />
-      <Button
-        disabled={email.trim() === "" || invite.isPending}
-        type="submit"
-        variant="primary"
-      >
+      <Button disabled={trimmed === "" || busy} type="submit" variant="primary">
         招待
       </Button>
     </form>
@@ -244,12 +299,14 @@ const PersonRow = ({
   email,
   role,
   note,
+  disabled = false,
   onRole,
   onRemove,
 }: {
   readonly email: string;
   readonly role: Role | "owner";
   readonly note?: string;
+  readonly disabled?: boolean;
   readonly onRole?: (role: Role) => void;
   readonly onRemove?: () => void;
 }) => (
@@ -270,6 +327,7 @@ const PersonRow = ({
     ) : (
       <Select
         className="h-7 w-24"
+        disabled={disabled}
         label={`${email} のロール`}
         onChange={onRole}
         options={ROLE_OPTIONS}
@@ -280,6 +338,7 @@ const PersonRow = ({
       <Tooltip content="招待を外す">
         <Button
           aria-label={`${email} の招待を外す`}
+          disabled={disabled}
           onClick={onRemove}
           size="icon"
           variant="ghost"
@@ -291,6 +350,46 @@ const PersonRow = ({
   </li>
 );
 
+const InvitePersonRow = ({
+  site,
+  invite,
+  note,
+}: {
+  readonly site: string;
+  readonly invite: Invitation;
+  readonly note?: string;
+}) => {
+  const put = usePutInvitation();
+  const remove = useDeleteInvitation();
+  const pending = useInvitationPending(site, invite.path, invite.email);
+
+  return (
+    <PersonRow
+      disabled={pending}
+      email={invite.email}
+      note={note}
+      onRemove={() =>
+        remove.mutate({
+          email: invite.email,
+          path: invite.path,
+          role: invite.role,
+          site,
+        })
+      }
+      onRole={(role) =>
+        put.mutate({
+          email: invite.email,
+          previous: invite.role,
+          role,
+          site,
+          ...maybe("path", invite.path),
+        })
+      }
+      role={invite.role}
+    />
+  );
+};
+
 const PeopleSection = ({
   site,
   path,
@@ -298,8 +397,6 @@ const PeopleSection = ({
   readonly site: SiteDetail;
   readonly path: string | null;
 }) => {
-  const put = usePutInvitation();
-  const remove = useDeleteInvitation();
   const invitations = site.invitations ?? [];
   const own = invitations.filter((invite) => invite.path === path);
 
@@ -308,32 +405,6 @@ const PeopleSection = ({
 
   const hasRule =
     path === null || site.pathRules.some((rule) => rule.pathPrefix === path);
-
-  const row = (invite: Invitation, note?: string) => (
-    <PersonRow
-      email={invite.email}
-      key={`${invite.path ?? ""}:${invite.email}`}
-      note={note}
-      onRemove={() =>
-        remove.mutate({
-          email: invite.email,
-          path: invite.path,
-          role: invite.role,
-          site: site.name,
-        })
-      }
-      onRole={(role) =>
-        put.mutate({
-          email: invite.email,
-          previous: invite.role,
-          role,
-          site: site.name,
-          ...maybe("path", invite.path),
-        })
-      }
-      role={invite.role}
-    />
-  );
 
   return (
     <Section title="招待">
@@ -348,8 +419,21 @@ const PeopleSection = ({
         {site.ownerEmail === null ? null : (
           <PersonRow email={site.ownerEmail} role="owner" />
         )}
-        {own.map((invite) => row(invite))}
-        {inherited.map((invite) => row(invite, "サイト全体の招待"))}
+        {own.map((invite) => (
+          <InvitePersonRow
+            invite={invite}
+            key={`${invite.path ?? ""}:${invite.email}`}
+            site={site.name}
+          />
+        ))}
+        {inherited.map((invite) => (
+          <InvitePersonRow
+            invite={invite}
+            key={`${invite.path ?? ""}:${invite.email}`}
+            note="サイト全体の招待"
+            site={site.name}
+          />
+        ))}
         {own.length === 0 && inherited.length === 0 ? (
           <li className="text-fg-subtle flex h-(--row-h) items-center gap-2 px-3 text-sm">
             <MailIcon className="size-3.5" />

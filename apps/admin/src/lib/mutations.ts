@@ -9,13 +9,13 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { Effect } from "effect";
 import { toast } from "sonner";
 
+import type { AclCoordinator, MutationTicket } from "./acl-coordinator.ts";
 import {
   aclCoordinator,
   invitationPendingKey,
   pathRulePendingKey,
   visibilityPendingKey,
 } from "./acl-coordinator.ts";
-import type { MutationTicket } from "./acl-coordinator.ts";
 import type {
   InvitationInput,
   InviteLinkInput,
@@ -35,6 +35,7 @@ import type {
   Visibility,
 } from "./api/schema.ts";
 import { deferCommit, UNDO_WINDOW_MS } from "./deferred.ts";
+import type { Timers } from "./deferred.ts";
 import { logout } from "./logout.ts";
 import { maybe } from "./optional.ts";
 import { keys } from "./queries.ts";
@@ -86,12 +87,11 @@ const settleSite = async (client: QueryClient, name: string) => {
   ]);
 };
 
-const undoToast = (message: string, onUndo: () => void) => {
+const undoToast = (message: string, onUndo: () => void): number | string =>
   toast.success(message, {
     action: { label: "元に戻す", onClick: onUndo },
     duration: UNDO_WINDOW_MS,
   });
-};
 
 const failToast = (error: Error) => {
   toast.error(errorMessage(error));
@@ -437,20 +437,58 @@ export const usePutPathRule = () => {
         async () =>
           await runApi(api.putPathRule(vars.site, vars.path, vars.visibility))
       ),
-    ...optimisticSite(
-      client,
-      (vars) => withRule(vars.path, vars.visibility),
-      (vars) => [pathRulePendingKey(vars.site, vars.path)]
-    ),
-    onSuccess: (_data, vars) => {
+    onError: (error: Error, _vars: PathRuleVars, context) => {
+      if (context?.ticket.isLatest() === true) {
+        context.restore();
+      }
+
+      failToast(error);
+    },
+    onMutate: (vars: PathRuleVars) => {
+      void client.cancelQueries({ queryKey: keys.sites });
+
+      // 同じパス規則に保留中の遅延削除があれば先に取り消し（送信中ならキューの後ろに並べる）、
+      // 後から遅延 DELETE が走って新しい PUT と招待を消さないようにする。
+      aclCoordinator.cancelPendingPathRuleDelete(vars.site, vars.path);
+
+      const existing =
+        client
+          .getQueryData<SiteDetail>(keys.site(vars.site))
+          ?.pathRules.find((item) => item.pathPrefix === vars.path)
+          ?.visibility ?? null;
+
+      const ticket = aclCoordinator.begin(vars.site, [
+        pathRulePendingKey(vars.site, vars.path),
+      ]);
+
+      return {
+        previousVisibility: vars.previous ?? existing,
+        restore: patchSite(
+          client,
+          vars.site,
+          withRule(vars.path, vars.visibility)
+        ),
+        ticket,
+      };
+    },
+    onSettled: async (...args) => {
+      const [_data, _error, vars, context] = args;
+      const drained = context?.ticket.finish() ?? true;
+
+      if (drained) {
+        await settleSite(client, vars.site);
+      }
+    },
+    onSuccess: (_data, vars, context) => {
       if (vars.undo === true) {
         return;
       }
 
+      const previous = context?.previousVisibility ?? vars.previous;
       const label = VISIBILITY_LABEL[vars.visibility];
 
       undoToast(`${vars.path} を「${label}」にしました`, () => {
-        if (vars.previous === null) {
+        if (previous === null) {
           // 作ったばかりの規則（まだ招待もリンクも無い）なので、同じサイトキューに載せてすぐ外す。
           runQueuedSiteMutation(client, {
             effect: api.deletePathRule(vars.site, vars.path),
@@ -467,7 +505,7 @@ export const usePutPathRule = () => {
           previous: vars.visibility,
           site: vars.site,
           undo: true,
-          visibility: vars.previous,
+          visibility: previous,
         });
       });
     },
@@ -476,31 +514,151 @@ export const usePutPathRule = () => {
   return mutation;
 };
 
+interface PathRuleDeleteDeps {
+  readonly coordinator: AclCoordinator;
+  readonly dismissToast: (id: number | string) => void;
+  readonly notifyUndo: (message: string, onUndo: () => void) => number | string;
+  readonly sendDelete: (
+    site: string,
+    path: string
+  ) => Effect.Effect<unknown, ApiFailure>;
+  readonly timers?: Timers;
+}
+
+/**
+ * パス規則の遅延削除を予約する。
+ *
+ * - サイト＋パス単位で保留中削除を登録し、UI の公開範囲操作を無効化する
+ * - 5 秒の猶予中に同じパスの PUT が来たら送信前に取り消し、招待を戻す
+ * - 送信がすでに始まったあとの PUT は同じサイトキューの後ろに並べて逆転を防ぐ
+ */
+export const schedulePathRuleDelete = (
+  client: QueryClient,
+  site: string,
+  path: string,
+  deps: PathRuleDeleteDeps
+): boolean => {
+  if (deps.coordinator.isDeletingPathRule(site, path)) {
+    return false;
+  }
+
+  const detail = client.getQueryData<SiteDetail>(keys.site(site));
+  const rule = detail?.pathRules.find((item) => item.pathPrefix === path);
+
+  if (detail === undefined || rule === undefined) {
+    return false;
+  }
+
+  const key = keys.site(site);
+
+  const removedInvitations = (detail.invitations ?? []).filter(
+    (invite) => invite.path === path
+  );
+
+  const apply = withoutRule(path);
+  const restore = withRestoredRule(rule, removedInvitations);
+
+  const update = (change: SiteUpdate) => {
+    client.setQueryData<SiteDetail>(key, (data) =>
+      data === undefined ? data : change(data)
+    );
+  };
+
+  const patch: PendingPatch = {
+    hash: hashKey(key),
+    reapply: () => {
+      update(apply);
+    },
+  };
+
+  const revert = () => {
+    pendingPatches.delete(patch);
+    update(restore);
+  };
+
+  pendingPatches.add(patch);
+  update(apply);
+
+  let unregister: (() => void) | null = null;
+
+  const commit = async (): Promise<void> => {
+    const ticket = deps.coordinator.begin(site, [
+      pathRulePendingKey(site, path),
+    ]);
+
+    const task = deps.sendDelete(site, path).pipe(
+      Effect.tapError((failure) =>
+        Effect.sync(() => {
+          if (ticket.isLatest()) {
+            revert();
+          }
+
+          failToast(failure);
+        })
+      ),
+      Effect.ignore
+    );
+
+    try {
+      await deps.coordinator.enqueue(site, async () => await runApi(task));
+    } finally {
+      pendingPatches.delete(patch);
+      unregister?.();
+
+      if (ticket.finish()) {
+        await settleSite(client, site);
+        await client.invalidateQueries({ queryKey: keys.links(site) });
+      }
+    }
+  };
+
+  const pending = deferCommit(
+    () => {
+      void commit();
+    },
+    UNDO_WINDOW_MS,
+    deps.timers
+  );
+
+  let toastId: number | string | null = null;
+
+  const cancel = (): boolean => {
+    pendingPatches.delete(patch);
+
+    if (!pending.cancel()) {
+      return false;
+    }
+
+    if (toastId !== null) {
+      deps.dismissToast(toastId);
+    }
+
+    unregister?.();
+    revert();
+
+    return true;
+  };
+
+  unregister = deps.coordinator.registerPathRuleDelete(site, path, { cancel });
+  toastId = deps.notifyUndo(`パス規則 ${path} を外しました`, () => {
+    cancel();
+  });
+
+  return true;
+};
+
 /** パス規則を外す（そのパスの招待も消え、招待リンクは使えなくなるので、5 秒遅らせて送る）。 */
 export const useDeletePathRule = () => {
   const client = useQueryClient();
 
   return (site: string, path: string) => {
-    const detail = client.getQueryData<SiteDetail>(keys.site(site));
-    const rule = detail?.pathRules.find((item) => item.pathPrefix === path);
-
-    if (detail === undefined || rule === undefined) {
-      return;
-    }
-
-    deferPatch<SiteDetail>(client, {
-      apply: withoutRule(path),
-      key: keys.site(site),
-      message: `パス規則 ${path} を外しました`,
-      revert: withRestoredRule(
-        rule,
-        (detail.invitations ?? []).filter((invite) => invite.path === path)
-      ),
-      send: api.deletePathRule(site, path),
-      settle: () => {
-        void settleSite(client, site);
-        void client.invalidateQueries({ queryKey: keys.links(site) });
+    schedulePathRuleDelete(client, site, path, {
+      coordinator: aclCoordinator,
+      dismissToast: (id) => {
+        toast.dismiss(id);
       },
+      notifyUndo: undoToast,
+      sendDelete: api.deletePathRule,
     });
   };
 };

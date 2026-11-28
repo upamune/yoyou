@@ -14,15 +14,27 @@ export interface MutationTicket {
   readonly finish: () => boolean;
 }
 
+export interface PendingPathRuleDelete {
+  /** 送信前（猶予中）なら送信を取りやめて true。すでに送信中なら false（キャッシュの適用だけ外す）。 */
+  readonly cancel: () => boolean;
+}
+
 export interface AclCoordinator {
   readonly begin: (site: string, keys: readonly string[]) => MutationTicket;
+  readonly cancelPendingPathRuleDelete: (site: string, path: string) => boolean;
   readonly enqueue: <T>(site: string, run: () => Promise<T>) => Promise<T>;
   readonly isAnyPending: (keys: readonly string[]) => boolean;
+  readonly isDeletingPathRule: (site: string, path: string) => boolean;
   readonly isPending: (key: string) => boolean;
+  readonly registerPathRuleDelete: (
+    site: string,
+    path: string,
+    entry: PendingPathRuleDelete
+  ) => () => void;
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-export const sitePendingKey = (site: string): string => `site:${site}`;
+const sitePendingKey = (site: string): string => `site:${site}`;
 
 export const visibilityPendingKey = (site: string): string =>
   `visibility:${site}`;
@@ -58,6 +70,7 @@ export const makeAclCoordinator = (): AclCoordinator => {
   const tails = new Map<string, Promise<void>>();
   const counts = new Map<string, number>();
   const latestSeq = new Map<string, number>();
+  const pendingDeletes = new Map<string, PendingPathRuleDelete>();
   const listeners = new Set<() => void>();
 
   const notify = (): void => {
@@ -140,13 +153,56 @@ export const makeAclCoordinator = (): AclCoordinator => {
     return await current;
   };
 
-  const isPending = (key: string): boolean => (counts.get(key) ?? 0) > 0;
+  const registerPathRuleDelete = (
+    site: string,
+    path: string,
+    entry: PendingPathRuleDelete
+  ): (() => void) => {
+    const key = pathRulePendingKey(site, path);
+
+    pendingDeletes.set(key, entry);
+    notify();
+
+    return () => {
+      if (pendingDeletes.get(key) === entry) {
+        pendingDeletes.delete(key);
+        notify();
+      }
+    };
+  };
+
+  const cancelPendingPathRuleDelete = (site: string, path: string): boolean => {
+    const key = pathRulePendingKey(site, path);
+    const entry = pendingDeletes.get(key);
+
+    if (entry === undefined) {
+      return false;
+    }
+
+    const cancelled = entry.cancel();
+
+    if (cancelled && pendingDeletes.get(key) === entry) {
+      pendingDeletes.delete(key);
+      notify();
+    }
+
+    return cancelled;
+  };
+
+  const isDeletingPathRule = (site: string, path: string): boolean =>
+    pendingDeletes.has(pathRulePendingKey(site, path));
+
+  const isPending = (key: string): boolean =>
+    (counts.get(key) ?? 0) > 0 || pendingDeletes.has(key);
 
   return {
     begin,
+    cancelPendingPathRuleDelete,
     enqueue,
     isAnyPending: (keys) => keys.some(isPending),
+    isDeletingPathRule,
     isPending,
+    registerPathRuleDelete,
     subscribe: (listener) => {
       listeners.add(listener);
 
@@ -171,6 +227,13 @@ export const useVisibilityPending = (site: string): boolean =>
 
 export const usePathRulePending = (site: string, path: string): boolean =>
   useAnyPending([pathRulePendingKey(site, path)]);
+
+export const usePathRuleDeleting = (site: string, path: string): boolean =>
+  useSyncExternalStore(
+    aclCoordinator.subscribe,
+    () => aclCoordinator.isDeletingPathRule(site, path),
+    () => aclCoordinator.isDeletingPathRule(site, path)
+  );
 
 export const useInvitationPending = (
   site: string,

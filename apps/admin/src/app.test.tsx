@@ -250,4 +250,23 @@ describe("ACL 変更中の操作無効化", () => {
       visTicket.finish();
     }
   });
+
+  it("共有パネルはパス規則の遅延削除が保留中の間、公開範囲セレクタを無効化して案内を出す", () => {
+    const unregister = aclCoordinator.registerPathRuleDelete(
+      SITE.name,
+      "/docs/",
+      { cancel: () => true }
+    );
+
+    try {
+      const html = render("/docs/");
+
+      expect(html).toContain("このパス規則を外しています");
+      expect(html).toMatch(
+        /aria-label="公開範囲"[^>]*data-disabled=""|data-disabled=""[^>]*aria-label="公開範囲"/u
+      );
+    } finally {
+      unregister();
+    }
+  });
 });
