@@ -15,6 +15,7 @@ import { Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createHandler } from "./handler.ts";
+import { objectKey } from "./path.ts";
 import { countingD1 } from "./testing/counting.ts";
 import { startLocalPlatform } from "./testing/platform.ts";
 import type { LocalPlatform } from "./testing/platform.ts";
@@ -118,8 +119,8 @@ describe("yoyou-delivery の共有（パス単位の招待・招待リンク）"
          VALUES ('lunch', 'private', ?, 1, ?, ?)`
       ).bind(OWNER, AT, AT),
       DB.prepare(
-        "INSERT INTO revisions (site, number, status, created_at) VALUES ('lunch', 1, 'ready', ?)"
-      ).bind(AT),
+        "INSERT INTO revisions (site, number, status, created_at, incarnation) VALUES ('lunch', 1, 'ready', ?, ?)"
+      ).bind(AT, AT),
       ...Object.entries({
         "/admin": "private",
         "/docs/": "invited",
@@ -140,7 +141,7 @@ describe("yoyou-delivery の共有（パス単位の招待・招待リンク）"
         "admin/index.html",
       ].map(
         async (path) =>
-          await SITES.put(`sites/lunch/revisions/1/${path}`, path, {
+          await SITES.put(objectKey("lunch", AT, 1, `/${path}`), path, {
             httpMetadata: { contentType: "text/html; charset=utf-8" },
           })
       )

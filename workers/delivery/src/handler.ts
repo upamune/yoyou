@@ -53,6 +53,7 @@ import {
 import {
   decodePathPrefix,
   joinPath,
+  legacyObjectKey,
   LOGIN_PATH,
   objectKey,
   parseRoute,
@@ -264,6 +265,8 @@ interface ObjectTarget {
   readonly visibility: Visibility;
   /** サイトの代（キャッシュのキーに入れる）。 */
   readonly incarnation: string;
+  /** R2 キーに使うリビジョンの代（移行前のリビジョンは null で旧キーを読む）。 */
+  readonly storageIncarnation: string | null;
 }
 
 const contentHeaders = (ctx: RequestContext, target: ObjectTarget): Headers => {
@@ -360,6 +363,16 @@ const respondAndStore = (
   return new Response(forViewer, { headers });
 };
 
+const storageKey = (site: string, target: ObjectTarget): string =>
+  target.storageIncarnation === null
+    ? legacyObjectKey(site, target.revision, target.filePath)
+    : objectKey(
+        site,
+        target.storageIncarnation,
+        target.revision,
+        target.filePath
+      );
+
 const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
   Effect.gen(function* serve() {
     const entry = cacheFor(ctx, target);
@@ -373,12 +386,14 @@ const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
       ctx.request.headers.get("If-None-Match")
     );
 
+    const key = storageKey(ctx.site, target);
+
     // If-None-Match が当たれば R2 は本体の無い R2Object を返す（本体を読まずに 304）。
     const object = yield* storage(
       "object.get",
       async () =>
         await ctx.env.SITES.get(
-          objectKey(ctx.site, target.revision, target.filePath),
+          key,
           ifNoneMatch === null
             ? undefined
             : { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) }
@@ -410,6 +425,31 @@ const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
     return new Response(object.body, { headers });
   });
 
+/** 返すリビジョンの番号と R2 キー用の代（移行前は null）。一致しない代なら null。 */
+const targetRevisionInfo = (
+  record: SiteRecord,
+  preview: number | null
+): {
+  readonly revision: number;
+  readonly storageIncarnation: string | null;
+} | null => {
+  const revision = targetRevision(record, preview);
+
+  if (revision === null) {
+    return null;
+  }
+
+  const storageIncarnation =
+    preview === null
+      ? record.currentRevisionIncarnation
+      : record.previewRevisionIncarnation;
+
+  return storageIncarnation !== null &&
+    storageIncarnation !== record.incarnation
+    ? null
+    : { revision, storageIncarnation };
+};
+
 const serveContent = (ctx: RequestContext, route: ContentRoute) =>
   Effect.gen(function* content() {
     const preview = route.kind === "preview" ? route.revision : null;
@@ -420,9 +460,9 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
       previewRevision: preview,
     });
 
-    const revision = record === null ? null : targetRevision(record, preview);
+    const target = record === null ? null : targetRevisionInfo(record, preview);
 
-    if (record === null || revision === null) {
+    if (record === null || target === null) {
       return notFound(ctx.authOrigin !== null, ctx.url);
     }
 
@@ -444,7 +484,8 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
     return yield* serveObject(ctx, {
       filePath,
       incarnation: record.incarnation,
-      revision,
+      revision: target.revision,
+      storageIncarnation: target.storageIncarnation,
       visibility: effective,
     });
   });

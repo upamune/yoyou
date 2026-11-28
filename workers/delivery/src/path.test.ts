@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   decodePathname,
   decodePathPrefix,
+  legacyObjectKey,
   objectKey,
   parseRoute,
   resolveFilePath,
@@ -130,8 +131,14 @@ describe(resolveFilePath, () => {
 });
 
 describe(objectKey, () => {
-  it("R2 のキーにする", () => {
-    expect(objectKey("demo", 3, "/assets/app.js")).toBe(
+  it("サイトの代（incarnation）を含む R2 のキーにする", () => {
+    expect(
+      objectKey("demo", "2026-11-15T05:00:00.000Z", 3, "/assets/app.js")
+    ).toBe("sites/demo/2026-11-15T05%3A00%3A00.000Z/revisions/3/assets/app.js");
+  });
+
+  it("移行前の旧キーを組み立てられる", () => {
+    expect(legacyObjectKey("demo", 3, "/assets/app.js")).toBe(
       "sites/demo/revisions/3/assets/app.js"
     );
   });

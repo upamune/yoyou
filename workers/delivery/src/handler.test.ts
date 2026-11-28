@@ -34,6 +34,7 @@ import {
 import { createHandler } from "./handler.ts";
 import type { DeliveryHandler, Env } from "./handler.ts";
 import { LOGIN_STATE_COOKIE } from "./login.ts";
+import { objectKey } from "./path.ts";
 import {
   collectingExecutionContext,
   countingD1,
@@ -120,8 +121,8 @@ describe("yoyou-delivery", () => {
       ).bind(site.name, site.visibility, OWNER, site.current ?? null, AT, AT),
       ...revisions.map(([number, revision]) =>
         DB.prepare(
-          "INSERT INTO revisions (site, number, status, created_at) VALUES (?, ?, ?, ?)"
-        ).bind(site.name, Number(number), revision.status, AT)
+          "INSERT INTO revisions (site, number, status, created_at, incarnation) VALUES (?, ?, ?, ?, ?)"
+        ).bind(site.name, Number(number), revision.status, AT, AT)
       ),
       ...Object.entries(site.rules ?? {}).map(([path, visibility]) =>
         DB.prepare(
@@ -140,7 +141,7 @@ describe("yoyou-delivery", () => {
         Object.entries(revision.files).map(
           async ([path, body]) =>
             await SITES.put(
-              `sites/${site.name}/revisions/${number}/${path}`,
+              objectKey(site.name, AT, Number(number), `/${path}`),
               body,
               { httpMetadata: { contentType: "text/html; charset=utf-8" } }
             )
@@ -1413,7 +1414,7 @@ describe("yoyou-delivery", () => {
 
       await expect(textOf("/", edge)).resolves.toBe("v2");
       await edge.settle();
-      await platform.env.SITES.delete("sites/lunch/revisions/2/index.html");
+      await platform.env.SITES.delete(objectKey("lunch", AT, 2, "/index.html"));
       const { d1, env } = counted();
 
       const second = await get("/", { ...edge, env });
@@ -1489,18 +1490,102 @@ describe("yoyou-delivery", () => {
       await expect(textOf("/", edge)).resolves.toBe("v2");
       await edge.settle();
       await platform.wipe();
+      const nextIncarnation = "2030-01-01T00:00:00.000Z";
+
       await platform.env.DB.batch([
         platform.env.DB.prepare(
           `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
            VALUES ('lunch', 'public', ?, 2, ?, ?)`
-        ).bind(OWNER, "2030-01-01T00:00:00.000Z", AT),
+        ).bind(OWNER, nextIncarnation, AT),
         platform.env.DB.prepare(
-          "INSERT INTO revisions (site, number, status, created_at) VALUES ('lunch', 2, 'ready', ?)"
-        ).bind(AT),
+          "INSERT INTO revisions (site, number, status, created_at, incarnation) VALUES ('lunch', 2, 'ready', ?, ?)"
+        ).bind(AT, nextIncarnation),
       ]);
-      await platform.env.SITES.put("sites/lunch/revisions/2/index.html", "new");
+      await platform.env.SITES.put(
+        objectKey("lunch", nextIncarnation, 2, "/index.html"),
+        "new"
+      );
 
       await expect(textOf("/", edge)).resolves.toBe("new");
+    });
+
+    it("旧代の認可後にサイトが削除・private で再作成されても、新代の R2 オブジェクトを読めない", async () => {
+      await seedLunch("public");
+
+      const nextIncarnation = "2030-01-01T00:00:00.000Z";
+      const realSites = platform.env.SITES;
+
+      const racingSites: R2Bucket = {
+        ...realSites,
+        createMultipartUpload: async (key, options) =>
+          await realSites.createMultipartUpload(key, options),
+        delete: async (keys) => {
+          await realSites.delete(keys);
+        },
+        get: async (key: string, options?: R2GetOptions) => {
+          // 認可（D1 loadSite）通過後・R2 読み取り直前に旧代が削除され、
+          // 同じリビジョン番号 2 の private な新代が作られた競合を再現する。
+          await platform.wipe();
+          await platform.env.DB.batch([
+            platform.env.DB.prepare(
+              `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
+               VALUES ('lunch', 'private', ?, 2, ?, ?)`
+            ).bind(OWNER, nextIncarnation, nextIncarnation),
+            platform.env.DB.prepare(
+              "INSERT INTO revisions (site, number, status, created_at, incarnation) VALUES ('lunch', 2, 'ready', ?, ?)"
+            ).bind(nextIncarnation, nextIncarnation),
+          ]);
+          await realSites.put(
+            objectKey("lunch", nextIncarnation, 2, "/index.html"),
+            "TOP-SECRET-NEW-TENANT"
+          );
+
+          return await realSites.get(key, options);
+        },
+        head: async (key) => await realSites.head(key),
+        list: async (options) => await realSites.list(options),
+        put: async (key, value, options) =>
+          await realSites.put(key, value, options),
+        resumeMultipartUpload: (key, uploadId) =>
+          realSites.resumeMultipartUpload(key, uploadId),
+      };
+
+      const res = await get("/", {
+        env: { ...platform.env, SITES: racingSites },
+      });
+
+      expect(res.status).toBe(404);
+      await expect(res.text()).resolves.not.toContain("TOP-SECRET-NEW-TENANT");
+    });
+
+    it("移行前（revisions.incarnation が NULL）のリビジョンは旧キーで配信でき、新代とは交差しない", async () => {
+      await platform.env.DB.batch([
+        platform.env.DB.prepare(
+          `INSERT INTO sites (name, visibility, owner_email, current_revision, created_at, updated_at)
+           VALUES ('lunch', 'public', ?, 1, ?, ?)`
+        ).bind(OWNER, AT, AT),
+        platform.env.DB.prepare(
+          "INSERT INTO revisions (site, number, status, created_at) VALUES ('lunch', 1, 'ready', ?)"
+        ).bind(AT),
+      ]);
+      await platform.env.SITES.put(
+        "sites/lunch/revisions/1/index.html",
+        "legacy-v1"
+      );
+
+      await expect(bodyOf("/")).resolves.toMatchObject({
+        body: "legacy-v1",
+        status: 200,
+      });
+
+      // 新代は incarnation 付きキーにしか書かないため、別代の R2 オブジェクトは読めない。
+      await platform.env.SITES.delete("sites/lunch/revisions/1/index.html");
+      await platform.env.SITES.put(
+        objectKey("lunch", "2030-01-01T00:00:00.000Z", 1, "/index.html"),
+        "new-private"
+      );
+
+      await expect(statusOf("/")).resolves.toBe(404);
     });
 
     it("public 以外とプレビューはキャッシュに置かない", async () => {

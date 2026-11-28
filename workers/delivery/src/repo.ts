@@ -40,9 +40,13 @@ export interface SiteRecord {
    * やり直しになるので、エッジキャッシュのキーに入れて前のサイトの中身と混ぜない。
    */
   readonly incarnation: string;
+  /** 現行リビジョンに記録されたサイトの代（移行前の行は null）。 */
+  readonly currentRevisionIncarnation: string | null;
   readonly pathRules: readonly PathRule[];
   /** プレビュー要求時のみ: そのリビジョンが ready か。 */
   readonly previewReady: boolean;
+  /** プレビュー要求時のみ: そのリビジョンに記録されたサイトの代（移行前の行は null）。 */
+  readonly previewRevisionIncarnation: string | null;
   /** 候補のメールアドレスを渡したときだけ。検証したメールアドレスと一致したときだけ使う。 */
   readonly invitation: PrefetchedInvitation | null;
 }
@@ -53,9 +57,16 @@ const VisibilitySchema = Schema.Literals(["public", "invited", "private"]);
 const SiteRows = Schema.Array(
   Schema.Struct({
     currentRevision: Schema.NullOr(Schema.Int),
+    currentRevisionIncarnation: Schema.NullOr(Schema.String),
     incarnation: Schema.String,
     ownerEmail: Schema.NullOr(Schema.String),
     visibility: VisibilitySchema,
+  })
+);
+
+const PreviewRows = Schema.Array(
+  Schema.Struct({
+    revisionIncarnation: Schema.NullOr(Schema.String),
   })
 );
 
@@ -125,7 +136,7 @@ const siteStatements = (
   preview: optionalStatement(options.previewRevision, (revision) =>
     db
       .prepare(
-        `SELECT 1 AS ready FROM revisions
+        `SELECT incarnation AS revisionIncarnation FROM revisions
           WHERE site = ? AND number = ? AND status = 'ready'`
       )
       .bind(site, revision)
@@ -138,9 +149,13 @@ const siteStatements = (
     .bind(site),
   site: db
     .prepare(
-      `SELECT visibility, owner_email AS ownerEmail,
-              current_revision AS currentRevision, created_at AS incarnation
-         FROM sites WHERE name = ? AND deleting_at IS NULL`
+      `SELECT s.visibility, s.owner_email AS ownerEmail,
+              s.current_revision AS currentRevision, s.created_at AS incarnation,
+              r.incarnation AS currentRevisionIncarnation
+         FROM sites AS s
+         LEFT JOIN revisions AS r
+           ON r.site = s.name AND r.number = s.current_revision
+        WHERE s.name = ? AND s.deleting_at IS NULL`
     )
     .bind(site),
 });
@@ -177,7 +192,7 @@ const runSiteBatch = async (
 
   return {
     invitations: invitationResults(rest.slice(statements.preview.length)),
-    previewReady: previews.some((result) => rowsOf(result).length > 0),
+    previews: previews.flatMap(rowsOf),
     rules: rowsOf(rulesResult),
     sites: rowsOf(siteResult),
   };
@@ -218,25 +233,31 @@ export const loadSite = (
           result.invitations === null
             ? Effect.succeed(null)
             : decodeInvitations(result.invitations, "site.load"),
+        previews: decodeRows(PreviewRows, "site.load")(result.previews),
         rules: decodeRows(PathRuleRows, "site.load")(result.rules),
         sites: decodeRows(SiteRows, "site.load")(result.sites),
       }).pipe(
-        Effect.map(({ invitations, rules, sites }): SiteRecord | null => {
-          const [row] = sites;
-          const email = options.candidateEmail;
+        Effect.map(
+          ({ invitations, previews, rules, sites }): SiteRecord | null => {
+            const [row] = sites;
+            const [preview] = previews;
+            const email = options.candidateEmail;
 
-          return row === undefined
-            ? null
-            : {
-                ...row,
-                invitation:
-                  email === null || invitations === null
-                    ? null
-                    : { email, ...invitations },
-                pathRules: rules,
-                previewReady: result.previewReady,
-              };
-        })
+            return row === undefined
+              ? null
+              : {
+                  ...row,
+                  invitation:
+                    email === null || invitations === null
+                      ? null
+                      : { email, ...invitations },
+                  pathRules: rules,
+                  previewReady: preview !== undefined,
+                  previewRevisionIncarnation:
+                    preview?.revisionIncarnation ?? null,
+                };
+          }
+        )
       )
     )
   );

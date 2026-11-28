@@ -158,8 +158,17 @@ export const parseRoute = (pathname: string): Route | null => {
 export const resolveFilePath = (path: string): string =>
   path.endsWith("/") ? `${path}index.html` : path;
 
-/** サイト・リビジョン・ファイルパス（"/" 始まり）から R2 のキーを作る。 */
+/** サイト・サイトの代（incarnation）・リビジョン・ファイルパス（"/" 始まり）から R2 のキーを作る。 */
 export const objectKey = (
+  site: string,
+  incarnation: string,
+  revision: number,
+  filePath: string
+): string =>
+  `sites/${site}/${encodeURIComponent(incarnation)}/revisions/${revision}${filePath}`;
+
+/** 移行前（revisions.incarnation が NULL）のリビジョンにだけ使う旧 R2 キー。 */
+export const legacyObjectKey = (
   site: string,
   revision: number,
   filePath: string
