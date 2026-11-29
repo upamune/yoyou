@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/png/logo-dark.png" alt="yoyou" width="120">
+  <img src="apps/landing/public/face-smug.png" alt="yoyou" width="120">
 </p>
 
 English | [日本語](README.ja.md)
