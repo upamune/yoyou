@@ -6,7 +6,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import type { ColumnDef, RowData, SortingState } from "@tanstack/react-table";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactElement } from "react";
 
 import { cn } from "../lib/cn.ts";
@@ -47,11 +47,19 @@ export const DataTable = <Row,>({
   readonly initialSorting?: SortingState;
 }) => {
   const [sorting, setSorting] = useState<SortingState>(initialSorting);
+  // TanStack Table は data / columns の同一性で行モデルを作り直す。描画のたびに新しい配列を渡すと、
+  // 作り直しのたびに自身の状態を更新して再描画し、また新しい配列で作り直す…と止まらなくなるので、
+  // 受け取った配列が変わったときだけ写す（読み取り専用の配列を TanStack Table の可変の型に合わせるための写し）。
+  const rows = useMemo(() => [...data], [data]);
+  const columnDefs = useMemo(() => [...columns], [columns]);
 
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table の標準の使い方（React Compiler とは噛み合わないが、このコンポーネントは最適化しない）
   const table = useReactTable({
-    columns: [...columns],
-    data: [...data],
+    // ページ送りも行の展開も使わない。既定（行モデルが変わるたびにページ番号を戻す）のままだと、
+    // 行モデルの作り直しのたびにマイクロタスクで状態を更新して再描画する（上の無限再描画の引き金）。
+    autoResetAll: false,
+    columns: columnDefs,
+    data: rows,
     getCoreRowModel: getCoreRowModel(),
     getRowId: rowId,
     getSortedRowModel: getSortedRowModel(),

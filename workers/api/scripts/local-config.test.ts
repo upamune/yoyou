@@ -4,6 +4,8 @@ import { Effect, Exit, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
+  ADMIN_WORKER_PATHS,
+  AdminWranglerConfigSchema,
   buildAdminConfig,
   buildLocalConfigs,
   WranglerConfigSchema,
@@ -143,7 +145,7 @@ describe(parseSetupEnv, () => {
       Exit.fail(
         new SetupError({
           message:
-            "ADMIN_ACCESS_AUD が ACCESS_AUD と重なっている（管理セッションには、サイトのログイン用とは別の Access アプリを使う。docs/SETUP.md の手順 8）",
+            "ADMIN_ACCESS_AUD が ACCESS_AUD と重なっている（ACCESS_AUD には管理ホストの Access アプリの AUD を入れない。docs/SETUP.md の手順 4・8）",
         })
       )
     );
@@ -237,7 +239,10 @@ describe(buildLocalConfigs, () => {
 
     const admin = buildAdminConfig(
       {
-        assets: { directory: "./dist" },
+        assets: {
+          directory: "./dist",
+          run_worker_first: ["/api/*", "/auth/*"],
+        },
         name: "yoyou-admin",
         services: [{ binding: "API", service: "yoyou-api" }],
         workers_dev: true,
@@ -246,12 +251,65 @@ describe(buildLocalConfigs, () => {
     );
 
     expect(admin).toStrictEqual({
-      assets: { directory: "./dist" },
+      assets: {
+        directory: "./dist",
+        run_worker_first: ["/api/*", "/auth/*"],
+      },
       name: "yoyou-admin",
       routes: [{ pattern: "admin.example.test/*", zone_name: "example.test" }],
       services: [{ binding: "API", service: "yoyou-api" }],
       workers_dev: false,
     });
+  });
+
+  it("管理 Web UI の Worker は、/auth/* が欠けた古いテンプレートからでも /api/* と /auth/* を Worker に先に渡す", async () => {
+    const settings = await Effect.runPromise(parseSetupEnv(ENV));
+
+    const admin = buildAdminConfig(
+      { assets: { directory: "./dist", run_worker_first: ["/api/*"] } },
+      settings
+    );
+
+    expect(admin.assets).toStrictEqual({
+      directory: "./dist",
+      run_worker_first: ["/api/*", "/auth/*"],
+    });
+  });
+
+  it("管理 Web UI の Worker は、run_worker_first の無いテンプレートにも必須のパスを入れ、ほかのパスは残す", async () => {
+    const settings = await Effect.runPromise(parseSetupEnv(ENV));
+
+    const withoutPaths = buildAdminConfig(
+      { assets: { directory: "./dist" } },
+      settings
+    );
+
+    const withExtra = buildAdminConfig(
+      {
+        assets: {
+          directory: "./dist",
+          run_worker_first: ["/auth/*", "/health"],
+        },
+      },
+      settings
+    );
+
+    expect(withoutPaths.assets.run_worker_first).toStrictEqual(
+      ADMIN_WORKER_PATHS
+    );
+    expect(withExtra.assets.run_worker_first).toStrictEqual([
+      "/api/*",
+      "/auth/*",
+      "/health",
+    ]);
+  });
+
+  it("管理 Web UI の wrangler.jsonc に assets が無ければ、形が違うとして読まない", () => {
+    const exit = Schema.decodeUnknownExit(AdminWranglerConfigSchema)({
+      name: "yoyou-admin",
+    });
+
+    expect(Exit.isFailure(exit)).toBeTruthy();
   });
 
   it("AI の変数は指定したものだけ上書きし、空の AI_MODEL は AI を止める", async () => {
@@ -437,4 +495,27 @@ describe(parseJsonc, () => {
       expect(config.name).toBe(`yoyou-${worker}`);
     }
   );
+
+  it("リポジトリの apps/admin/wrangler.jsonc から作った設定は、サイトのログイン（/auth/*）を Worker に渡す", async () => {
+    const text = await readFile(
+      new URL("../../../apps/admin/wrangler.jsonc", import.meta.url),
+      "utf-8"
+    );
+
+    const base = await Effect.runPromise(
+      parseJsonc(text, "apps/admin/wrangler.jsonc").pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(AdminWranglerConfigSchema))
+      )
+    );
+
+    const admin = buildAdminConfig(
+      base,
+      await Effect.runPromise(parseSetupEnv(ENV))
+    );
+
+    expect(admin.assets.run_worker_first).toStrictEqual(ADMIN_WORKER_PATHS);
+    expect(admin.assets).toMatchObject({
+      not_found_handling: "single-page-application",
+    });
+  });
 });

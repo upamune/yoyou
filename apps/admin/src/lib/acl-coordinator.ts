@@ -14,7 +14,7 @@ export interface MutationTicket {
   readonly finish: () => boolean;
 }
 
-export interface PendingPathRuleDelete {
+interface PendingPathRuleDelete {
   /** 送信前（猶予中）なら送信を取りやめて true。すでに送信中なら false（キャッシュの適用だけ外す）。 */
   readonly cancel: () => boolean;
 }

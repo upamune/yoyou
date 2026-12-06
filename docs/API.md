@@ -159,7 +159,7 @@ Access でログインすると、そのメールアドレスが対象の招待�
 
 管理 Web UI のように、API トークンを持たないブラウザから管理 API を使うための入口
 （管理 Web UI からの呼び出し方は下の「管理 Web UI からの呼び出し」）。
-管理用の Access アプリ（[SETUP.md](SETUP.md) の手順 8）を通ったリクエストに Access が付ける
+管理用の Access アプリ（[SETUP.md](SETUP.md) の手順 3）を通ったリクエストに Access が付ける
 `Cf-Access-Jwt-Assertion` ヘッダの JWT を検証し、15 分の Bearer トークンを返す。
 
 ```bash
@@ -181,7 +181,7 @@ curl -X POST -H "Cf-Access-Jwt-Assertion: $JWT" https://api.example.com/v1/sessi
 - JWT は署名・発行者（`https://<ACCESS_TEAM_DOMAIN>`）・AUD（`ADMIN_ACCESS_AUD`）・期限を確かめる。
   ヘッダだけを見て Cookie は見ない（別サイトから押し込める Cookie で交換させない）。無い・通らなければ 401
 - `ADMIN_ACCESS_AUD` が空なら 503（管理セッションを使わない構成。CLI と API トークンには影響しない）。
-  サイトのログイン用の `ACCESS_AUD` と同じ AUD を含んでいても 503（サイトを見るためにログインした JWT で
+  サイトのホストで閲覧者を同定する `ACCESS_AUD` と同じ AUD を含んでいても 503（サイトのホストで受け取った JWT で
   交換させない。`npm run configure` も設定エラーにする）
 - **権限はメールアドレスで決める。** `ADMIN_EMAILS`（カンマ区切り、大文字小文字は区別しない）に入っていれば
   admin（名前空間 `*`）。それ以外の人は `deploy` ＋ `@invited`（editor として招待されたサイトだけを扱える。
@@ -221,7 +221,7 @@ API Worker の `/v1/*` に渡す。ブラウザから見れば同一オリジン
 
 - **交換。** ページを開くと `POST /api/v1/session` を呼ぶ。Access が管理画面のホストへのリクエストに付けた JWT を、
   中継がこの経路にだけ渡し、API Worker が `ADMIN_ACCESS_AUD` で検証する（管理画面のホストを `ADMIN_ACCESS_AUD` の
-  Access アプリに入れておく。[SETUP.md](SETUP.md) の手順 9）。得たトークンはメモリにだけ置き、以後の `/api/v1/*` に
+  Access アプリに入れておく。[SETUP.md](SETUP.md) の手順 3）。得たトークンはメモリにだけ置き、以後の `/api/v1/*` に
   `Authorization: Bearer` で付ける。期限の 1 分前を過ぎたら次の呼び出しの前に交換し直し、401 なら 1 度だけ交換し直して呼び直す
 - **別オリジンを弾く。** 中継は `Origin` が自分のオリジンと違う、または `Sec-Fetch-Site` が `same-origin` でない呼び出しを
   403 にする。Access の Cookie はホストに付くので、弾かないと別のサイト（同じ親ドメインのサイトを含む）のページが

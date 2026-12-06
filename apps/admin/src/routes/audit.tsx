@@ -125,7 +125,7 @@ export const AuditPage = () => {
         <Segmented
           label="操作の種類"
           onChange={(value) => {
-            void navigate({ search: withGroup(value) });
+            void navigate({ replace: true, search: withGroup(value) });
           }}
           options={GROUPS}
           value={group}
@@ -134,7 +134,7 @@ export const AuditPage = () => {
           className="ml-auto w-28"
           label="件数"
           onChange={(value) => {
-            void navigate({ search: withLimit(value) });
+            void navigate({ replace: true, search: withLimit(value) });
           }}
           options={LIMITS}
           value={search.limit ?? "100"}

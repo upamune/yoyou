@@ -23,6 +23,7 @@ import { siteQuery } from "../lib/queries.ts";
 import { SITE_TABS } from "../lib/search.ts";
 import { ui } from "../lib/ui-store.ts";
 import { usePermissions } from "../lib/use-session.ts";
+import { openUrl } from "../lib/visibility.ts";
 import { AccessTab } from "./site/access.tsx";
 import { ActivityTab } from "./site/activity.tsx";
 import { LinksTab } from "./site/links.tsx";
@@ -57,7 +58,7 @@ const Header = ({
           <a
             aria-label="サイトを新しいタブで開く"
             className={buttonClass("ghost", "icon")}
-            href={site.url}
+            href={openUrl(site)}
             rel="noreferrer"
             target="_blank"
           >
@@ -89,7 +90,7 @@ const Header = ({
             <VisibilityBadge visibility={site.visibility} />
             <a
               className="text-fg-subtle hover:text-fg-muted hidden truncate font-mono text-xs lg:inline"
-              href={site.url}
+              href={openUrl(site)}
               rel="noreferrer"
               target="_blank"
             >

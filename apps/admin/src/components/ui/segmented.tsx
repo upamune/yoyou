@@ -37,7 +37,9 @@ export const Segmented = <T extends string>({
       const [first] = next;
       const match = options.find((option) => option.value === first);
 
-      if (match !== undefined) {
+      // 押されたままの項目をもう一度押すと Base UI は空の配列を返すので、択一は保ったまま何もしない。
+      // 今と同じ値も呼び出し元へ返さない（URL の書き換えなどを無駄に起こさない）。
+      if (match !== undefined && match.value !== value) {
         onChange(match.value);
       }
     }}

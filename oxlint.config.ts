@@ -12,6 +12,8 @@ export default defineConfig({
     "dist/**",
     ".wrangler/**",
     ".backlog/**",
+    // deepsec（セキュリティ調査ツール）が書き出す scaffold と調査結果。ツールの出力のまま残す。
+    ".deepsec/**",
   ],
   options: { typeAware: true },
   rules: {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PathRule } from "./api/schema.ts";
 import {
   effectiveVisibility,
+  openUrl,
   pathRuleProblem,
   ruleFor,
   ruleMatches,
@@ -80,5 +81,22 @@ describe(pathRuleProblem, () => {
     expect(pathRuleProblem("/")).toBeNull();
     expect(pathRuleProblem("/docs/")).toBeNull();
     expect(pathRuleProblem("/admin")).toBeNull();
+  });
+});
+
+describe(openUrl, () => {
+  it("public のサイトはサイトの URL をそのまま開く", () => {
+    expect(
+      openUrl({ url: "https://lunch.example.com/", visibility: "public" })
+    ).toBe("https://lunch.example.com/");
+  });
+
+  it("public 以外のサイトはログインの入口を通してトップへ戻す", () => {
+    expect(
+      openUrl({ url: "https://memo.example.com/", visibility: "private" })
+    ).toBe("https://memo.example.com/_yoyou/login?next=%2F");
+    expect(
+      openUrl({ url: "https://memo.example.com/", visibility: "invited" })
+    ).toBe("https://memo.example.com/_yoyou/login?next=%2F");
   });
 });

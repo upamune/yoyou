@@ -45,6 +45,7 @@ import { ui } from "../lib/ui-store.ts";
 import { useNow } from "../lib/use-now.ts";
 import { usePermissions } from "../lib/use-session.ts";
 import {
+  openUrl,
   VISIBILITIES,
   VISIBILITY_HINT,
   VISIBILITY_LABEL,
@@ -115,7 +116,7 @@ const RowActions = ({ site }: { readonly site: Site }) => (
       <a
         aria-label={`${site.name} を開く`}
         className={buttonClass("ghost", "icon")}
-        href={site.url}
+        href={openUrl(site)}
         rel="noreferrer"
         target="_blank"
       >
@@ -266,6 +267,7 @@ const Filters = ({ sites }: { readonly sites: readonly Site[] }) => {
         label="公開範囲で絞り込む"
         onChange={(value) => {
           void navigate({
+            replace: true,
             search: (prev) =>
               value === "all"
                 ? without(prev, "visibility")
