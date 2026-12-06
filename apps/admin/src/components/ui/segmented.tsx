@@ -29,7 +29,7 @@ export const Segmented = <T extends string>({
   <ToggleGroup
     aria-label={label}
     className={cn(
-      "border-line bg-canvas inline-flex rounded-md border p-0.5 data-disabled:opacity-50",
+      "border-line bg-canvas inline-flex max-w-full [scrollbar-width:none] overflow-x-auto rounded-md border p-0.5 data-disabled:opacity-50 [&::-webkit-scrollbar]:hidden",
       className
     )}
     disabled={disabled}
@@ -48,7 +48,7 @@ export const Segmented = <T extends string>({
     {options.map((option) => (
       <Toggle
         className={cn(
-          "press text-fg-muted inline-flex h-[calc(var(--control-h)-6px)] flex-1 items-center justify-center gap-1.5 rounded px-2.5 text-xs font-medium",
+          "press text-fg-muted inline-flex h-[calc(var(--control-h)-6px)] shrink-0 grow basis-auto items-center justify-center gap-1.5 rounded px-2.5 text-xs font-medium whitespace-nowrap",
           "hover:text-fg data-pressed:bg-raised data-pressed:text-fg data-pressed:shadow-[0_0_0_1px_var(--color-line-strong)]"
         )}
         key={option.value}
