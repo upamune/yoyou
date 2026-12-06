@@ -97,3 +97,16 @@ export const pathRuleProblem = (path: string): string | null => {
   // oxlint-disable-next-line no-control-regex -- 制御文字の検出が目的
   return /[\u0000-\u001F\u007F]/u.test(path) ? "制御文字は使えません" : null;
 };
+
+/**
+ * 管理画面の「開く」の行き先。public 以外のサイトは、サイトのホストにセッションが無いと配信 Worker が 404 を返すので、
+ * ログインの入口（配信 Worker の /_yoyou/login。管理ホストで認証してサイトのトップへ戻る）を通す
+ * （docs/DELIVERY.md の「Access の設定とログイン導線」）。コピー・共有する URL はサイトの URL のまま。
+ */
+export const openUrl = (site: {
+  readonly url: string;
+  readonly visibility: Visibility;
+}): string =>
+  site.visibility === "public"
+    ? site.url
+    : new URL("/_yoyou/login?next=%2F", site.url).href;

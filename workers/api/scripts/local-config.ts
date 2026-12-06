@@ -183,7 +183,7 @@ const problemOf = (env: SetupValues): string | null => {
   }
 
   if (sharesAudience(env.ADMIN_ACCESS_AUD, env.ACCESS_AUD)) {
-    return "ADMIN_ACCESS_AUD が ACCESS_AUD と重なっている（管理セッションには、サイトのログイン用とは別の Access アプリを使う。docs/SETUP.md の手順 8）";
+    return "ADMIN_ACCESS_AUD が ACCESS_AUD と重なっている（ACCESS_AUD には管理ホストの Access アプリの AUD を入れない。docs/SETUP.md の手順 4・8）";
   }
 
   return null;
@@ -211,7 +211,7 @@ const warningsOf = (env: SetupValues): readonly string[] => [
   ...(hasAccess(env)
     ? []
     : [
-        "ACCESS_TEAM_DOMAIN / ACCESS_AUD が空です。閲覧者を同定できないので、public のサイトしか見られません（docs/SETUP.md の手順 3）",
+        "ACCESS_TEAM_DOMAIN / ACCESS_AUD が空です。閲覧者を同定できないので、public のサイトしか見られません（docs/SETUP.md の手順 4）",
       ]),
   ...(env.BASE_DOMAIN === zoneOf(env)
     ? []
@@ -367,23 +367,56 @@ export const buildLocalConfigs = (
   });
 };
 
-/** 管理 Web UI の Worker（apps/admin/wrangler.jsonc）。D1 も vars も持たないので、形はそのまま残す。 */
-export const AdminWranglerConfigSchema = Schema.Record(
-  Schema.String,
-  Schema.Json
+/**
+ * 管理 Web UI の Worker（apps/admin/wrangler.jsonc）。D1 も vars も持たないので、ほかの形はそのまま残す。
+ * 静的アセット（assets）は必須で、その run_worker_first（パスの配列）だけ型を付けて書き換える。
+ */
+export const AdminWranglerConfigSchema = Schema.StructWithRest(
+  Schema.Struct({
+    assets: Schema.StructWithRest(
+      Schema.Struct({
+        run_worker_first: Schema.optionalKey(Schema.Array(Schema.String)),
+      }),
+      Rest
+    ),
+  }),
+  Rest
 );
 
 export type AdminWranglerConfig = typeof AdminWranglerConfigSchema.Type;
 
 /**
+ * 管理 Web UI の Worker で、静的アセットより先に Worker に渡すパス。
+ * - `/api/*`: 管理 API の中継
+ * - `/auth/*`: サイトのログイン（`/auth/site` が認可コードを発行する。docs/DELIVERY.md の「Access の設定とログイン導線」）
+ *
+ * どちらが欠けても、そのパスは SPA の index.html（not_found_handling）に落ちて黙って壊れる
+ * （`/auth/*` が無いと private / invited のサイトに誰もログインできない）。テンプレート任せにせず、生成時に必ず入れる。
+ */
+export const ADMIN_WORKER_PATHS: readonly string[] = ["/api/*", "/auth/*"];
+
+/** テンプレートの run_worker_first に、必須のパスを足す（必須のものを先頭に、ほかはテンプレートの順で残す）。 */
+const workerFirstPaths = (
+  current: readonly string[] | undefined
+): readonly string[] => [
+  ...ADMIN_WORKER_PATHS,
+  ...(current ?? []).filter((path) => !ADMIN_WORKER_PATHS.includes(path)),
+];
+
+/**
  * 管理 Web UI の Worker に `admin.<BASE_DOMAIN>/*` のルートを張り、workers.dev を止める。
  * 配信 Worker の `*.<BASE_DOMAIN>/*` より具体的なので、admin. はこちらに来る（配信 Worker も admin を予約名にしている）。
+ * `assets.run_worker_first` には {@link ADMIN_WORKER_PATHS} を必ず入れる。
  */
 export const buildAdminConfig = (
   base: AdminWranglerConfig,
   settings: SetupSettings
 ): AdminWranglerConfig => ({
   ...base,
+  assets: {
+    ...base.assets,
+    run_worker_first: workerFirstPaths(base.assets.run_worker_first),
+  },
   routes: [
     {
       pattern: `admin.${settings.env.BASE_DOMAIN}/*`,
