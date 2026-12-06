@@ -267,6 +267,7 @@ const Filters = ({ sites }: { readonly sites: readonly Site[] }) => {
         label="公開範囲で絞り込む"
         onChange={(value) => {
           void navigate({
+            replace: true,
             search: (prev) =>
               value === "all"
                 ? without(prev, "visibility")

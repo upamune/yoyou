@@ -518,7 +518,7 @@ export const TokensPage = () => {
         <Segmented
           label="トークンの種類"
           onChange={(value: TokenKind) => {
-            void navigate({ search: withKind(value) });
+            void navigate({ replace: true, search: withKind(value) });
           }}
           options={[
             { label: "API トークン", value: "api" },
