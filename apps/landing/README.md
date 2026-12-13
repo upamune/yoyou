@@ -1,8 +1,8 @@
 # yoyou Landing Page
 
-yoyou の概要・エージェント連携（スキルと MCP）・公開範囲・固定 6 点のプラットフォーム API・仕組み・はじめ方を 1 ページで伝える OSS ランディングページ。
+AI エージェントでページを公開する流れと公開範囲の選び方を、操作できるサンプルで紹介する。構成図と FAQ、セットアップ手順へのリンクも掲載している。
 
-`public/index.html` 単体（CSS / JS インライン、依存ゼロ、ビルド不要）で構成しており、Cloudflare Workers Static Assets でそのまま配信できる。
+CSS と JavaScript は `public/index.html` にインラインで記述する。構成図は `public/diagram-icons.svg` と、紙飛行機のイラスト `public/flight.svg` のキツネの顔を参照する。ビルドは不要で、`public/` を Cloudflare Workers Static Assets でそのまま配信できる。
 
 ## 手元で確認する
 

@@ -4,14 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title
-      data-ja="yoyou — フォルダを投げると、URL が返ってくる。"
-      data-zh="yoyou — 上传一个文件夹，就能拿到网址。"
+      data-ja="yoyou — AI エージェントに「公開して」と一言。"
+      data-zh="yoyou — 让 AI 助手发布页面，随时随地打开。"
     >
-      yoyou — Drop a folder. Get a URL.
+      yoyou — Ask your agent. Open anywhere.
     </title>
     <meta
       name="description"
-      content="Open-source hosting for small sites and apps on your own Cloudflare account. Deploy from the command line or ask your coding agent."
+      content="Your AI agent builds and publishes a page, then sends you a link. Make each page private, invite-only, or public."
     />
     <link rel="icon" href="./face-smug.png" type="image/png" />
     <link rel="apple-touch-icon" href="./face-smug.png" />
@@ -205,7 +205,7 @@
       }
 
       h1 {
-        font-size: min(6.55vw, 5.25rem);
+        font-size: min(5.75vw, 4.625rem);
         font-weight: 700;
         line-height: 1.04;
         letter-spacing: -0.055em;
@@ -213,6 +213,10 @@
 
       h1 > span:first-child {
         display: block;
+      }
+
+      h1:lang(ja) > span:nth-child(2) {
+        margin-left: -0.5em;
       }
 
       h1 em {
@@ -246,7 +250,7 @@
       }
 
       :is(:lang(ja), :lang(zh)) h1 {
-        font-size: min(4.45vw, 3.525rem);
+        font-size: min(4.2vw, 3.375rem);
         line-height: 1.34;
         letter-spacing: -0.045em;
       }
@@ -265,6 +269,10 @@
         max-width: 26em;
         text-wrap: balance;
         margin-block: 1.5rem 2rem;
+      }
+
+      #intro:lang(ja) span {
+        display: inline-block;
       }
 
       .actions {
@@ -415,6 +423,8 @@
       }
 
       #prompt {
+        text-wrap: balance;
+        word-break: auto-phrase;
         font-family: "Geist", sans-serif;
         font-weight: 400;
       }
@@ -581,6 +591,241 @@
       .pointer b {
         font-weight: 500;
         color: white;
+      }
+
+      #architecture {
+        padding-block: clamp(4rem, 7vw, 6.5rem);
+        border-bottom: 1px solid var(--rule);
+        text-align: center;
+      }
+
+      #architecture p {
+        max-width: none;
+        text-wrap: balance;
+      }
+
+      .diagram {
+        --drawing: clamp(5rem, 10vw, 8.5rem);
+        margin: 6rem 0 0;
+      }
+
+      .page-flow,
+      .services {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        position: relative;
+      }
+
+      .node {
+        position: relative;
+        display: grid;
+        justify-items: center;
+        align-content: start;
+        gap: 0.25rem;
+      }
+
+      .node svg {
+        width: var(--drawing);
+        aspect-ratio: 8 / 7;
+        margin-bottom: 0.75rem;
+        fill: none;
+        stroke: #231e19;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 4.3;
+      }
+
+      .node strong {
+        font-size: clamp(1rem, 1.5vw, 1.1875rem);
+        letter-spacing: -0.02em;
+      }
+
+      .node span,
+      .return-path,
+      .service-branches {
+        color: var(--text);
+        font-size: clamp(0.875rem, 1.12vw, 0.975rem);
+        line-height: 1.5;
+        text-wrap: balance;
+      }
+
+      .page-flow .node:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        left: 85%;
+        top: calc(var(--drawing) * 0.43);
+        width: 30%;
+        height: 1.25rem;
+        transform: translateY(-50%);
+        background: center / 100% 100% no-repeat
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 20' fill='none' stroke='%23231e19' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12 Q28 8 57 10 M47 3l10 7-10 7'/%3E%3C/svg%3E");
+      }
+
+      .return-path {
+        position: absolute;
+        width: 60%;
+        height: 2.75rem;
+        left: 30%;
+        bottom: calc(100% + 0.5rem);
+        border: 2px dashed #a49b8e;
+        border-bottom: none;
+        border-radius: 2rem 2rem 0 0;
+      }
+
+      .return-path::before {
+        content: "";
+        position: absolute;
+        left: -0.4rem;
+        bottom: 0;
+        width: 0.7rem;
+        height: 0.7rem;
+        border: solid #776c5e;
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+      }
+
+      .return-path span {
+        display: inline-block;
+        padding-inline: 0.875rem;
+        background: var(--paper);
+        transform: translateY(-55%);
+      }
+
+      .service-branches {
+        margin-block: 0.875rem;
+      }
+
+      .service-branches svg {
+        width: 100%;
+        height: 4.5rem;
+        display: block;
+        fill: none;
+        stroke: #b7aea0;
+        stroke-width: 1.75;
+      }
+
+      .service-branches span {
+        display: none;
+      }
+
+      .services .node svg {
+        width: calc(var(--drawing) * 0.58);
+        margin-bottom: 0.25rem;
+        stroke-width: 3.5;
+      }
+
+      .services strong {
+        font-size: 1.0625rem;
+      }
+
+      @media (max-width: 48rem) {
+        #architecture {
+          text-align: left;
+          padding-block: 3.5rem;
+        }
+
+        #architecture p {
+          text-wrap: pretty;
+        }
+
+        .diagram {
+          margin-top: 2rem;
+          --drawing: 4.875rem;
+        }
+
+        .node {
+          align-items: center;
+          justify-items: start;
+          grid-template-columns: var(--drawing) 1fr;
+          grid-template-rows: auto auto;
+          align-content: center;
+          gap: 0.125rem clamp(0.75rem, 5vw, 1.25rem);
+        }
+
+        .node strong {
+          align-self: end;
+          font-size: 1.05rem;
+        }
+
+        .node span {
+          align-self: start;
+        }
+
+        .node svg,
+        .services .node svg {
+          margin: 0;
+          justify-self: center;
+          grid-row: 1 / 3;
+        }
+
+        .page-flow,
+        .services {
+          grid-auto-flow: row;
+          gap: 2.25rem;
+        }
+
+        .page-flow .node {
+          padding-right: 2rem;
+        }
+
+        .page-flow .node:not(:last-child)::after {
+          top: calc(100% + 1.125rem);
+          left: calc(var(--drawing) / 2);
+          width: 1.75rem;
+          transform: translate(-50%, -50%) rotate(90deg);
+        }
+
+        .return-path {
+          display: flex;
+          align-items: center;
+          justify-content: end;
+          left: auto;
+          right: 0.75rem;
+          top: calc(25% + 1.125rem);
+          bottom: 2.125rem;
+          width: 1.5rem;
+          height: auto;
+          border-left: none;
+          border-bottom: 2px dashed #a49b8e;
+          border-radius: 0 1.25rem 1.25rem 0;
+        }
+
+        .return-path span {
+          writing-mode: vertical-rl;
+          padding: 0.5rem 0;
+          transform: translateX(55%);
+        }
+
+        .return-path::before {
+          top: -0.4rem;
+          left: 0;
+          transform: rotate(135deg);
+        }
+
+        .service-branches {
+          margin-block: 2.5rem 1.25rem;
+        }
+
+        .service-branches svg {
+          display: none;
+        }
+
+        .service-branches span {
+          display: block;
+        }
+
+        .services {
+          gap: 1.125rem;
+        }
+
+        .services .node svg {
+          width: 3.625rem;
+        }
+
+        .services strong {
+          font-size: 1rem;
+        }
       }
 
       #faq {
@@ -777,12 +1022,12 @@
         }
 
         h1 {
-          font-size: min(14.25vw, 4.5rem);
+          font-size: min(11.8vw, 4.125rem);
           line-height: 1.07;
         }
 
         :is(:lang(ja), :lang(zh)) h1 {
-          font-size: min(10.2vw - 0.28rem, 3.25rem);
+          font-size: min(9.6vw - 0.27rem, 3.125rem);
         }
 
         .hero p,
@@ -914,6 +1159,9 @@
         <a href="#how" class="link" data-ja="使い方" data-zh="用法"
           >How it works</a
         >
+        <a href="#architecture" class="link" data-ja="仕組み" data-zh="架构"
+          >Architecture</a
+        >
         <a href="#faq" class="link" data-ja="よくある質問" data-zh="常见问题"
           >FAQ</a
         >
@@ -943,12 +1191,12 @@
       <section class="wrap hero">
         <div>
           <h1>
-            <span data-ja="フォルダを投げると、" data-zh="上传一个文件夹，"
-              >Drop a folder.</span
+            <span data-ja="AI エージェントに" data-zh="让 AI 助手发布，"
+              >Ask your agent.</span
             >
-            <span data-ja="" data-zh="就能拿到">Get a </span
+            <span data-ja="「" data-zh="随时随地">Open </span
             ><em
-              ><span data-ja="URL" data-zh="网址">URL</span
+              ><span data-ja="公開して" data-zh="打开">anywhere</span
               ><svg
                 viewBox="0 0 200 16"
                 preserveAspectRatio="none"
@@ -957,15 +1205,24 @@
                 <path
                   d="M2 10Q89-6 193 6Q201 7 198 12C129 6 66 9 6 16Q0 17 2 10Z"
                 /></svg></em
-            ><span data-ja=" が返ってくる。" data-zh="。">.</span>
+            ><span data-ja="」と一言。" data-zh="。">.</span>
           </h1>
-          <p
-            id="intro"
-            data-ja="CLI や AI エージェントから、小さなサイトやアプリを自分の Cloudflare に公開できる OSS です。"
-            data-zh="yoyou 是运行在你自己 Cloudflare 账户上的开源托管平台。用一条命令就能发布网站，也可以交给编程助手。"
-          >
-            Open-source hosting for small sites and apps on your own Cloudflare
-            account. Deploy from the command line or ask your coding agent.
+          <p id="intro">
+            <span
+              data-ja="作ったページはどこからでも開けます。"
+              data-zh="AI 助手做好页面并发布后，会把链接发给你。"
+              >Your AI agent builds and publishes a page, then sends you a
+              link.</span
+            ><span
+              data-ja="非公開・招待制・一般公開を"
+              data-zh="每个页面都能单独设置为"
+            >
+              Make each page </span
+            ><span
+              data-ja="ページごとに選べます。"
+              data-zh="私密、仅限受邀者或公开。"
+              >private, invite-only, or public.</span
+            >
           </p>
           <div class="actions">
             <a class="button" href="#start">
@@ -997,40 +1254,48 @@
             <h2 data-ja="使い方" data-zh="用法">How it works</h2>
             <p
               id="cli-info"
+              hidden
               data-ja="初期設定が済んだら、HTML や JavaScript の入ったフォルダを指定します。ビルドも設定ファイルも不要です。"
               data-zh="配置好 yoyou 后，直接上传存放 HTML 和 JavaScript 的文件夹。无需构建，也无需配置文件。"
             >
               Once yoyou is set up, deploy a folder of HTML and JavaScript. No
               build step or config files required.
             </p>
-            <p id="agent-info" hidden>
+            <p id="agent-info">
               <code>yoyou init</code
               ><span
-                data-ja=" でスキルと MCP を設定したら、あとは作りたいものをエージェントに伝えます。"
-                data-zh=" 会安装技能并配置 MCP。接着，告诉助手你想做什么。"
+                data-ja=" でスキルと MCP を設定したら、作りたいページと、誰に見せたいかを伝えます。"
+                data-zh=" 会安装技能并配置 MCP。接下来，告诉助手你想做什么页面、给谁看。"
               >
                 sets up the skill and MCP tools. Then tell your coding agent
-                what to build and where to publish it.</span
+                what to build and who should see it.</span
               >
             </p>
             <div class="terminal">
               <div class="toolbar" hidden>
-                <button class="link" id="cli" type="button" aria-pressed="true">
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m4 5 7 7-7 7m9-1h7" /></svg
-                  >CLI
-                </button>
                 <button
                   class="link"
                   id="agent"
                   type="button"
-                  aria-pressed="false"
+                  aria-pressed="true"
                 >
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                     <rect x="4" y="7" width="16" height="13" rx="4" />
                     <path d="M12 7V3H9m0 9v3m6-3v3M2 12v3m20-3v3" />
                   </svg>
-                  <span data-ja="エージェント" data-zh="编程助手">Agent</span>
+                  <span data-ja="AI エージェント" data-zh="AI 助手"
+                    >AI agent</span
+                  >
+                </button>
+                <button
+                  class="link"
+                  id="cli"
+                  type="button"
+                  aria-pressed="false"
+                >
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m4 5 7 7-7 7m9-1h7" /></svg
+                  >CLI
                 </button>
                 <div class="copy">
                   <span role="status">
@@ -1065,25 +1330,26 @@
                 </div>
               </div>
               <div class="command">
-                <span aria-hidden="true" id="prefix">$</span>
-                <code id="command">yoyou deploy ./lunch</code>
-                <span id="prompt" hidden>
+                <span aria-hidden="true" id="prefix">&gt;</span>
+                <code id="command" hidden>yoyou deploy ./lunch</code>
+                <span id="prompt">
                   <span
-                    data-ja="ランチの投票ページを作って、lunch に公開して。"
-                    data-zh="做一个午餐投票网页，发布到 lunch。"
-                    >Build a lunch poll and deploy it to lunch.</span
+                    data-ja="ランチ投票を作って、招待した人だけに公開して。"
+                    data-zh="做一个午餐投票页面，只让受邀的人看。"
+                    >Build a lunch poll and publish it for invited guests
+                    only.</span
                   >
                   <span
-                    data-ja="共有メモを作って、memo に公開して。"
-                    data-zh="做一个共享便签，发布到 memo。"
+                    data-ja="外出先でも開けるメモ帳を作って、非公開にして。"
+                    data-zh="做一个私密的便签页，让我出门时也能打开。"
                     hidden
-                    >Build a shared notepad and deploy it to memo.</span
+                    >Make a private notes page I can open on my phone.</span
                   >
                   <span
-                    data-ja="みんなのカーソルが見えるボードを作って、cursors に公開して。"
-                    data-zh="做一个能看到大家光标的白板，发布到 cursors。"
+                    data-ja="みんなのカーソルが見えるボードを作って、誰でも見られるように公開して。"
+                    data-zh="做一个能看到大家光标的白板，公开发布。"
                     hidden
-                    >Build a shared cursor board and deploy it to cursors.</span
+                    >Build a shared cursor board and let anyone view it.</span
                   >
                 </span>
               </div>
@@ -1225,7 +1491,7 @@
               </button>
             </div>
             <div class="sample" data-site="memo" hidden>
-              <h3 data-ja="共有メモ" data-zh="共享便签">Shared notes</h3>
+              <h3 data-ja="メモ帳" data-zh="便签">Notes</h3>
               <ul id="notes" aria-live="polite">
                 <li
                   data-ja="金曜の打ち合わせは 15 時から"
@@ -1296,6 +1562,137 @@
           </div>
         </div>
       </section>
+      <section
+        class="wrap"
+        id="architecture"
+        aria-labelledby="architecture-title"
+      >
+        <h2
+          id="architecture-title"
+          data-ja="yoyou の仕組み"
+          data-zh="yoyou 的架构"
+        >
+          Inside yoyou
+        </h2>
+        <p
+          data-ja="yoyou は、自分の Cloudflare アカウントで動くオープンソースのホスティングです。"
+          data-zh="yoyou 是运行在你自己 Cloudflare 账户上的开源托管平台。"
+        >
+          yoyou is an open-source hosting platform that runs in your own
+          Cloudflare account.
+        </p>
+
+        <figure
+          class="diagram"
+          role="img"
+          aria-label="An AI agent publishes via MCP or the CLI. The API Worker saves files in R2 and permissions in D1. The delivery Worker checks permissions before serving the page to a browser. The page can call the API Worker for Durable Objects and Workers AI. The admin Worker uses Cloudflare Access for sign-in and the API Worker to manage sites."
+          data-ja="AI エージェントが MCP や CLI で公開を依頼すると、API Worker がファイルを R2 に、公開設定を D1 に保存します。配信 Worker が閲覧権限を確認してブラウザに配信します。ページから API Worker を通じて Durable Objects や Workers AI を利用できます。管理画面は Cloudflare Access で認証し、API Worker を通じてサイトを管理します。"
+          data-zh="AI 助手通过 MCP 或 CLI 发布页面。API Worker 把文件保存到 R2，把访问权限保存到 D1。分发 Worker 核对权限后将页面发送到浏览器。页面可通过 API Worker 调用 Durable Objects 和 Workers AI。管理后台使用 Cloudflare Access 登录，通过 API Worker 管理网站。"
+        >
+          <div class="page-flow">
+            <div class="return-path">
+              <span data-ja="ページからの API 呼び出し" data-zh="页面调用 API"
+                >API calls from the page</span
+              >
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 160 140" aria-hidden="true">
+                <use
+                  href="./flight.svg#fox-face"
+                  transform="translate(46 1) scale(.69)"
+                />
+                <use href="./diagram-icons.svg#laptop" />
+              </svg>
+              <strong data-ja="AI エージェント" data-zh="AI 助手"
+                >AI agent</strong
+              >
+              <span>MCP / CLI</span>
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 160 140" aria-hidden="true">
+                <use href="./diagram-icons.svg#publish" />
+              </svg>
+              <strong>API Worker</strong>
+              <span data-ja="ページを公開" data-zh="发布页面"
+                >Publishes the page</span
+              >
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 160 140" aria-hidden="true">
+                <use href="./diagram-icons.svg#storage" />
+              </svg>
+              <strong>R2 + D1</strong>
+              <span data-ja="ファイルと公開設定" data-zh="文件和访问权限"
+                >Files and permissions</span
+              >
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 160 140" aria-hidden="true">
+                <use href="./diagram-icons.svg#delivery" />
+              </svg>
+              <strong data-ja="配信 Worker" data-zh="分发 Worker"
+                >Delivery Worker</strong
+              >
+              <span data-ja="閲覧権限を確認" data-zh="检查访问权限"
+                >Checks access</span
+              >
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 160 140" aria-hidden="true">
+                <use href="./diagram-icons.svg#browser" />
+              </svg>
+              <strong data-ja="ブラウザ" data-zh="浏览器">Browser</strong>
+              <span data-ja="スマホでも PC でも" data-zh="手机或电脑"
+                >Phone or computer</span
+              >
+            </div>
+          </div>
+          <div class="service-branches" aria-hidden="true">
+            <svg viewBox="0 0 900 80" preserveAspectRatio="none">
+              <path
+                d="M270 4v14q0 20-20 20h-80q-20 0-20 20v17M270 18q0 20 20 20h440q20 0 20 20v17M450 38V75"
+              />
+            </svg>
+            <span
+              data-ja="API Worker とつながるサービス"
+              data-zh="API Worker 的关联服务"
+              >Connected to the API Worker</span
+            >
+          </div>
+          <div class="services">
+            <div class="node">
+              <svg viewBox="0 0 100 88" aria-hidden="true">
+                <use href="./diagram-icons.svg#admin" />
+              </svg>
+              <strong>Admin Worker + Access</strong>
+              <span data-ja="管理画面とログイン" data-zh="管理后台与登录"
+                >Dashboard and sign-in</span
+              >
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 100 88" aria-hidden="true">
+                <use href="./diagram-icons.svg#realtime" />
+              </svg>
+              <strong>Durable Objects</strong>
+              <span
+                data-ja="リアルタイム通信とデータ保存"
+                data-zh="实时通信和键值存储"
+                >WebSockets and key-value storage</span
+              >
+            </div>
+            <div class="node">
+              <svg viewBox="0 0 100 88" aria-hidden="true">
+                <use href="./diagram-icons.svg#ai" />
+              </svg>
+              <strong>Workers AI</strong>
+              <span data-ja="文章や画像を生成" data-zh="生成文本和图像"
+                >Text and image generation</span
+              >
+            </div>
+          </div>
+        </figure>
+      </section>
+
       <section class="wrap split" id="faq">
         <h2 data-ja="よくある質問" data-zh="常见问题">Common questions</h2>
         <div>
@@ -1381,20 +1778,19 @@
               ><span data-ja=" です。" data-zh="。">.</span>
             </p>
           </details>
-          <details id="architecture">
+          <details id="hosting">
             <summary
-              data-ja="サイトはどこで動きますか？"
-              data-zh="网站运行在哪里？"
+              data-ja="利用料金はかかりますか？"
+              data-zh="使用 yoyou 需要付费吗？"
             >
-              Where does it run?
+              What does it cost?
             </summary>
             <p
-              data-ja="自分の Cloudflare アカウントで動きます。Workers がサイトごとのサブドメインでファイルを配信し、R2 にファイル、D1 に履歴や公開設定を保存します。閲覧者の認証には Cloudflare Access を使います。"
-              data-zh="网站运行在你自己的 Cloudflare 账户上。Workers 通过独立子域名分发网站，R2 保存文件，D1 存储版本信息和访问权限。访客通过 Cloudflare Access 登录。"
+              data-ja="yoyou は MIT ライセンスの OSS です。ドメインの費用と、Cloudflare の契約や利用量に応じた料金はご自身の負担になります。"
+              data-zh="yoyou 是基于 MIT 协议的开源项目。你只需承担域名费用以及根据套餐和用量产生的 Cloudflare 费用。"
             >
-              In your Cloudflare account. Cloudflare Workers serve each site on
-              its own subdomain. R2 stores the files, D1 tracks revisions and
-              permissions, and Cloudflare Access handles sign-in.
+              yoyou is open source under the MIT license. You pay for your
+              domain and any charges from your Cloudflare plan and usage.
             </p>
             <a
               href="https://github.com/upamune/yoyou/blob/main/docs/COST.md"
