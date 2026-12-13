@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -55,6 +56,8 @@ jobs:
       - uses: jdx/mise-action@v5.2.7
       - run: npm ci
       - run: mise run build
+      - name: Check landing assets without publishing
+        run: ./node_modules/.bin/wrangler versions upload --dry-run --config apps/landing/wrangler.json
   release-check:
     # CLI（@upamune/yoyou）を npm pack → npm install → 起動・init・MCP・npx まで通す（docs/RELEASE.md）。
     # npm に公開はしない。依存の取得に npm のレジストリを使う。
@@ -78,3 +81,72 @@ jobs:
           persist-credentials: false
       - run: gh extension install github/gh-actions-lock --pin v0.4.0
       - run: gh actions-lock --verify
+  deploy-landing:
+    needs: [format, lint, typecheck, test, build, release-check, actions-lock]
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && !github.event.repository.fork && vars.LANDING_AUTO_DEPLOY == 'true'
+    environment: landing-production
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.2.7
+        with:
+          install_args: node
+          cache: false
+      - name: Install only the locked Wrangler CLI outside the checkout
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          jq '{private: true, overrides, devDependencies: {wrangler: .devDependencies.wrangler}}' package.json > "$RUNNER_TEMP/cli/package.json"
+          cp package-lock.json "$RUNNER_TEMP/cli/"
+          cd "$RUNNER_TEMP/cli"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stage only static files and a minimal Worker configuration
+        id: landing
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/landing"
+          git archive HEAD:apps/landing public | tar -x -C "$RUNNER_TEMP/landing"
+          revision=$(git ls-tree HEAD -- apps/landing/public apps/landing/wrangler.json | sha256sum | cut -d' ' -f1)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          cd "$RUNNER_TEMP/landing"
+          if [[ -n "$(find public -type l -print -quit)" || ! -f public/index.html ]]; then
+            echo "::error::Expected static landing files without symbolic links"
+            exit 1
+          fi
+          jq -e '
+            select(.name == "yoyou-landing" and .assets.directory == "./public") |
+            {name, compatibility_date, assets: {directory: "./public", not_found_handling: "404-page"}}
+          ' "$GITHUB_WORKSPACE/apps/landing/wrangler.json" > wrangler.json
+      - name: Reject stale builds and reruns
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$head" = "$GITHUB_SHA"
+      - name: Publish changed assets to the existing landing Worker
+        working-directory: ${{ runner.temp }}/landing
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.LANDING_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.LANDING_CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+          REVISION: ${{ steps.landing.outputs.revision }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set LANDING_CLOUDFLARE_ACCOUNT_ID in landing-production}"
+          : "${CLOUDFLARE_API_TOKEN:?Set LANDING_CLOUDFLARE_API_TOKEN in landing-production}"
+          wrangler="$RUNNER_TEMP/cli/node_modules/.bin/wrangler"
+          live=$("$wrangler" deployments status --json | jq -r '.annotations["workers/message"] // ""')
+          if [[ "$live" == "landing-$REVISION" ]]; then
+            echo "Landing page already up to date."
+            exit 0
+          fi
+          # Publish the exact version from this run without changing routes or DNS.
+          tag="ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "$wrangler" versions upload --tag "$tag" --message "$GITHUB_SHA" --keep-vars
+          "$wrangler" versions deploy --version-tag "$tag@100%" --message "landing-$REVISION" --yes

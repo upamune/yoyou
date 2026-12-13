@@ -1,1 +1,6 @@
-.github/workflows/actions.lock @upamune
+.github/workflows/ @upamune
+.github/CODEOWNERS @upamune
+/apps/landing/ @upamune
+/package.json @upamune
+/package-lock.json @upamune
+/mise.toml @upamune
