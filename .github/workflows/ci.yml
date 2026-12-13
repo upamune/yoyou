@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           mkdir "$RUNNER_TEMP/cli"
-          jq '{private: true, devDependencies: {wrangler: .devDependencies.wrangler}}' package.json > "$RUNNER_TEMP/cli/package.json"
+          jq '{private: true, overrides, devDependencies: {wrangler: .devDependencies.wrangler}}' package.json > "$RUNNER_TEMP/cli/package.json"
           cp package-lock.json "$RUNNER_TEMP/cli/"
           cd "$RUNNER_TEMP/cli"
           npm ci --ignore-scripts --no-audit --no-fund
