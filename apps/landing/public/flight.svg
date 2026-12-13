@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 466" fill="none" stroke="#231e19" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
+  <defs>
+    <pattern id="screen" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(16)">
+      <circle cx="1.5" cy="1.5" r="1.2" stroke="none" fill="#231e19"/>
+    </pattern>
+  </defs>
+
+  <!-- Slipstream -->
+  <g stroke-width="3">
+    <path d="M520 264l48 15m15 5 16 5m-169-5 86 30m-57 65 72 22m-149-28 65 22"/>
+    <path d="M479 90c30 16 79-11 56-34-21-21-49 30 16 17q30-6 56-41" stroke-dasharray="7 10"/>
+  </g>
+  <g stroke-width="3.5">
+    <path d="M72 94c0 19-5 26-22 29 16 2 21 8 22 26 3-18 6-23 22-26-17-3-20-10-22-29Z" fill="#ff8622"/>
+    <g transform="translate(397 47) rotate(16)">
+      <path d="M0 0Q0-4 5-4H32L42 4H86Q90 4 90 9V60H0Z" fill="#ff8422"/>
+      <path d="M8 41 5 14H86V52" fill="#fffef9"/>
+      <path d="M0 61 8 20H99L91 63H0Z" fill="#ffac39"/>
+      <path d="m40 33-10 8 7 8m25-16 7 8-10 8m-13 4 9-24" stroke-width="4"/>
+    </g>
+    <path d="M171 376q-1 18-15 19 14 2 15 19 1-16 15-19-14-1-15-19Z" fill="#231e19"/>
+  </g>
+
+  <!-- Paper plane, far wing -->
+  <path d="M19 185 488 203 232 312Z" fill="#fffef9"/>
+  <path d="M21 185 436 213 275 293Z" fill="#ede8df" stroke="none"/>
+  <path d="M176 213 447 210 290 278Z" fill="url(#screen)" stroke="none"/>
+
+  <!-- Tail -->
+  <path d="M344 271C380 259 399 247 413 218 437 165 462 146 510 135 542 128 560 110 569 91 590 168 556 242 491 264 453 276 384 279 344 271Z" fill="#ff8422"/>
+  <path d="M384 270C403 259 434 255 463 241 523 215 560 164 569 91 587 170 553 239 491 261 453 273 401 277 384 270Z" fill="#e45a14" stroke="none"/>
+  <path d="M569 91C556 117 538 126 506 136 483 142 461 151 445 168L485 158 461 189 505 179 482 210 525 201 505 229 550 218C574 184 582 141 569 91Z" fill="#fffef9" stroke-width="4"/>
+  <path d="M550 218C538 237 518 253 490 264 454 277 404 274 374 273 430 262 500 255 550 218Z" stroke="none" fill="url(#screen)"/>
+  <path d="M424 215q12-22 28-32m-18 35 8-10m117-66q-1 10-7 21" stroke-width="3"/>
+
+  <!-- Body -->
+  <path d="M186 231C222 218 240 195 266 177 321 140 382 178 394 223 403 257 385 286 337 323L221 294Z" fill="#ff8422"/>
+  <path d="M318 230C319 248 300 268 276 282L263 218Z" fill="#231e19"/>
+  <path d="M381 204Q395 235 355 254L376 255Q345 283 316 288L348 303Q410 257 381 204" fill="#dc5711" stroke="none"/>
+  <path d="M392 222Q393 255 342 288L356 301Q403 269 392 222Z" fill="url(#screen)" stroke="none"/>
+  <path d="M367 244q-20-6-34 9m12-2q-8 4-12 13" stroke-width="3.5"/>
+  <path d="M174 227Q205 200 281 202L288 258 242 284Z" fill="#fffef9"/>
+  <path d="M185 232Q305 272 328 193L288 194Z" fill="#231e19"/>
+
+  <!-- The face follows the proportions of face-smug.png (140 × 132). -->
+  <g transform="translate(101 13) scale(1.76)">
+    <g id="fox-face" stroke-width="4.2">
+      <path d="M22 67C10 49 19 4 32 3 41 1 59 18 68 33L81 34C96 18 116 1 124 6 137 13 139 56 125 73L70 90Z" fill="#ff8422"/>
+      <path d="M27 61C22 43 28 18 35 17 41 16 52 30 57 40ZM89 39C99 26 114 15 119 19 126 24 126 48 117 64Z" fill="#fffef9" stroke="none"/>
+      <path d="M15 79C22 43 44 32 71 33 94 33 115 47 124 81L99 109H34Z" fill="#ff8422" stroke="none"/>
+      <path d="M17 76C24 42 48 30 75 34M120 68q3 6 4 13"/>
+      <path d="M32 80Q22 76 15 77C5 77 1 86 7 91-2 97 4 105 14 108 14 118 43 129 70 129 88 129 108 126 115 118 129 118 136 110 130 104 140 101 140 93 133 90 138 82 125 77 111 80L70 99Z" fill="#fffef9"/>
+      <path d="M14 82Q21 74 35 82C26 68 42 74 54 81Q64 82 72 86Q65 79 69 74L80 75 90 82Q107 74 122 82L104 111 35 110Z" fill="#fffef9" stroke="none"/>
+      <path d="M126 95Q121 99 114 100L122 105Q114 110 102 110L106 115Q89 124 55 126C79 129 104 124 114 116Q138 115 124 103Q136 101 135 95Z" fill="#ede8df" stroke="none"/>
+      <g stroke-width="3.3">
+        <path d="M39 54q7-8 13-1M68 60q13-16 21-7"/>
+        <path d="M39 72C36 88 49 87 50 73ZM80 74C77 91 92 90 94 75Z" stroke="none" fill="#231e19"/>
+        <path d="m29 70 22 2m17 1 27 2"/>
+        <path d="M46 86C46 82 60 82 60 87 59 94 46 93 46 86Z" fill="#231e19" stroke="none"/>
+        <path d="M46 99C51 106 70 105 78 94m-2-2 5 4"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- Plane folds and near wing -->
+  <path d="M19 185 296 307 263 423Z" fill="#e5dfd6"/>
+  <path d="M26 191 247 307 263 423Z" fill="url(#screen)"/>
+  <path d="M247 307 263 423 360 325Z" fill="#231e19"/>
+  <path d="M263 423 295 318 360 325Z" fill="#f9f7f2"/>
+  <path d="M19 185 535 363 247 307Z" fill="#fffef9"/>
+  <path d="M82 284 120 310m14 9 12 9" stroke-width="3"/>
+
+  <!-- Paws -->
+  <path d="M169 222c-13-13-33-7-40 7-10 19 17 39 35 26 8-6 11-17 8-23" fill="#ff8422"/>
+  <path d="M258 251c-15-4-28 3-31 16-5 22 29 37 47 18 8-8 7-27-6-31" fill="#ff8422"/>
+  <path d="M138 252q-4-6 0-12m10 17q-4-6 0-12m90 42q-6-7-1-14m13 19q-6-6-2-14" stroke-width="3.5"/>
+</svg>
