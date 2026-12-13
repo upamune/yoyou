@@ -31,6 +31,8 @@ interface PrefetchedInvitation extends Invitations {
 }
 
 export interface SiteRecord {
+  readonly publishFrom: string | null;
+  readonly publishUntil: string | null;
   readonly visibility: Visibility;
   readonly ownerEmail: string | null;
   /** 現行ポインタ（D1 が正）。 */
@@ -60,6 +62,8 @@ const SiteRows = Schema.Array(
     currentRevisionIncarnation: Schema.NullOr(Schema.String),
     incarnation: Schema.String,
     ownerEmail: Schema.NullOr(Schema.String),
+    publishFrom: Schema.NullOr(Schema.String),
+    publishUntil: Schema.NullOr(Schema.String),
     visibility: VisibilitySchema,
   })
 );
@@ -149,7 +153,7 @@ const siteStatements = (
     .bind(site),
   site: db
     .prepare(
-      `SELECT s.visibility, s.owner_email AS ownerEmail,
+      `SELECT s.visibility, s.publish_from AS publishFrom, s.publish_until AS publishUntil, s.owner_email AS ownerEmail,
               s.current_revision AS currentRevision, s.created_at AS incarnation,
               r.incarnation AS currentRevisionIncarnation
          FROM sites AS s

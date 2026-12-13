@@ -12,6 +12,8 @@ export const d1 = <A>(operation: string, run: () => Promise<A>) =>
 
 export interface SiteRow {
   readonly name: string;
+  readonly publishFrom: string | null;
+  readonly publishUntil: string | null;
   readonly visibility: Visibility;
   readonly ownerEmail: string | null;
   readonly currentRevision: number | null;
@@ -88,7 +90,7 @@ interface AuditRow extends Omit<AuditEntry, "detail"> {
   readonly detail: string;
 }
 
-const SITE_COLUMNS = `name, visibility, owner_email AS ownerEmail,
+const SITE_COLUMNS = `name, visibility, publish_from AS publishFrom, publish_until AS publishUntil, owner_email AS ownerEmail,
   current_revision AS currentRevision, created_at AS createdAt, updated_at AS updatedAt,
   deleting_at AS deletingAt`;
 
@@ -409,6 +411,19 @@ export const insertSiteStatement = (
     )
     .bind(site.name, site.visibility, site.ownerEmail, at, at);
 
+export const setPublicationStatement = (
+  db: D1Database,
+  site: string,
+  from: string | null,
+  until: string | null,
+  at: string
+) =>
+  db
+    .prepare(
+      "UPDATE sites SET publish_from = ?, publish_until = ?, updated_at = ? WHERE name = ?"
+    )
+    .bind(from, until, at, site);
+
 export const setVisibilityStatement = (
   db: D1Database,
   site: string,
@@ -679,7 +694,7 @@ export const findSiteWithInvitationRole = (
     async () =>
       await db
         .prepare(
-          `SELECT s.name, s.visibility, s.owner_email AS ownerEmail,
+          `SELECT s.name, s.visibility, s.publish_from AS publishFrom, s.publish_until AS publishUntil, s.owner_email AS ownerEmail,
                   s.current_revision AS currentRevision, s.created_at AS createdAt,
                   s.updated_at AS updatedAt, s.deleting_at AS deletingAt,
                   i.role AS invitedRole

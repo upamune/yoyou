@@ -54,6 +54,8 @@ Usage:
       --visibility <v>        public / invited / private（既定 private）
   yoyou sites delete <site> --yes
                               サイトを削除する（admin。元に戻せない）
+  yoyou sites schedule <site> [--start <日時>] [--end <日時>]
+      公開期間を置き換え（UTC、例 2027-01-01T00:00:00Z）。省略した側は制限なし
   yoyou visibility set <site> <public|invited|private>
                               公開範囲を変える
       --path <prefix>         指定すると、そのパス以下だけの規則（例: /private/）

@@ -137,6 +137,18 @@ const Rollback = Tool.make("rollback", {
   success: Result,
 });
 
+const SetPublication = Tool.make("set_publication", {
+  description:
+    "サイトの公開期間を置き換える。UTC の YYYY-MM-DDTHH:mm:ssZ 形式。開始・終了それぞれ null で制限なし。",
+  failure: YoyouToolError,
+  parameters: Schema.Struct({
+    site: SiteField,
+    publishFrom: Schema.NullOr(Schema.String),
+    publishUntil: Schema.NullOr(Schema.String),
+  }),
+  success: Result,
+});
+
 const SetVisibility = Tool.make("set_visibility", {
   description:
     "サイト全体の公開範囲を変える。頼まれていないのに public にしないこと（共有なら invited と invite を使う）。",
@@ -331,6 +343,7 @@ const YoyouTools = Toolkit.make(
   CreateSite,
   Deploy,
   Rollback,
+  SetPublication,
   SetVisibility,
   SetPathRule,
   DeletePathRule,
@@ -441,6 +454,8 @@ const toolHandlers = (deps: ToolDeps) => {
       call((client) => client.rollback(site, revision)),
     set_path_rule: ({ path: prefix, site, visibility }) =>
       call((client) => client.putPathRule(site, { path: prefix, visibility })),
+    set_publication: ({ site, publishFrom, publishUntil }) =>
+      call((client) => client.setPublication(site, publishFrom, publishUntil)),
     set_visibility: ({ site, visibility }) =>
       call((client) => client.setVisibility(site, visibility)),
     uninvite: ({ email, path: prefix, site }) =>

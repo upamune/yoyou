@@ -132,6 +132,15 @@ export const makeApi = (fetcher: Fetch, session: SessionStore) => {
         json: { revision },
       }),
 
+    setPublication: (
+      name: string,
+      publishFrom: string | null,
+      publishUntil: string | null
+    ) =>
+      authed("PUT", `${site(name)}/publication`, Ignored, {
+        json: { publishFrom, publishUntil },
+      }),
+
     setVisibility: (name: string, visibility: Visibility) =>
       authed("PUT", `${site(name)}/visibility`, Ignored, {
         json: { visibility },

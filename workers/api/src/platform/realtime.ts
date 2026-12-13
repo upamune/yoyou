@@ -328,7 +328,11 @@ const attachmentFor = (
       canSend: kind === "room" && ctx.access.canWrite,
       expiresAt: Math.min(
         Date.parse(ctx.now) + CONNECTION_TTL_MS,
-        subscribedUntil
+        subscribedUntil,
+        ctx.access.publishUntil !== null &&
+          ctx.access.publishUntil !== undefined
+          ? Date.parse(ctx.access.publishUntil)
+          : Number.POSITIVE_INFINITY
       ),
       incarnation: ctx.access.incarnation,
       kind,

@@ -34,6 +34,7 @@ import {
   useDeletePathRule,
   usePutInvitation,
   usePutPathRule,
+  useSetPublication,
   useSetVisibility,
 } from "../../lib/mutations.ts";
 import { maybe } from "../../lib/optional.ts";
@@ -328,6 +329,102 @@ const NewInvitationForm = ({ site }: { readonly site: SiteDetail }) => {
   );
 };
 
+const localTime = (value: string | null | undefined) => {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  const date = new Date(value);
+
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 19);
+};
+
+const utcTime = (value: string) =>
+  value === "" ? null : new Date(value).toISOString().replace(".000Z", "Z");
+
+const PublicationForm = ({ site }: { readonly site: SiteDetail }) => {
+  const save = useSetPublication(site.name);
+  const [from, setFrom] = useState(localTime(site.publishFrom));
+  const [until, setUntil] = useState(localTime(site.publishUntil));
+  const publishFrom = utcTime(from);
+  const publishUntil = utcTime(until);
+
+  const invalid =
+    publishFrom !== null &&
+    publishUntil !== null &&
+    publishUntil <= publishFrom;
+
+  const unchanged =
+    publishFrom === (site.publishFrom ?? null) &&
+    publishUntil === (site.publishUntil ?? null);
+
+  return (
+    <Section
+      title="公開期間"
+      description={`空欄は制限なし。期間外は全パスでオーナーと編集者だけが閲覧できます。日時は ${new Intl.DateTimeFormat().resolvedOptions().timeZone} で指定します。`}
+    >
+      <form
+        className="space-y-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+
+          if (!invalid && !unchanged) {
+            save.mutate({ publishFrom, publishUntil });
+          }
+        }}
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          {(
+            [
+              ["開始日時", from, setFrom],
+              ["終了日時", until, setUntil],
+            ] as const
+          ).map(([label, value, setValue]) => (
+            <div className="min-w-0" key={label}>
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor={label}>{label}</label>
+                <Button
+                  aria-label={`${label}を解除`}
+                  disabled={value === "" || save.isPending}
+                  onClick={() => setValue("")}
+                  size="sm"
+                  variant="ghost"
+                >
+                  解除
+                </Button>
+              </div>
+              <Input
+                aria-invalid={invalid}
+                disabled={save.isPending}
+                id={label}
+                max="9999-12-31T23:59:59"
+                onChange={(event) => setValue(event.currentTarget.value)}
+                step="1"
+                type="datetime-local"
+                value={value}
+              />
+            </div>
+          ))}
+          <Button
+            type="submit"
+            disabled={invalid || unchanged || save.isPending}
+            variant="primary"
+          >
+            公開期間を保存
+          </Button>
+        </div>
+        {invalid && (
+          <p className="text-danger text-xs" role="alert">
+            終了日時は開始日時より後にしてください。
+          </p>
+        )}
+      </form>
+    </Section>
+  );
+};
+
 export const AccessTab = ({ site }: { readonly site: SiteDetail }) => {
   const setVisibility = useSetVisibility();
   const visibilityPending = useVisibilityPending(site.name);
@@ -354,6 +451,10 @@ export const AccessTab = ({ site }: { readonly site: SiteDetail }) => {
           value={site.visibility}
         />
       </Section>
+      <PublicationForm
+        key={JSON.stringify([site.name, site.publishFrom, site.publishUntil])}
+        site={site}
+      />
       <Section
         description="パスごとに公開範囲を上書きします。最長一致の規則が勝ちます。"
         title="パス規則"

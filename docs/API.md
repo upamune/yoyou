@@ -42,6 +42,7 @@ namespaces に `@invited` を持ち、`ownerEmail` 宛てにそのサイトの e
 | DELETE | `/v1/sites/:site` | admin | サイトの削除（下記）。消し終えたら 200、R2 に残りがあれば 202 |
 | POST | `/v1/sites/:site/revisions` | deploy | デプロイ（下記） |
 | POST | `/v1/sites/:site/rollback` | deploy | ポインタを戻す `{ revision? }` |
+| PUT | `/v1/sites/:site/publication` | share ＋ 名前空間 | 公開期間を置換。日時は UTC の秒単位。例 `{"publishFrom":"2027-01-01T00:00:00Z","publishUntil":null}`。両キー必須、各 `null` は無制限。終了は開始より後。サイト一覧・詳細にも両項目を返す |
 | PUT | `/v1/sites/:site/visibility` | share ＋ 名前空間 | `{ visibility }` |
 | PUT | `/v1/sites/:site/path-rules` | share ＋ 名前空間 | `{ path, visibility }`（パス単位の上書き） |
 | DELETE | `/v1/sites/:site/path-rules?path=/x/` | share ＋ 名前空間 | パス規則を外す |

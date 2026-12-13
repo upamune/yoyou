@@ -109,6 +109,7 @@ MCP の管理ツールと同じ操作を、人が CLI から行う。どれも�
 | `yoyou sites show <site>` | `get_site` | `GET /v1/sites/:site` | deploy |
 | `yoyou sites create <site>` | `create_site` | `POST /v1/sites` | deploy ＋ 名前空間 |
 | `yoyou rollback <site> [revision]` | `rollback` | `POST /v1/sites/:site/rollback` | deploy |
+| `yoyou sites schedule <site> [--start <日時>] [--end <日時>]` | `set_publication` | `PUT /v1/sites/:site/publication` | share |
 | `yoyou visibility set <site> <v>` | `set_visibility` | `PUT /v1/sites/:site/visibility` | share |
 | `yoyou visibility set <site> <v> --path <p>` | `set_path_rule` | `PUT /v1/sites/:site/path-rules` | share |
 | `yoyou visibility clear <site> --path <p>` | `delete_path_rule` | `DELETE /v1/sites/:site/path-rules` | share |
@@ -153,6 +154,18 @@ yoyou sites delete lunch --yes               # 削除（admin）。サイト名�
   同じ DELETE を繰り返し（最大 10 回）、それでも終わらなければ「もう一度実行してください」と失敗する
   （削除中のままでも、同じコマンドを再実行すれば続きから進む。[API.md](API.md) の「サイトの削除」）。
   `--json` は最後の DELETE の応答（`removedObjects` はその 1 回で消した数）
+
+### yoyou sites schedule
+
+サイト全体の公開期間を UTC で置き換える。開始はその時刻から、終了はその時刻で閲覧を止める。
+期間中は通常の公開範囲が適用される。管理画面の「公開範囲と招待」でも端末の現地時刻で設定できる。
+
+```bash
+yoyou sites schedule lunch --start 2027-01-01T00:00:00Z --end 2027-02-01T00:00:00Z
+yoyou sites schedule lunch --start 2027-01-01T00:00:00Z  # 開始だけ
+yoyou sites schedule lunch --end 2027-02-01T00:00:00Z # 終了だけ
+yoyou sites schedule lunch                              # 両方解除
+```
 
 ### yoyou visibility / invites
 
@@ -271,6 +284,7 @@ Windows では `npx` の実体が `npx.cmd` なので、シェルを通さずに
 | `create_site` | `POST /v1/sites` | deploy ＋ 名前空間 |
 | `deploy` | `POST /v1/sites/:site/revisions` | deploy |
 | `rollback` | `POST /v1/sites/:site/rollback` | deploy |
+| `set_publication` | `PUT /v1/sites/:site/publication` | share |
 | `set_visibility` | `PUT /v1/sites/:site/visibility` | share |
 | `set_path_rule` / `delete_path_rule` | `PUT` / `DELETE /v1/sites/:site/path-rules` | share |
 | `invite` / `uninvite`（`path` でパス単位） | `PUT` / `DELETE /v1/sites/:site/invitations` | share |

@@ -20,6 +20,7 @@ const ACTION_LABEL = new Map([
   ["site.inviteLink.revoke", "招待リンクの失効"],
   ["site.pathRule.delete", "パス規則を外す"],
   ["site.pathRule.put", "パス規則の設定"],
+  ["site.publication", "公開期間の変更"],
   ["site.visibility", "公開範囲の変更"],
   ["token.issue", "トークンの発行"],
   ["token.revoke", "トークンの失効"],

@@ -26,6 +26,7 @@ import {
   SiteName,
   TokenIdParam,
   TokensQuery,
+  PublicationBody,
   VisibilityBody,
 } from "./domain.ts";
 import { Forbidden, toErrorResponse } from "./errors.ts";
@@ -59,6 +60,7 @@ import {
   putInvitation,
   putPathRule,
   rollback,
+  setPublication,
   setVisibility,
 } from "./sites.ts";
 import type { Bindings, RequestContext } from "./sites.ts";
@@ -162,6 +164,19 @@ const registerSiteRoutes = (app: Hono<Env>) => {
 };
 
 const registerSharingRoutes = (app: Hono<Env>) => {
+  app.put(
+    "/v1/sites/:site/publication",
+    async (c) =>
+      await respond(
+        c,
+        Effect.gen(function* run() {
+          const site = yield* siteParam(c);
+          const body = yield* readBody(c, PublicationBody);
+
+          return yield* setPublication(requestContext(c), site, body);
+        })
+      )
+  );
   app.put(
     "/v1/sites/:site/visibility",
     async (c) =>

@@ -7,7 +7,12 @@
  * - 閲覧者: 配信 Worker と同じ Cloudflare Access の JWT（ヘッダか、配信 Worker が発行する __Host- の Cookie）
  * - 可否: サイトの公開範囲で「読める」を決め、読める人のうち同定できた人が書ける
  */
-import { hashTokenHex, identifyViewer, readAccessConfig } from "@yoyou/access";
+import {
+  hashTokenHex,
+  identifyViewer,
+  inPublicationWindow,
+  readAccessConfig,
+} from "@yoyou/access";
 import type { KeyStore } from "@yoyou/access";
 import { Effect, Option, Schema } from "effect";
 import { flow } from "effect/Function";
@@ -28,6 +33,7 @@ export interface SiteAccess {
    * （Durable Object は名前で選ぶので、前のサイトのものに当たりうる）。
    */
   readonly incarnation: string;
+  readonly publishUntil?: string | null;
   readonly visibility: Visibility;
   /** Access で同定できた閲覧者のメールアドレス（小文字）。匿名なら null。 */
   readonly email: string | null;
@@ -137,6 +143,8 @@ const SiteAccessRows = Schema.Array(
     createdAt: Schema.String,
     deletingAt: Schema.NullOr(Schema.String),
     ownerEmail: Schema.NullOr(Schema.String),
+    publishFrom: Schema.NullOr(Schema.String),
+    publishUntil: Schema.NullOr(Schema.String),
     visibility: VisibilitySchema,
   })
 );
@@ -161,7 +169,7 @@ const loadSiteAccess = (db: D1Database, site: string, email: string | null) =>
   batch(db, "sites.access", [
     db
       .prepare(
-        `SELECT visibility, owner_email AS ownerEmail, created_at AS createdAt,
+        `SELECT visibility, publish_from AS publishFrom, publish_until AS publishUntil, owner_email AS ownerEmail, created_at AS createdAt,
                 deleting_at AS deletingAt
            FROM sites WHERE name = ?`
       )
@@ -270,7 +278,11 @@ export const resolveAccess = (input: ResolveInput) =>
 
     const role = roleOf(site.ownerEmail, email, invited);
 
-    if (!canRead(site.visibility, role)) {
+    const visibility = inPublicationWindow(site, input.nowSeconds)
+      ? site.visibility
+      : "private";
+
+    if (!canRead(visibility, role)) {
       return yield* siteNotFound();
     }
 
@@ -278,6 +290,7 @@ export const resolveAccess = (input: ResolveInput) =>
       canWrite: email !== null,
       email,
       incarnation: site.createdAt,
+      publishUntil: canRead("private", role) ? null : site.publishUntil,
       role,
       site: name,
       visibility: site.visibility,

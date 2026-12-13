@@ -325,6 +325,25 @@ interface VisibilityVars extends Undoable {
   readonly previous: Visibility;
 }
 
+export const useSetPublication = (site: string) => {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      publishFrom,
+      publishUntil,
+    }: {
+      publishFrom: string | null;
+      publishUntil: string | null;
+    }) => await runApi(api.setPublication(site, publishFrom, publishUntil)),
+    onError: failToast,
+    onSuccess: () => {
+      toast.success("公開期間を保存しました");
+    },
+    onSettled: async () => await settleSite(client, site),
+  });
+};
+
 export const useSetVisibility = () => {
   const client = useQueryClient();
 

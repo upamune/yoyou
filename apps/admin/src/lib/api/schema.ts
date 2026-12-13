@@ -45,6 +45,8 @@ const SiteFields = {
   deletingAt: NullableString,
   name: Schema.String,
   ownerEmail: NullableString,
+  publishFrom: Schema.optionalKey(NullableString),
+  publishUntil: Schema.optionalKey(NullableString),
   updatedAt: Schema.String,
   url: Schema.String,
   visibility: VisibilitySchema,

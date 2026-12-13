@@ -46,6 +46,11 @@ export interface ActionMap {
   };
   readonly "sites.delete": { readonly site: string };
   readonly "sites.list": { readonly site?: never };
+  readonly "sites.schedule": {
+    readonly site: string;
+    readonly publishFrom: string | null;
+    readonly publishUntil: string | null;
+  };
   readonly "sites.show": { readonly site: string };
   readonly "tokens.issue": {
     readonly name: string;
@@ -365,6 +370,23 @@ const SPECS = {
     build: () => ({ kind: "sites.list" }) as const,
     max: 0,
   },
+  "sites schedule": {
+    allowed: [...COMMON, "start", "end"],
+    build: ([site], values) =>
+      siteArg(site).pipe(
+        Effect.map(
+          (name) =>
+            ({
+              kind: "sites.schedule",
+              site: name,
+              publishFrom: values.start ?? null,
+              publishUntil: values.end ?? null,
+            }) as const
+        )
+      ),
+    min: 1,
+    max: 1,
+  },
   "sites show": {
     allowed: COMMON,
     build: ([site]) =>
@@ -438,7 +460,7 @@ const SPEC_TABLE = new Map<string, Spec<AdminAction>>(Object.entries(SPECS));
 const SUBCOMMANDS = {
   invites: ["list", "add", "remove"],
   links: ["create", "list", "revoke"],
-  sites: ["list", "show", "create", "delete"],
+  sites: ["schedule", "list", "show", "create", "delete"],
   tokens: ["list", "issue", "revoke"],
   visibility: ["set", "clear"],
 } satisfies Readonly<Record<string, readonly string[]>>;
