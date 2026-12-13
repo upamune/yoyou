@@ -98,7 +98,14 @@ jobs:
         with:
           install_args: node
           cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install only the locked Wrangler CLI outside the checkout
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          jq '{private: true, devDependencies: {wrangler: .devDependencies.wrangler}}' package.json > "$RUNNER_TEMP/cli/package.json"
+          cp package-lock.json "$RUNNER_TEMP/cli/"
+          cd "$RUNNER_TEMP/cli"
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Stage only static files and a minimal Worker configuration
         id: landing
         shell: bash
@@ -133,7 +140,7 @@ jobs:
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Set LANDING_CLOUDFLARE_ACCOUNT_ID in landing-production}"
           : "${CLOUDFLARE_API_TOKEN:?Set LANDING_CLOUDFLARE_API_TOKEN in landing-production}"
-          wrangler="$GITHUB_WORKSPACE/node_modules/.bin/wrangler"
+          wrangler="$RUNNER_TEMP/cli/node_modules/.bin/wrangler"
           live=$("$wrangler" deployments status --json | jq -r '.annotations["workers/message"] // ""')
           if [[ "$live" == "landing-$REVISION" ]]; then
             echo "Landing page already up to date."
