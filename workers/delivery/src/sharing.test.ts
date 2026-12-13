@@ -614,8 +614,12 @@ describe("yoyou-delivery の共有（パス単位の招待・招待リンク）"
 
       const res = await get(`/_yoyou/join/${token}`, { as: ALICE });
 
+      const html = await res.text();
+
       expect(res.status).toBe(404);
       expect(res.headers.get("x-yoyou-join-error")).toBe("not-found");
+      expect(html).toContain('<img src="data:image/webp;base64,');
+      expect(html).not.toContain(token);
     });
 
     it("別のサイトのホストで開いたリンクは not-found", async () => {

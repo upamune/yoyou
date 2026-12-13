@@ -384,6 +384,8 @@ describe("yoyou-delivery", () => {
       });
 
       expect(denied.status).toBe(404);
+      expect(denied.body).toContain("閲覧する権限がありません");
+      expect(denied.body).toContain('<img src="data:image/webp;base64,');
       expect(denied.body).toBe(missing.body);
       expect([...denied.headers]).toStrictEqual([...missing.headers]);
     });
@@ -521,7 +523,10 @@ describe("yoyou-delivery", () => {
 
       const env = { ...platform.env, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" };
 
-      await expect(statusOf("/", { as: VIEWER, env })).resolves.toBe(404);
+      const denied = await bodyOf("/", { as: VIEWER, env });
+
+      expect(denied.status).toBe(404);
+      expect(denied.body).not.toContain("/_yoyou/login");
     });
 
     it("404 にはログインへの導線を付ける", async () => {
