@@ -251,6 +251,15 @@ export const makeClient = (config: Config) => {
         json: revision === undefined ? {} : { revision },
       }),
 
+    setPublication: (
+      name: string,
+      publishFrom: string | null,
+      publishUntil: string | null
+    ) =>
+      request("PUT", `${site(name)}/publication`, JsonObject, {
+        json: { publishFrom, publishUntil },
+      }),
+
     setVisibility: (name: string, visibility: typeof Visibility.Type) =>
       request("PUT", `${site(name)}/visibility`, JsonObject, {
         json: { visibility },

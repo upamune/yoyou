@@ -34,6 +34,7 @@ import {
   listSites,
   retireRevisions,
   setCurrentRevisionStatement,
+  setPublicationStatement,
   setVisibilityStatement,
   upsertInvitationStatement,
   upsertPathInvitationStatement,
@@ -334,6 +335,8 @@ const toSiteView = (env: Bindings, site: SiteRow) => ({
   deletingAt: site.deletingAt,
   name: site.name,
   ownerEmail: site.ownerEmail,
+  publishFrom: site.publishFrom,
+  publishUntil: site.publishUntil,
   updatedAt: site.updatedAt,
   url: siteUrl(env, site.name),
   visibility: site.visibility,
@@ -785,6 +788,42 @@ const changeSharing = (
 
     return results.at(-2)?.meta.changes ?? 0;
   });
+
+export const setPublication = (
+  ctx: RequestContext,
+  name: string,
+  {
+    publishFrom,
+    publishUntil,
+  }: {
+    readonly publishFrom: string | null;
+    readonly publishUntil: string | null;
+  }
+) =>
+  changeSharing(ctx, name, "site.publication", () => {
+    if (
+      publishFrom !== null &&
+      publishUntil !== null &&
+      publishFrom >= publishUntil
+    ) {
+      return Effect.fail(
+        new BadRequest({ message: "終了日時は開始日時より後にしてください" })
+      );
+    }
+
+    return Effect.succeed({
+      detail: { publishFrom, publishUntil },
+      statements: [
+        setPublicationStatement(
+          ctx.env.DB,
+          name,
+          publishFrom,
+          publishUntil,
+          ctx.now
+        ),
+      ],
+    });
+  }).pipe(Effect.as({ site: name, publishFrom, publishUntil }));
 
 export const setVisibility = (
   ctx: RequestContext,

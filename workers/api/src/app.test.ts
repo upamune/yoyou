@@ -938,6 +938,62 @@ describe("yoyou-api", () => {
   });
 
   describe("公開範囲と招待", () => {
+    const start = "2027-01-01T00:00:00Z";
+    const end = "2027-02-01T00:00:00Z";
+
+    it.each([
+      [start, null],
+      [null, end],
+      [start, end],
+      [null, null],
+    ] as const)(
+      "公開期間 %s 〜 %s を保存できる",
+      async (publishFrom, publishUntil) => {
+        const token = await tokenFor({ scopes: ["deploy", "share"] });
+        await deployTo("lunch", token, { "index.html": "x" });
+        await expect(
+          call("/v1/sites/lunch/publication", {
+            method: "PUT",
+            token,
+            json: { publishFrom, publishUntil },
+          })
+        ).resolves.toMatchObject({ status: 200 });
+        await expect(call("/v1/sites/lunch", { token })).resolves.toMatchObject(
+          { body: { publishFrom, publishUntil } }
+        );
+        await expect(auditActions()).resolves.toContain("site.publication");
+      }
+    );
+
+    it("不正な期間や権限不足の変更を拒否する", async () => {
+      const token = await tokenFor({ scopes: ["deploy", "share"] });
+      await deployTo("lunch", token, { "index.html": "x" });
+
+      const set = async (
+        publishFrom: string | null,
+        publishUntil: string | null
+      ) =>
+        await call("/v1/sites/lunch/publication", {
+          method: "PUT",
+          token,
+          json: { publishFrom, publishUntil },
+        });
+
+      await expect(set(end, start)).resolves.toMatchObject({ status: 400 });
+      await expect(set(start, start)).resolves.toMatchObject({ status: 400 });
+      await expect(set(null, "2027-02-30T00:00:00Z")).resolves.toMatchObject({
+        status: 400,
+      });
+      await expect(
+        call("/v1/sites/lunch/publication", {
+          method: "PUT",
+          token: await tokenFor({ scopes: ["deploy"] }),
+          json: { publishFrom: start, publishUntil: null },
+        })
+      ).resolves.toMatchObject({ status: 403 });
+      await expect(auditActions()).resolves.not.toContain("site.publication");
+    });
+
     it("share スコープで公開範囲・パス規則・招待を設定できる", async () => {
       const token = await tokenFor({ scopes: ["deploy", "share"] });
       await deployTo("lunch", token, { "index.html": "x" });

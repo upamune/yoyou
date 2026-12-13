@@ -743,3 +743,17 @@ export const peekViewerEmail = (request: Request): string | null => {
 
   return claims?.email === undefined ? null : normalizeEmail(claims.email);
 };
+
+/** 公開期間は開始を含み終了を含まない。期間外はパス規則にかかわらず private。 */
+export const inPublicationWindow = (
+  {
+    publishFrom,
+    publishUntil,
+  }: {
+    readonly publishFrom: string | null;
+    readonly publishUntil: string | null;
+  },
+  nowSeconds: number
+): boolean =>
+  (publishFrom === null || Date.parse(publishFrom) <= nowSeconds * 1000) &&
+  (publishUntil === null || nowSeconds * 1000 < Date.parse(publishUntil));

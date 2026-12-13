@@ -392,6 +392,24 @@ describe("ローカルの管理 API を相手にした結合テスト", () => {
       expect(result.out).toContain("パス規則\n  なし");
     });
 
+    it("sites schedule で終了だけ指定してから解除する", async () => {
+      await cli(["sites", "create", "period"]);
+
+      const end = "2027-01-01T00:00:00Z";
+      await expect(
+        cli(["sites", "schedule", "period", "--end", end])
+      ).resolves.toMatchObject({ code: 0 });
+      const scheduled = await cli(["sites", "show", "period"]);
+      expect(scheduled.out).toContain(`公開期間: 制限なし 〜 ${end}`);
+      await expect(cli(["sites", "schedule", "period"])).resolves.toMatchObject(
+        {
+          code: 0,
+        }
+      );
+      const cleared = await cli(["sites", "show", "period"]);
+      expect(cleared.out).toContain("公開期間: 制限なし 〜 制限なし");
+    });
+
     it("visibility set でサイト全体とパス規則を変える", async () => {
       const site = await cli(["visibility", "set", "adm", "invited"]);
 
@@ -713,6 +731,7 @@ describe("ローカルの管理 API を相手にした結合テスト", () => {
         "revoke_token",
         "rollback",
         "set_path_rule",
+        "set_publication",
         "set_visibility",
         "uninvite",
         "whoami",

@@ -100,6 +100,27 @@ export const CreateSiteBody = Schema.Struct({
   visibility: Schema.optionalKey(VisibilitySchema),
 });
 
+// UTC の秒単位に統一し、存在しない日付の自動繰り上がりも拒否する。
+const PublicationTime = Schema.NullOr(
+  Schema.String.check(
+    Schema.makeFilter((value) => {
+      const time = Date.parse(value);
+
+      return (
+        (Number.isFinite(time) &&
+          new Date(time).toISOString().replace(".000Z", "Z") === value &&
+          value.length === 20) ||
+        "UTC の日時を YYYY-MM-DDTHH:mm:ssZ で指定してください"
+      );
+    })
+  )
+);
+
+export const PublicationBody = Schema.Struct({
+  publishFrom: PublicationTime,
+  publishUntil: PublicationTime,
+});
+
 export const VisibilityBody = Schema.Struct({ visibility: VisibilitySchema });
 
 export const PathRuleBody = Schema.Struct({

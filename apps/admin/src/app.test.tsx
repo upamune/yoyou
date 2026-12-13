@@ -213,6 +213,24 @@ describe("ACL 変更中の操作無効化", () => {
     }
   });
 
+  it("公開期間は開始と終了を個別に解除できる", () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <AccessTab
+          site={{
+            ...SITE,
+            publishFrom: null,
+            publishUntil: "2027-01-01T00:00:00Z",
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(html).toMatch(/aria-label="開始日時を解除"[^>]*disabled=""/u);
+    expect(html).toMatch(/aria-label="終了日時を解除"(?![^>]*disabled)/u);
+    expect(html).toContain("公開期間を保存");
+  });
+
   it("アクセスタブは変更中の公開範囲・パス規則・招待の操作を無効化する", () => {
     const client = new QueryClient();
 

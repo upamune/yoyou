@@ -429,6 +429,21 @@ const HANDLERS: Handlers = {
   "sites.create": sitesCreate,
   "sites.delete": sitesDelete,
   "sites.list": sitesList,
+  "sites.schedule": (ctx, { site, publishFrom, publishUntil }) =>
+    Effect.gen(function* run() {
+      const raw = yield* ctx.client.setPublication(
+        site,
+        publishFrom,
+        publishUntil
+      );
+
+      yield* report(
+        ctx,
+        raw,
+        site,
+        `${site} の公開期間を設定しました（${publishFrom ?? "制限なし"} 〜 ${publishUntil ?? "制限なし"}）`
+      );
+    }),
   "sites.show": sitesShow,
   "tokens.issue": tokensIssue,
   "tokens.list": tokensList,

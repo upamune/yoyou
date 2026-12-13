@@ -11,6 +11,8 @@ const OPTIONS = {
   activate: { default: true, type: "boolean" },
   api: { type: "string" },
   expires: { type: "string" },
+  start: { type: "string" },
+  end: { type: "string" },
   "expires-at": { type: "string" },
   force: { default: false, type: "boolean" },
   help: { default: false, short: "h", type: "boolean" },

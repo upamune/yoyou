@@ -12,6 +12,7 @@
 import {
   clearSessionCookie,
   identifyViewer,
+  inPublicationWindow,
   makeKeyStore,
   peekViewerEmail,
   readAccessConfig,
@@ -465,11 +466,13 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
 
     const filePath = resolveFilePath(route.path);
 
-    const visibility = effectiveVisibility(
-      record.visibility,
-      ruleForms(record.pathRules),
-      filePath
-    );
+    const visibility = inPublicationWindow(record, ctx.nowSeconds)
+      ? effectiveVisibility(
+          record.visibility,
+          ruleForms(record.pathRules),
+          filePath
+        )
+      : "private";
 
     const effective =
       preview === null ? visibility : previewVisibility(visibility);

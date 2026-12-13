@@ -33,6 +33,7 @@ yoyou は「フォルダを投げると URL が返る」ホスティング基盤
 | `invited`  | 持ち主と、招待したメールアドレスの人 |
 | `public`   | インターネットの誰でも               |
 
+- 公開期間: `set_publication { site, publishFrom, publishUntil }`（各日時は UTC の YYYY-MM-DDTHH:mm:ssZ、制限なしは null）。期間外は全パスが private。
 - サイト全体: `set_visibility { site, visibility }`
 - パス単位の上書き: `set_path_rule { site, path: "/admin/", visibility: "private" }`
 - 招待: `invite { site, email, role: "viewer" | "editor" }`（editor はデプロイもできる）。外すのは `uninvite`
@@ -70,7 +71,7 @@ yoyou は「フォルダを投げると URL が返る」ホスティング基盤
 | `create_site` | サイトを作る（デプロイでも自動で作られる） |
 | `deploy` | フォルダ（`directory`）か、パスと中身の組（`files`）をデプロイ |
 | `rollback` | 現行のリビジョンを付け替える |
-| `set_visibility` / `set_path_rule` / `delete_path_rule` | 公開範囲 |
+| `set_publication` / `set_visibility` / `set_path_rule` / `delete_path_rule` | 公開範囲 |
 | `invite` / `uninvite` | 招待（`path` でパス単位） |
 | `create_invite_link` / `list_invite_links` / `revoke_invite_link` | 招待リンク（URL は作成時のみ。期限・回数つき、失効できる） |
 | `list_tokens` / `issue_token`（`scopes` は必須） / `revoke_token` | トークン管理（admin のトークンだけ） |

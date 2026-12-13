@@ -349,6 +349,26 @@ describe("yoyou-delivery", () => {
     });
   });
 
+  const updatePeriod = async (from: string | null, until: string | null) =>
+    await platform.env.DB.prepare(
+      "UPDATE sites SET publish_from = ?, publish_until = ? WHERE name = 'lunch'"
+    )
+      .bind(from, until)
+      .run();
+
+  it("開始を含み終了を含まず、期間外は公開パスにも制限がかかる", async () => {
+    await seedLunch("public", { rules: { "/public/": "public" } });
+    await updatePeriod(new Date(NOW_MS + 1000).toISOString(), null);
+    await expect(statusOf("/")).resolves.toBe(404);
+    await updatePeriod(AT, null);
+    await expect(statusOf("/")).resolves.toBe(200);
+    await updatePeriod(null, AT);
+    await expect(statusOf("/")).resolves.toBe(404);
+    await expect(statusOf("/public/hello.html", { as: VIEWER })).resolves.toBe(
+      404
+    );
+    await expect(statusOf("/", { as: EDITOR })).resolves.toBe(200);
+  });
   describe("private", () => {
     it.each([
       ["所有者", OWNER],

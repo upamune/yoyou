@@ -340,6 +340,14 @@ describe("プラットフォーム API", () => {
   };
 
   describe("呼び出し元サイトと閲覧者の同定", () => {
+    it("公開期間外は public のサイト API も読めない", async () => {
+      await seedSite("blog", "public");
+      await t.env.DB.prepare(
+        "UPDATE sites SET publish_until = '2000-01-01T00:00:00Z' WHERE name = 'blog'"
+      ).run();
+      await expect(statusOf("blog", "/identity")).resolves.toBe(404);
+    });
+
     it("public は匿名でも読めるが書けない", async () => {
       await seedSite("blog", "public");
 
