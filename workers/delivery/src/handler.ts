@@ -21,6 +21,7 @@ import {
 import type { AccessConfig, KeyStore } from "@yoyou/access";
 import { Effect } from "effect";
 
+import { accessPage } from "./access-page.ts";
 import {
   effectiveVisibility,
   invitedRole,
@@ -123,20 +124,17 @@ const PUBLIC_CACHE_CONTROL = "no-cache";
 /** 404・リダイレクト・エラーなど、コンテンツ以外の応答はキャッシュさせない。 */
 const NO_STORE_HEADERS = { "cache-control": "no-store" };
 
-const NOT_FOUND_TITLE = "404 Not Found";
-
 /**
- * 404 の本文。ログインが有効なら、サイトの有無や閲覧者にかかわらず
- * 常にログインへの導線を付ける（出し分けると存在が漏れるため）。
+ * サイトの有無や閲覧者にかかわらず同じ 404 とログイン導線を返す（存在を漏らさない）。
  */
-const notFound = (loginEnabled: boolean, url: URL | null): Response => {
-  const login =
-    !loginEnabled || url === null
-      ? ""
-      : `<p><a href="${LOGIN_PATH}?next=${encodeURIComponent(`${url.pathname}${url.search}`)}">ログインして開く</a></p>`;
-
-  return new Response(
-    `<!doctype html><html lang="ja"><meta charset="utf-8"><title>${NOT_FOUND_TITLE}</title><h1>${NOT_FOUND_TITLE}</h1><p>ページが見つからないか、閲覧する権限がありません。</p>${login}</html>`,
+const notFound = (loginEnabled: boolean, url: URL | null): Response =>
+  new Response(
+    accessPage({
+      detail: "ページが見つからないか、閲覧する権限がありません。",
+      loginNext: loginEnabled ? url : null,
+      status: 404,
+      title: "このページ、おさんぽ中みたい",
+    }),
     {
       headers: {
         ...NO_STORE_HEADERS,
@@ -145,7 +143,6 @@ const notFound = (loginEnabled: boolean, url: URL | null): Response => {
       status: 404,
     }
   );
-};
 
 const redirect = (location: string, status: 301 | 302): Response =>
   new Response(null, {
@@ -666,18 +663,15 @@ const JOIN_HEADERS = { "referrer-policy": "no-referrer" };
 const joinError = (error: JoinError): Response => {
   const { detail, status, title } = JOIN_ERRORS[error];
 
-  return new Response(
-    `<!doctype html><html lang="ja"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1><p>${detail}</p></html>`,
-    {
-      headers: {
-        ...NO_STORE_HEADERS,
-        ...JOIN_HEADERS,
-        "content-type": "text/html; charset=utf-8",
-        "x-yoyou-join-error": error,
-      },
-      status,
-    }
-  );
+  return new Response(accessPage({ detail, status, title }), {
+    headers: {
+      ...NO_STORE_HEADERS,
+      ...JOIN_HEADERS,
+      "content-type": "text/html; charset=utf-8",
+      "x-yoyou-join-error": error,
+    },
+    status,
+  });
 };
 
 /**
