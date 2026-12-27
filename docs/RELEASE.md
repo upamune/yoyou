@@ -83,9 +83,10 @@ CI でも `release-check` ジョブとして毎回動く（公開はしない）
 [Publish CLI to npm](../.github/workflows/npm.yml) は、`packages/cli/package.json` の変更が
 `main` に入ると起動する。版を上げるときは [版付け](#版付け) の 3 ファイルをまとめてコミットする。
 
-1. CLI のテストと `release:check` を実行し、生成した tarball を `npm publish --dry-run` で確認する。
-2. npm の `latest` より新しく、まだ登録されていない安定版だけを公開ジョブに渡す。
+1. npm の `latest` より新しく、まだ登録されていない安定版だけを公開対象とする。
    パッケージがまだ存在しない場合、試験版、同じ版、古い版は公開しない。
+2. CLI のテストと `release:check` を実行する。公開対象の版だけ、生成した tarball を
+   `npm publish --dry-run` で確認してから公開ジョブに渡す。公開済みの版は dry-run でも npm が拒否する。
 3. 公開ジョブは GitHub の `npm` 環境で、検査した tarball をそのまま `--provenance` 付きで公開する。
    リポジトリのコードは実行しない。OIDC の権限はこのジョブだけが持つ。
 

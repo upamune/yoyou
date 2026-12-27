@@ -56,6 +56,7 @@ jobs:
       - run: npm test -- packages/cli
       - run: npm run release:check -w @upamune/yoyou
       - name: Check the exact tarball to be published
+        if: steps.version.outputs.publish == 'true'
         run: npm publish packages/cli/dist/upamune-yoyou-*.tgz --ignore-scripts --access public --dry-run
       - uses: actions/upload-artifact@v7.0.2
         if: steps.version.outputs.publish == 'true'
