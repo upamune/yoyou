@@ -18,6 +18,9 @@ npm install -g @upamune/yoyou    # yoyou コマンドを入れる
 npx @upamune/yoyou --help        # 入れずに使う
 ```
 
+安定版は 0.1.1 から GitHub Actions で公開し、[npm の Provenance](https://docs.npmjs.com/viewing-package-provenance/) を付けている。
+[npm のパッケージページ](https://www.npmjs.com/package/@upamune/yoyou) で、公開に使ったコミットとワークフローを確認できる。
+
 ## 使い方
 
 ```bash

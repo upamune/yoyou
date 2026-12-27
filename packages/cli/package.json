@@ -1,6 +1,6 @@
 {
   "name": "@upamune/yoyou",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "yoyou の CLI。フォルダをデプロイして URL を受け取る。エージェント向けの MCP サーバーも同梱する。",
   "keywords": [
     "cli",

@@ -19,6 +19,7 @@ jobs:
     outputs:
       publish: ${{ steps.version.outputs.publish }}
       version: ${{ steps.version.outputs.version }}
+      sha512: ${{ steps.tarball.outputs.sha512 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -56,8 +57,14 @@ jobs:
       - run: npm test -- packages/cli
       - run: npm run release:check -w @upamune/yoyou
       - name: Check the exact tarball to be published
+        id: tarball
         if: steps.version.outputs.publish == 'true'
-        run: npm publish packages/cli/dist/upamune-yoyou-*.tgz --ignore-scripts --access public --dry-run
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          file="./packages/cli/dist/upamune-yoyou-$VERSION.tgz"
+          npm publish "$file" --ignore-scripts --access public --dry-run
+          echo "sha512=$(sha512sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7.0.2
         if: steps.version.outputs.publish == 'true'
         with:
@@ -84,7 +91,47 @@ jobs:
       - name: Publish the tested package with npm Trusted Publishing
         env:
           VERSION: ${{ needs.build.outputs.version }}
+          SHA512: ${{ needs.build.outputs.sha512 }}
         run: |
           file="upamune-yoyou-$VERSION.tgz"
+          echo "$SHA512  $file" | sha512sum -c -
           tar -xOf "$file" package/package.json | jq -e --arg v "$VERSION" '.name == "@upamune/yoyou" and .version == $v'
           npm publish "./$file" --ignore-scripts --registry=https://registry.npmjs.org/ --access public --provenance
+
+  verify:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Verify the npm signature, provenance and tested tarball
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA512: ${{ needs.build.outputs.sha512 }}
+        run: |
+          package="@upamune/yoyou@$VERSION"
+          # Allow for replication of the new version on the public registry.
+          for delay in 0 5 10 20 30 60 60; do
+            sleep "$delay"
+            if npm view "$package" dist.attestations.provenance.predicateType --prefer-online | grep -Fxq 'https://slsa.dev/provenance/v1'; then
+              break
+            fi
+          done
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund --save-exact --prefer-online "$package"
+          npm audit signatures --json --include-attestations > signatures.json
+          jq -e '
+            .verified[] | select(.name == "@upamune/yoyou" and .version == env.VERSION)
+            | .attestationBundles[] | select(.predicateType == "https://slsa.dev/provenance/v1")
+            | .bundle.dsseEnvelope.payload | @base64d | fromjson
+            | .predicate.buildDefinition as $build
+            | .subject[0].digest.sha512 == env.SHA512
+              and $build.externalParameters.workflow.repository == "https://github.com/upamune/yoyou"
+              and $build.externalParameters.workflow.path == ".github/workflows/npm.yml"
+              and $build.externalParameters.workflow.ref == "refs/heads/main"
+              and $build.resolvedDependencies[0].digest.gitCommit == env.GITHUB_SHA
+          ' signatures.json

@@ -88,7 +88,11 @@ CI でも `release-check` ジョブとして毎回動く（公開はしない）
 2. CLI のテストと `release:check` を実行する。公開対象の版だけ、生成した tarball を
    `npm publish --dry-run` で確認してから公開ジョブに渡す。公開済みの版は dry-run でも npm が拒否する。
 3. 公開ジョブは GitHub の `npm` 環境で、検査した tarball をそのまま `--provenance` 付きで公開する。
-   リポジトリのコードは実行しない。OIDC の権限はこのジョブだけが持つ。
+   公開前にビルド時の SHA-512 と照合する。リポジトリのコードは実行しない。OIDC の権限はこのジョブだけが持つ。
+4. 公開権限を持たない別のジョブが npm からその版をインストールし、`npm audit signatures` で署名を検証する。
+   CLI 自身の [Provenance](https://docs.npmjs.com/viewing-package-provenance/) に記録された SHA-512、
+   コミット、リポジトリ、ブランチ、ワークフローが今回のビルドと一致しなければ失敗する。
+   この時点で公開は完了しているため、検証に失敗した場合は原因を確認して検証ジョブだけを再実行する。
 
 再試行は GitHub Actions で `main` を選んで手動実行する。
 未公開の新しい安定版があれば実際に公開される。公開後は [公開後の確認](#公開後の確認) を行う。
@@ -137,6 +141,15 @@ git push origin cli-v<版>
 - タグは `cli-v<版>`（Worker と区別するため `cli-` を付ける）。公開に失敗したら作ったタグを消す（`git tag -d cli-v<版>`）
 
 ## 公開後の確認
+
+初回の `0.1.0` は手元で公開したため、Provenance が付くのは安定版の `0.1.1` から。
+空のディレクトリで次のように確認できる。依存パッケージにも証明があるため、CLI 自身の結果を確認する。
+
+```bash
+npm install --ignore-scripts --save-exact @upamune/yoyou@<版>
+npm audit signatures --json --include-attestations > signatures.json
+jq -e '.verified[] | select(.name == "@upamune/yoyou") | .attestations.provenance.predicateType' signatures.json
+```
 
 ```bash
 npm view @upamune/yoyou@<版> version bin dist-tags   # 版・bin・latest
