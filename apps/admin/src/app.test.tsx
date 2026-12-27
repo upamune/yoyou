@@ -20,6 +20,7 @@ import { keys } from "./lib/queries.ts";
 import { session } from "./lib/runtime.ts";
 import { router } from "./router.tsx";
 import { AccessTab } from "./routes/site/access.tsx";
+import { RevisionsTab } from "./routes/site/revisions.tsx";
 import { VisibilityCell } from "./routes/sites.tsx";
 
 const SITE: SiteDetail = {
@@ -135,6 +136,19 @@ describe("共有パネル", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([null, "/docs/", "/docs/secret/"])(
+    "共有パネルの「開く」はログインを通し、表示用 URL はそのままにする（%s）",
+    (path) => {
+      const html = render(path);
+      const next = path ?? "/";
+
+      expect(html).toContain(
+        `href="${SITE.url}_yoyou/login?next=${encodeURIComponent(next)}"`
+      );
+      expect(html).toContain(`title="${SITE.url}${next.slice(1)}"`);
+    }
+  );
+
   it("パスの共有では、そのパスの招待とサイト全体の招待・所有者を並べる", () => {
     const html = render("/docs/");
 
@@ -169,6 +183,38 @@ describe("共有パネル", () => {
     expect(html).toContain("share か admin の権限が要ります");
     expect(html).not.toContain("招待するメールアドレス");
   });
+});
+
+describe("リビジョン", () => {
+  it.each(["private", "public"] as const)(
+    "%s のプレビューはログイン後に選んだ版を開く",
+    (visibility) => {
+      const site: SiteDetail = {
+        ...SITE,
+        visibility,
+        revisions: [
+          {
+            createdAt: SITE.createdAt,
+            fileCount: 1,
+            number: 1,
+            status: "ready",
+            tokenId: null,
+            totalBytes: 10,
+          },
+        ],
+      };
+
+      const html = renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <RevisionsTab site={site} />
+        </QueryClientProvider>
+      );
+
+      expect(html).toContain(
+        `href="${SITE.url}_yoyou/login?next=%2Frev%2F1%2F"`
+      );
+    }
+  );
 });
 
 describe("公開範囲のバッジ", () => {

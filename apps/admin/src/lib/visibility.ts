@@ -2,7 +2,7 @@
  * 公開範囲の表示と判定（配信 Worker の判定の写し。docs/DELIVERY.md の「公開範囲の判定」）。
  * 画面で「このパスは誰に見えるか」を出すために使う。正は配信 Worker で、ここは説明用。
  */
-import type { PathRule, Visibility } from "./api/schema.ts";
+import type { PathRule, SiteDetail, Visibility } from "./api/schema.ts";
 
 export const VISIBILITIES: readonly Visibility[] = [
   "public",
@@ -98,15 +98,39 @@ export const pathRuleProblem = (path: string): string | null => {
   return /[\u0000-\u001F\u007F]/u.test(path) ? "制御文字は使えません" : null;
 };
 
+type OpenSite = Pick<
+  SiteDetail,
+  "url" | "visibility" | "publishFrom" | "publishUntil"
+> & {
+  readonly pathRules?: readonly PathRule[];
+};
+
 /**
- * 管理画面の「開く」の行き先。public 以外のサイトは、サイトのホストにセッションが無いと配信 Worker が 404 を返すので、
- * ログインの入口（配信 Worker の /_yoyou/login。管理ホストで認証してサイトのトップへ戻る）を通す
- * （docs/DELIVERY.md の「Access の設定とログイン導線」）。コピー・共有する URL はサイトの URL のまま。
+ * 管理画面の「開く」専用。管理ホストのセッションはサイトに届かないため、
+ * 閲覧に認証が要るページはサイトログインを通して元のパスへ戻す。
+ * プレビューは public でも招待制。コピー・共有用の URL は変更しない。
  */
-export const openUrl = (site: {
-  readonly url: string;
-  readonly visibility: Visibility;
-}): string =>
-  site.visibility === "public"
-    ? site.url
-    : new URL("/_yoyou/login?next=%2F", site.url).href;
+export const openUrl = (site: OpenSite, path = "/"): string => {
+  const { publishFrom = null, publishUntil = null } = site;
+  const now = Date.now();
+
+  const inWindow =
+    (publishFrom === null || now >= Date.parse(publishFrom)) &&
+    (publishUntil === null || now < Date.parse(publishUntil));
+
+  const url = new URL(site.url);
+
+  if (
+    inWindow &&
+    !path.startsWith("/rev/") &&
+    effectiveVisibility(site.visibility, site.pathRules ?? [], path) ===
+      "public"
+  ) {
+    url.pathname = path;
+  } else {
+    url.pathname = "/_yoyou/login";
+    url.searchParams.set("next", path);
+  }
+
+  return url.href;
+};

@@ -9,9 +9,10 @@ import { Command } from "cmdk";
 import type { ReactNode } from "react";
 
 import { logout } from "../lib/logout.ts";
-import { sitesQuery } from "../lib/queries.ts";
+import { siteQuery, sitesQuery } from "../lib/queries.ts";
 import { ui, useUi } from "../lib/ui-store.ts";
 import { usePermissions } from "../lib/use-session.ts";
+import { openUrl } from "../lib/visibility.ts";
 import { copyText } from "./copy-button.tsx";
 import {
   CopyIcon,
@@ -103,8 +104,7 @@ const SiteCommands = () => {
 };
 
 const CurrentSiteCommands = ({ site }: { readonly site: string }) => {
-  const sites = useQuery(sitesQuery());
-  const url = sites.data?.find((item) => item.name === site)?.url;
+  const { data: current } = useQuery(siteQuery(site));
 
   return (
     <Command.Group heading={`このサイト（${site}）`}>
@@ -116,12 +116,12 @@ const CurrentSiteCommands = ({ site }: { readonly site: string }) => {
       >
         共有パネルを開く
       </Item>
-      {url === undefined ? null : (
+      {current === undefined ? null : (
         <>
           <Item
             icon={<CopyIcon />}
             onSelect={() => {
-              void copyText(url, "URL をコピーしました");
+              void copyText(current.url, "URL をコピーしました");
             }}
             shortcut="c"
             value={`current copy ${site}`}
@@ -131,7 +131,7 @@ const CurrentSiteCommands = ({ site }: { readonly site: string }) => {
           <Item
             icon={<ExternalIcon />}
             onSelect={() => {
-              window.open(url, "_blank", "noreferrer");
+              window.open(openUrl(current), "_blank", "noreferrer");
             }}
             value={`current open ${site}`}
           >

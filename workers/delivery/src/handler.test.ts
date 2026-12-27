@@ -761,6 +761,145 @@ describe("yoyou-delivery", () => {
     };
   };
 
+  describe("ページを直接開いたときの自動ログイン", () => {
+    const navigation = {
+      "Sec-Fetch-Dest": "document",
+      "Sec-Fetch-Mode": "navigate",
+    };
+
+    it.each([
+      [OWNER, 200, "docs"],
+      [STRANGER, 404, "ログインして開く"],
+    ] as const)(
+      "非公開のページに %s で戻ると %i で止まる",
+      async (email, status, text) => {
+        await seedLunch("private");
+        const path = "/docs/?q=%E6%97%A5%20a&next=%2Fother";
+        const start = await get(path, { headers: navigation });
+        const target = new URL(start.headers.get("location") ?? "");
+        expect({
+          status: start.status,
+          cache: start.headers.get("cache-control"),
+          referrer: start.headers.get("referrer-policy"),
+          target: target.origin + target.pathname,
+          host: target.searchParams.get("host"),
+          next: target.searchParams.get("next"),
+        }).toStrictEqual({
+          status: 302,
+          cache: "no-store",
+          referrer: "no-referrer",
+          target: `https://admin.${BASE_DOMAIN}/auth/site`,
+          host: `lunch.${BASE_DOMAIN}`,
+          next: path,
+        });
+        const state = target.searchParams.get("state") ?? "";
+        const code = await seedAuthCode({ email, state });
+
+        const callback = await get(authCallbackPath(code, state, path), {
+          headers: {
+            ...navigation,
+            Cookie: pairOf(setCookieOf(start, LOGIN_STATE_COOKIE)),
+          },
+        });
+
+        expect(callback.status).toBe(302);
+        expect(callback.headers.get("location")).toBe(
+          `https://lunch.${BASE_DOMAIN}${path}`
+        );
+
+        const page = await get(path, {
+          headers: {
+            ...navigation,
+            Cookie: pairOf(setCookieOf(callback, SESSION_COOKIE)),
+          },
+        });
+
+        expect(page.status).toBe(status);
+        await expect(page.text()).resolves.toContain(text);
+      }
+    );
+
+    it("招待制・非公開パス・プレビューと存在しないサイトやファイルを区別させない", async () => {
+      await seedLunch("public", {
+        rules: { "/docs/": "private", "/drafts/": "invited" },
+      });
+
+      const targets = [
+        [`lunch.${BASE_DOMAIN}`, "/docs/"],
+        [`lunch.${BASE_DOMAIN}`, "/drafts/plan.html"],
+        [`lunch.${BASE_DOMAIN}`, "/rev/1/"],
+        [`lunch.${BASE_DOMAIN}`, "/rev/999/"],
+        [`lunch.${BASE_DOMAIN}`, "/missing"],
+        [`missing.${BASE_DOMAIN}`, "/docs/"],
+      ] as const;
+
+      const results = await Promise.all(
+        targets.map(async ([host, path]) => {
+          const res = await get(path, { headers: navigation, host });
+          const url = new URL(res.headers.get("location") ?? "");
+
+          return [
+            res.status,
+            url.pathname,
+            url.searchParams.get("host"),
+            url.searchParams.get("next"),
+          ];
+        })
+      );
+
+      expect(results).toStrictEqual(
+        targets.map(([host, path]) => [302, "/auth/site", host, path])
+      );
+      await expect(textOf("/", { headers: navigation })).resolves.toBe("v2");
+    });
+
+    it("権限不足・ログイン失敗・認証未設定のときは自動でやり直さない", async () => {
+      await seedLunch("private");
+
+      const disabled = {
+        ...platform.env,
+        ACCESS_TEAM_DOMAIN: "",
+        ACCESS_AUD: "",
+      };
+
+      const attempts = await Promise.all([
+        get("/", { as: STRANGER, headers: navigation }),
+        get("/", { env: disabled, headers: navigation }),
+        get("/_yoyou/auth?state=invalid", { headers: navigation }),
+        get("/", {
+          headers: { ...navigation, Cookie: `${SESSION_COOKIE}=invalid` },
+        }),
+      ]);
+
+      for (const res of attempts) {
+        expect(res.status).toBe(404);
+        expect(res.headers.has("location")).toBeFalsy();
+        expect(setCookies(res)).toStrictEqual([]);
+      }
+    });
+
+    it("画像・iframe・fetch・先読み・HEAD からはログインを始めない", async () => {
+      await seedLunch("private");
+
+      const requests = [
+        { "Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors" },
+        { ...navigation, "Sec-Fetch-Dest": "iframe" },
+        { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors" },
+        { ...navigation, "Sec-Purpose": "prefetch;prerender" },
+        { ...navigation, Purpose: "prefetch" },
+      ] as const;
+
+      const statuses = await Promise.all(
+        requests.map(async (headers) => await statusOf("/", { headers }))
+      );
+
+      expect(statuses).toStrictEqual(requests.map(() => 404));
+      await expect(
+        statusOf("/", { headers: navigation, method: "HEAD" })
+      ).resolves.toBe(404);
+    });
+  });
+
   describe("/_yoyou/login（入口）", () => {
     it("state を __Host- の Cookie に置き、管理ホストの /auth/site へ送る（host・next・state を渡す）", async () => {
       const { location, res, state, stateCookie } =

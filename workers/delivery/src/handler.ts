@@ -3,7 +3,7 @@
  *
  * サブドメイン → サイト、パス → リビジョンとファイルを解決し、公開範囲（SPEC 3.4）を
  * 判定してから R2 のオブジェクトを返す。サイトが無い・ファイルが無い・閲覧者を同定できない・
- * 権限が無いは、すべて同じ 404 にして存在自体を漏らさない。
+ * 権限が無い場合は、同じ応答（未ログインの画面遷移ならログイン、それ以外は 404）で存在を漏らさない。
  * /_yoyou/client.js（同梱クライアント）はどのサイトでも同じ中身なので、D1 を引かずに返す。
  *
  * 1 リクエストあたりの外部呼び出し（docs/COST.md）: D1 は 1 往復（サイト・パス規則と、必要なら
@@ -15,8 +15,11 @@ import {
   inPublicationWindow,
   makeKeyStore,
   peekViewerEmail,
+  readAccessAssertion,
   readAccessConfig,
+  readCookieValues,
   readSessionTokens,
+  SESSION_COOKIE,
   sessionCookie,
 } from "@yoyou/access";
 import type { AccessConfig, KeyStore } from "@yoyou/access";
@@ -371,6 +374,30 @@ const storageKey = (site: string, target: ObjectTarget): string =>
         target.filePath
       );
 
+/**
+ * 非公開と存在しないページで転送の有無を変えない。ブラウザの画面遷移だけを対象にし、
+ * すでに認証情報が届いていれば、閲覧できなくてもログインを繰り返さない。
+ */
+const unavailableContent = (ctx: RequestContext) => {
+  const { request, authOrigin } = ctx;
+  const { headers } = request;
+
+  if (
+    authOrigin !== null &&
+    request.method === "GET" &&
+    headers.get("Sec-Fetch-Mode") === "navigate" &&
+    headers.get("Sec-Fetch-Dest") === "document" &&
+    !headers.has("Sec-Purpose") &&
+    !headers.has("Purpose") &&
+    readAccessAssertion(request) === null &&
+    readCookieValues(headers.get("Cookie"), SESSION_COOKIE).length === 0
+  ) {
+    return login(ctx, ctx.url);
+  }
+
+  return Effect.succeed(notFound(authOrigin !== null, ctx.url));
+};
+
 const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
   Effect.gen(function* serve() {
     const entry = cacheFor(ctx, target);
@@ -399,7 +426,7 @@ const serveObject = (ctx: RequestContext, target: ObjectTarget) =>
     );
 
     if (object === null) {
-      return notFound(ctx.authOrigin !== null, ctx.url);
+      return yield* unavailableContent(ctx);
     }
 
     const headers = contentHeaders(ctx, target);
@@ -461,7 +488,7 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
     const target = record === null ? null : targetRevisionInfo(record, preview);
 
     if (record === null || target === null) {
-      return notFound(ctx.authOrigin !== null, ctx.url);
+      return yield* unavailableContent(ctx);
     }
 
     const filePath = resolveFilePath(route.path);
@@ -478,7 +505,7 @@ const serveContent = (ctx: RequestContext, route: ContentRoute) =>
       preview === null ? visibility : previewVisibility(visibility);
 
     if (!(yield* canView(ctx, record, effective, filePath))) {
-      return notFound(ctx.authOrigin !== null, ctx.url);
+      return yield* unavailableContent(ctx);
     }
 
     return yield* serveObject(ctx, {
@@ -510,11 +537,11 @@ const restartLogin = (ctx: RequestContext): Response =>
   notFound(ctx.authOrigin !== null, new URL(nextUrl(ctx)));
 
 /**
- * /_yoyou/login: ログインの入口（Access は掛けない。404 のリンクや Identity の loginUrl はここを指す）。
+ * 直接開いたページと /_yoyou/login で共通のログイン処理。next は元のページ、または検証済みの戻り先。
  * 使い捨ての state を `__Host-` の Cookie に置き、ユーザーサイトが存在しない管理ホストの
  * 認証エンドポイント（/auth/site）へ対象サイトホスト・state・next を渡して送る（login.ts）。
  */
-const login = (ctx: RequestContext) => {
+const login = (ctx: RequestContext, next: URL) => {
   const { authOrigin } = ctx;
 
   if (authOrigin === null) {
@@ -523,7 +550,6 @@ const login = (ctx: RequestContext) => {
 
   return Effect.sync(() => {
     const state = newLoginState();
-    const next = new URL(nextUrl(ctx));
     const target = new URL(ADMIN_AUTH_PATH, authOrigin);
 
     target.searchParams.set("host", ctx.url.hostname.toLowerCase());
@@ -745,7 +771,7 @@ const dispatch = (ctx: RequestContext, route: Route) => {
   }
 
   if (route.kind === "login") {
-    return login(ctx);
+    return login(ctx, new URL(nextUrl(ctx)));
   }
 
   if (route.kind === "auth") {

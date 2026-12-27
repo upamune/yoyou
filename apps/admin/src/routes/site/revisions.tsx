@@ -17,6 +17,7 @@ import {
 } from "../../lib/format.ts";
 import { useRollback } from "../../lib/mutations.ts";
 import { useNow } from "../../lib/use-now.ts";
+import { openUrl } from "../../lib/visibility.ts";
 
 const STATUS: Readonly<
   Record<
@@ -28,9 +29,6 @@ const STATUS: Readonly<
   ready: { label: "準備完了", tone: "muted" },
   uploading: { label: "アップロード中", tone: "warn" },
 };
-
-const previewUrl = (site: SiteDetail, revision: number) =>
-  `${site.url.replace(/\/$/u, "")}/rev/${revision}/`;
 
 const Actions = ({
   site,
@@ -50,7 +48,7 @@ const Actions = ({
           <a
             aria-label={`r${revision.number} をプレビュー`}
             className={buttonClass("ghost", "icon")}
-            href={previewUrl(site, revision.number)}
+            href={openUrl(site, `/rev/${revision.number}/`)}
             rel="noreferrer"
             target="_blank"
           >

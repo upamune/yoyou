@@ -85,6 +85,28 @@ describe(pathRuleProblem, () => {
 });
 
 describe(openUrl, () => {
+  const site = {
+    url: "https://memo.example.com/",
+    visibility: "public",
+    pathRules: [rule("/docs/", "private"), rule("/docs/free/", "public")],
+  } as const;
+
+  it("非公開のパスはログイン後に戻し、公開パスは直接開く", () => {
+    const login = new URL(openUrl(site, "/docs/旅の予定/"));
+    expect(login.origin).toBe("https://memo.example.com");
+    expect(login.pathname).toBe("/_yoyou/login");
+    expect(login.searchParams.get("next")).toBe("/docs/旅の予定/");
+    expect(openUrl(site, "/docs/free/")).toBe(
+      "https://memo.example.com/docs/free/"
+    );
+  });
+
+  it("公開期間外は public のパスもログインを通す", () => {
+    expect(openUrl({ ...site, publishUntil: "2020-01-01T00:00:00Z" })).toBe(
+      "https://memo.example.com/_yoyou/login?next=%2F"
+    );
+  });
+
   it("public のサイトはサイトの URL をそのまま開く", () => {
     expect(
       openUrl({ url: "https://lunch.example.com/", visibility: "public" })

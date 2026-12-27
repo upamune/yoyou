@@ -50,6 +50,7 @@ import {
   VISIBILITY_HINT,
   VISIBILITY_LABEL,
   effectiveVisibility,
+  openUrl,
 } from "../lib/visibility.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { EmptyState } from "./empty-state.tsx";
@@ -705,7 +706,7 @@ export const ShareBody = ({ target }: { readonly target: ShareTarget }) => {
         <a
           aria-label="新しいタブで開く"
           className={buttonClass("ghost", "icon")}
-          href={url}
+          href={openUrl(detail, target.path ?? "/")}
           rel="noreferrer"
           target="_blank"
         >
