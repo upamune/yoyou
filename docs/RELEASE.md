@@ -4,8 +4,8 @@ npm に載せるのは `packages/cli`（`@upamune/yoyou`、コマンド名 `yoyo
 Worker（`workers/*`）はそれぞれの Cloudflare アカウントに `wrangler deploy` するもので、
 `packages/access` / `packages/client` は Worker が取り込むので、どれも npm には出さない。
 
-いまは公開の準備まで済んでいて、まだ公開していない。公開前に CLI を使う方法は
-[公開前に手元で使う](#公開前に手元で使う)。
+初回は持ち主の npm アカウントで公開する。以降の安定版は GitHub Actions から公開できる。
+未公開の版を試す場合は [公開前に手元で使う](#公開前に手元で使う) を参照。
 
 ## 配布の形
 
@@ -78,9 +78,34 @@ CI でも `release-check` ジョブとして毎回動く（公開はしない）
 ネットワークを使わない検査（版の一致、`.mcp.json` の版とパッケージ名、`dist/yoyou.js` の shebang と実行権限、
 `npm pack --dry-run` の中身、LICENSE の一致など）は `packages/cli/scripts/package.test.ts` にあり、`mise run test` に含まれる。
 
-## 公開する
+## 安定版を自動公開する
 
-公開は持ち主が自分の npm アカウントで手元から行う。エージェントや CI には npm のトークンを渡さない。
+[Publish CLI to npm](../.github/workflows/npm.yml) は、`packages/cli/package.json` の変更が
+`main` に入ると起動する。版を上げるときは [版付け](#版付け) の 3 ファイルをまとめてコミットする。
+
+1. CLI のテストと `release:check` を実行し、生成した tarball を `npm publish --dry-run` で確認する。
+2. npm の `latest` より新しく、まだ登録されていない安定版だけを公開ジョブに渡す。
+   パッケージがまだ存在しない場合、試験版、同じ版、古い版は公開しない。
+3. 公開ジョブは GitHub の `npm` 環境で、検査した tarball をそのまま `--provenance` 付きで公開する。
+   リポジトリのコードは実行しない。OIDC の権限はこのジョブだけが持つ。
+
+再試行は GitHub Actions で `main` を選んで手動実行する。
+未公開の新しい安定版があれば実際に公開される。公開後は [公開後の確認](#公開後の確認) を行う。
+
+### Trusted Publishing の設定
+
+初回の公開後に [npm の Trusted Publisher](https://docs.npmjs.com/trusted-publishers/) を登録する。
+GitHub の `npm` 環境でデプロイを `main` ブランチに限定し、npm 側でもリポジトリ・ワークフロー名・
+環境名を指定する。GitHub Secrets への npm トークンの登録は不要。
+
+```bash
+npm trust github @upamune/yoyou --repository upamune/yoyou --file npm.yml --environment npm --allow-publish
+npm trust list @upamune/yoyou
+```
+
+## 初回の公開と試験版
+
+初回と試験版は持ち主が自分の npm アカウントで認証する。エージェントや CI には npm のトークンを渡さない。
 
 前提:
 
@@ -107,9 +132,7 @@ git push origin cli-v<版>
 - 公開するのは `release:check` がインストールして動かした tarball そのもの（`npm publish <tarball>`）。
   パッケージのディレクトリから `npm publish` し直すと、確かめたものと別に詰め直すことになる
 - `--access public`: スコープ付きのパッケージは既定で非公開扱いになるため（`publishConfig.access` にも書いてある）
-- provenance（`--provenance`）は付けない。npm の provenance は GitHub Actions などの CI から OIDC で公開するときにしか
-  作れないため。CI からの公開（npm の trusted publishing）に移るときに、公開用のワークフローと合わせて付ける
-  （npm 側の設定はパッケージごとなので、最初の版は手元から出す）
+- 手元から公開するときは `--provenance` を付けない。来歴証明は自動公開のジョブで付ける。
 - タグは `cli-v<版>`（Worker と区別するため `cli-` を付ける）。公開に失敗したら作ったタグを消す（`git tag -d cli-v<版>`）
 
 ## 公開後の確認
