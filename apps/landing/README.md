@@ -1,8 +1,8 @@
 # yoyou Landing Page
 
-AI エージェントでページを公開する流れと公開範囲の選び方を、操作できるサンプルで紹介する。構成図と FAQ、セットアップ手順へのリンクも掲載している。
+旅のしおり（招待制）、支出グラフ（非公開）、登壇資料（一般公開）を例に、AI エージェントや CLI でページを公開する流れを紹介する。操作できるプレビューはこのページ内で完結する。「はじめる」では AI エージェントにセットアップを頼むプロンプトを、手順書の URL と一緒にコピーできる。
 
-CSS と JavaScript は `public/index.html` にインラインで記述する。構成図は `public/diagram-icons.svg` と、紙飛行機のイラスト `public/flight.svg` のキツネの顔を参照する。ビルドは不要で、`public/` を Cloudflare Workers Static Assets でそのまま配信できる。
+CSS と JavaScript は `public/index.html` にインラインで記述する。構成図は `public/diagram-icons.svg` と `public/flight.svg#fox-face` を参照する。ビルドは不要で、`public/` を Cloudflare Workers Static Assets でそのまま配信できる。
 
 ## 手元で確認する
 
@@ -11,6 +11,33 @@ python3 -m http.server 4321 --directory apps/landing/public
 ```
 
 ブラウザで `http://localhost:4321/` を開く。
+
+## 紙飛行機のアニメーション
+
+冒頭では最初に `public/flight.webp` を表示する。紙飛行機が画面に入ると無音の `public/flight.mp4` を読み込み、5 秒の飛行を繰り返す。画面外に出ると自動で停止し、再び表示されると再生を再開する。自動再生が許可されない場合は静止画を表示する。端末で動きを減らす設定を有効にしている場合と JavaScript が無効の場合は、静止画だけを読み込む。
+
+[Blender のシーン](../../assets/brand/3d/yoyou.blend) を編集したら、リポジトリのルートから Blender 5.2、`cwebp`、FFmpeg で書き出す。静止画には先頭フレームを使う。動画には同じポーズに戻る 151 フレーム目を含めない。
+
+```bash
+mkdir -p dist/mascot
+blender -b assets/brand/3d/yoyou.blend -o "$PWD/dist/mascot/flight-" -f 1
+cwebp -q 92 -m 6 -sharp_yuv -alpha_q 100 -resize 1240 932 \
+  dist/mascot/flight-0001.png -o apps/landing/public/flight.webp
+
+blender -b assets/brand/3d/yoyou.blend --python-exit-code 1 \
+  --python-expr 'import bpy
+s = bpy.context.scene
+s.render.resolution_x, s.render.resolution_y = 1240, 932
+s.cycles.samples, s.cycles.max_bounces = 16, 5
+s.cycles.use_adaptive_sampling = s.cycles.use_animated_seed = False' \
+  -o "$PWD/dist/mascot/flight-" -a
+ffmpeg -framerate 30 -start_number 1 -i dist/mascot/flight-%04d.png \
+  -filter_complex "color=c=0xfcfaf4:s=1240x932:r=30,format=rgba[paper];[paper][0:v]overlay=shortest=1:format=rgb,scale=out_color_matrix=bt709,format=yuv420p" \
+  -an -c:v libx264 -preset slow -crf 18 -colorspace bt709 -color_primaries bt709 \
+  -color_trc bt709 -movflags +faststart -frames:v 150 apps/landing/public/flight.mp4
+```
+
+背景色を変更するときは `index.html` の `--paper` に合わせて FFmpeg の `color` も変更する。
 
 ## main からの自動デプロイ
 

@@ -61,7 +61,6 @@
       }
 
       button,
-      input,
       select {
         font: inherit;
         color: inherit;
@@ -200,8 +199,37 @@
       }
 
       .flight {
+        position: relative;
         width: 104%;
+      }
+
+      .flight img,
+      .flight video {
+        display: block;
+        width: 100%;
         height: auto;
+      }
+
+      .flight video {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        /* Soften any difference between the decoder's paper color and --paper. */
+        mask-image:
+          linear-gradient(to right, transparent, black 2% 98%, transparent),
+          linear-gradient(transparent, black 2% 98%, transparent);
+        mask-composite: intersect;
+        pointer-events: none;
+      }
+
+      .flight video.ready {
+        opacity: 1;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .flight video {
+          display: none;
+        }
       }
 
       h1 {
@@ -300,9 +328,62 @@
         fill: currentColor;
       }
 
-      .band {
+      #how {
+        padding-block: clamp(3.5rem, 6vw, 5.5rem);
         border-block: 1px solid var(--rule);
         background: var(--wash);
+      }
+
+      #how h2 {
+        text-align: center;
+        margin-bottom: 1.5rem;
+      }
+
+      .examples {
+        display: flex;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0 auto clamp(1.5rem, 3vw, 2.5rem);
+        padding: 0.25rem;
+        gap: 0.25rem;
+        border: 1px solid #d6d1c5;
+        border-radius: 1rem;
+        background: var(--paper);
+      }
+
+      .examples button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 44px;
+        padding-inline: 1.25rem;
+        font-size: 0.975rem;
+        font-weight: 550;
+        color: var(--text);
+        border-radius: 0.75rem;
+      }
+
+      .examples [aria-pressed="true"] {
+        color: white;
+        background: var(--ink);
+      }
+
+      .examples [aria-pressed="true"] svg {
+        color: #ffa450;
+      }
+
+      .demo {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        gap: clamp(0.5rem, 2vw, 2rem);
+      }
+
+      .flow-arrow {
+        place-self: center;
+        width: 2rem;
+        height: 2rem;
+        color: #847e74;
       }
 
       .split {
@@ -337,10 +418,21 @@
       }
 
       .terminal {
-        margin-top: 1.625rem;
-        padding: 0.625rem 1.375rem 1.5rem;
+        display: flex;
+        flex-direction: column;
+        padding: 0.5rem clamp(1.25rem, 2.25vw, 2rem) 1.5rem;
         border-radius: 1rem;
         background: #262421;
+        color: #fffdf7;
+      }
+
+      .terminal p {
+        color: #c4c1ba;
+        font-size: 0.975rem;
+        margin-bottom: 1.25rem;
+      }
+
+      .terminal p code {
         color: #fffdf7;
       }
 
@@ -390,16 +482,35 @@
 
       .copy [role="status"] {
         position: absolute;
-        right: 0;
-        bottom: 100%;
+        z-index: 1;
+        right: -0.5rem;
+        top: 50%;
+        transform: translateY(-50%);
         width: max-content;
+        color: #ffe3bd;
+        font-size: 0.8rem;
+        pointer-events: none;
       }
 
       .copy [role="status"] span {
         display: block;
-        background: var(--ink);
-        padding: 0.375rem 0.75rem;
+        background: #262421;
+        padding: 0.5rem;
         border-radius: 0.5rem;
+      }
+
+      /* Reserve the tallest option's space so switching never moves the preview. */
+      .variants {
+        display: grid;
+      }
+
+      .variants > * {
+        grid-area: 1 / 1;
+        min-width: 0;
+      }
+
+      .variants > [inert] {
+        visibility: hidden;
       }
 
       .command {
@@ -409,9 +520,19 @@
         overflow-wrap: anywhere;
       }
 
-      .command + .command {
+      .terminal > .variants {
+        margin-top: auto;
+      }
+
+      .terminal > .command {
         color: #d5d2ca;
-        margin-top: 0.5rem;
+        border-top: 1px solid #ffffff21;
+        margin-top: auto;
+        padding-top: 1rem;
+      }
+
+      .terminal p + .command {
+        padding-bottom: 1.5rem;
       }
 
       .command > :first-child {
@@ -422,14 +543,20 @@
         font: inherit;
       }
 
+      #command {
+        white-space: pre-wrap;
+        font-size: 0.925em;
+      }
+
       #prompt {
-        text-wrap: balance;
+        text-wrap: pretty;
         word-break: auto-phrase;
         font-family: "Geist", sans-serif;
         font-weight: 400;
       }
 
       .browser {
+        container-type: inline-size;
         background: white;
         border: 1px solid #cdc9bf;
         border-radius: 1.125rem;
@@ -443,7 +570,8 @@
         position: relative;
         background: #fcfbf8;
         border-bottom: 1px solid var(--rule);
-        justify-content: center;
+        padding-inline: 5rem 1.375rem;
+        gap: 0.5rem;
         height: 3.25rem;
         font: 0.875rem var(--mono);
         color: var(--text);
@@ -462,135 +590,368 @@
           2rem 0 #d3cfc6;
       }
 
-      .arrows {
-        position: absolute;
-        right: 0.5rem;
+      .audience > span {
         display: flex;
-      }
-
-      .arrows button {
-        display: grid;
-        place-items: center;
-        width: 2.375rem;
-        height: 44px;
-      }
-
-      #previous svg {
-        transform: rotate(180deg);
+        align-items: center;
+        justify-content: end;
+        gap: 0.35rem;
+        font:
+          500 0.8125rem "Geist",
+          sans-serif;
       }
 
       .sample {
-        padding: 1.875rem clamp(1.25rem, 3.5vw, 3.25rem) 2rem;
+        --gutter: clamp(1rem, 7cqi, 2.25rem);
         min-height: 17.75rem;
+        display: flex;
+        flex-direction: column;
       }
 
-      h3 {
-        margin-bottom: 1.25rem;
-        font-size: 1.4375rem;
-        font-weight: 600;
+      .sample h3 {
+        font-size: clamp(1.125rem, 5cqi, 1.5rem);
+        line-height: 1.35;
+        font-weight: 650;
         letter-spacing: -0.035em;
+        text-wrap: balance;
+        word-break: auto-phrase;
       }
 
-      .poll button {
+      .sample button {
+        min-height: 44px;
+        min-width: 44px;
+        font-weight: 550;
+        font-size: 0.9375rem;
+        color: var(--text);
+      }
+
+      .sample button:focus-visible {
+        outline-offset: -3px;
+      }
+
+      .trip-cover {
+        position: relative;
         display: flex;
         align-items: center;
-        gap: 0.75rem;
-        width: 100%;
-        padding: 0 0.875rem;
-        min-height: 3.125rem;
-        text-align: left;
-        font-weight: 500;
-        background: linear-gradient(
-          to right,
-          #ffe3bd var(--share),
-          #f6f5f2 var(--share)
-        );
-        border-radius: 0.625rem;
+        min-height: clamp(5rem, 21cqi, 6.25rem);
+        padding-inline: var(--gutter);
+        color: #163f48;
+        background: #e5f5f8;
+        overflow: hidden;
       }
 
-      .poll button + button {
-        margin-top: 0.6rem;
+      .coast {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        width: min(63%, 18rem);
+        height: auto;
       }
 
-      .poll .count {
-        margin-left: auto;
-        font-variant-numeric: tabular-nums;
+      .trip-cover div {
+        position: relative;
       }
 
-      .poll .icon {
-        width: 1em;
+      .trip-cover span {
+        display: block;
+        margin-bottom: 0.25rem;
+        font: 500 0.8125rem var(--mono);
+        color: #325f69;
       }
 
-      #notes {
-        height: 7.625rem;
-        overflow: auto;
-        overflow-wrap: anywhere;
+      .trip-cover h3 {
+        font-size: clamp(1.25rem, 6.1cqi, 1.875rem);
+      }
+
+      .days {
+        display: flex;
+        border-bottom: 1px solid #e5ebeb;
+      }
+
+      .days button {
+        flex: 1;
+      }
+
+      .days [aria-pressed="true"] {
+        color: #086966;
+        box-shadow: inset 0 -2px;
+      }
+
+      .itinerary {
+        flex: 1;
+        padding: 0.625rem var(--gutter) 0.875rem;
+      }
+
+      .itinerary ol {
+        display: grid;
+        grid-template-rows: repeat(3, 1fr);
+        padding: 0;
+        margin: 0;
+        list-style: none;
+      }
+
+      .itinerary li {
+        display: flex;
+        align-items: center;
+        gap: clamp(0.625rem, 3cqi, 1.25rem);
+        min-height: 2.625rem;
+        font-size: clamp(0.875rem, 3.75cqi, 1rem);
+        line-height: 1.4;
+      }
+
+      .itinerary time {
+        color: #366563;
+        font: 500 0.925em var(--mono);
+      }
+
+      .itinerary li span {
+        display: flex;
+        align-items: center;
+        align-self: stretch;
+        position: relative;
+        padding-left: 1.5rem;
+        word-break: auto-phrase;
+      }
+
+      .itinerary li span::before,
+      .itinerary li span::after {
+        content: "";
+        position: absolute;
+        left: 0.25rem;
+        transform: translateX(-50%);
+      }
+
+      .itinerary li span::before {
+        top: 0;
+        bottom: 0;
+        border-left: 2px dotted #a7ceca;
+      }
+
+      .itinerary li:first-child span::before {
+        top: 50%;
+      }
+
+      .itinerary li:last-child span::before {
+        bottom: 50%;
+      }
+
+      .itinerary li span::after {
+        width: 0.625rem;
+        height: 0.625rem;
+        border-radius: 50%;
+        background: white;
+        border: 2px solid #178581;
+      }
+
+      .spending {
+        --slice-0: #4c58b2;
+        --slice-1: #45aa9b;
+        --slice-2: #f7ad58;
+        --slice-3: #d38699;
+        padding: 1.125rem var(--gutter);
+      }
+
+      .spending .row {
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+
+      .months,
+      .pages {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .months button,
+      .pages button {
+        border-radius: 0.75rem;
+      }
+
+      .months [aria-pressed="true"] {
+        color: #38449c;
+        background: #eeefff;
+      }
+
+      .breakdown {
+        display: grid;
+        grid-template-columns: 45% 1fr;
+        align-items: center;
+        flex: 1;
+        gap: 7%;
+      }
+
+      .donut,
+      .donut div {
+        display: grid;
+        place-items: center;
+        align-content: center;
+        border-radius: 50%;
+        aspect-ratio: 1;
+      }
+
+      .donut div {
+        width: 74%;
+        background: white;
+        font-size: 0.8125rem;
+        color: var(--text);
+        gap: 0.15rem;
+      }
+
+      .donut strong {
+        font-size: clamp(1rem, 4.7cqi, 1.5rem);
+        color: var(--ink);
+        letter-spacing: -0.04em;
+      }
+
+      .breakdown ul {
+        display: grid;
+        gap: 1.125rem;
         list-style: none;
         padding: 0;
-        margin: 0 0 0.5rem;
+        font-size: clamp(0.8125rem, 3.5cqi, 1rem);
       }
 
-      #notes li {
-        padding-block: 0.625rem;
-        border-bottom: 1px solid var(--rule);
-      }
-
-      form.row {
+      .breakdown li {
+        display: flex;
+        align-items: center;
         gap: 0.5rem;
       }
 
-      input {
-        min-width: 0;
+      .breakdown li::before {
+        content: "";
+        width: 0.625rem;
+        height: 0.625rem;
+        border-radius: 50%;
+        flex: none;
+        background: var(--slice-0);
+      }
+
+      .breakdown li:nth-child(2)::before {
+        background: var(--slice-1);
+      }
+      .breakdown li:nth-child(3)::before {
+        background: var(--slice-2);
+      }
+      .breakdown li:nth-child(4)::before {
+        background: var(--slice-3);
+      }
+
+      .breakdown b {
+        margin-left: auto;
+        font-weight: 550;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .slides {
         flex: 1;
-        border: 1px solid #b3afa9;
-        border-radius: 0.6rem;
-        height: 44px;
-        padding: 0.5rem;
       }
 
-      form .button {
-        min-height: 44px;
-        padding: 0.6rem 1rem;
-        border-radius: 0.6rem;
+      .slides > div {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 34%;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 1.25rem var(--gutter);
+        background: #ffdf90;
       }
 
-      .board {
-        height: 10.625rem;
-        border-radius: 0.625rem;
-        position: relative;
-        background:
-          radial-gradient(circle, #d1cfc8 1px, transparent 1.5px) center / 1rem
-            1rem,
-          #f8f7f4;
+      .slides img {
+        width: 100%;
+        height: auto;
+        transform: rotate(5deg);
       }
 
-      .pointer {
-        position: absolute;
-        left: clamp(0px, var(--x, 60%), 100% - 5rem);
-        top: clamp(0px, var(--y, 30%), 100% - 2.75rem);
-        white-space: nowrap;
-        color: #c34d00;
-        pointer-events: none;
+      .slides h3 {
+        font-weight: 750;
+        font-size: clamp(1.125rem, 5.4cqi, 1.7rem);
       }
 
-      .pointer:first-child {
-        left: clamp(0px, 100% - var(--x, 80%), 100% - 5rem);
-        top: clamp(0px, 92% - var(--y, 35%), 100% - 2.75rem);
-        color: #365f9e;
+      #slide-1 h3 {
+        font-size: clamp(1.375rem, 7.3cqi, 2.5rem);
+        line-height: 1.27;
       }
 
-      .pointer span {
-        position: relative;
-        top: 1rem;
-        background: currentColor;
-        padding: 0.25rem 0.6rem;
-        border-radius: 0.5rem;
-        font-size: 0.875rem;
+      #slide-2 {
+        background: #e0edfe;
+      }
+      #slide-3 {
+        background: #ffdfca;
+      }
+      #slide-4 {
+        background: #d4efe4;
       }
 
-      .pointer b {
-        font-weight: 500;
+      .slides p {
+        margin-top: 0.75rem;
+        color: #413b34;
+        font-size: clamp(0.875rem, 3.75cqi, 1rem);
+        line-height: 1.5;
+      }
+
+      .pages {
+        gap: 0.25rem;
+        padding-block: 0.5rem;
+      }
+
+      .pages [aria-pressed="true"] {
+        background: var(--ink);
         color: white;
+      }
+
+      @container (max-width: 27rem) {
+        .browser-bar::before {
+          display: none;
+        }
+
+        .browser-bar {
+          padding-inline: 1.125rem;
+        }
+      }
+
+      @container (max-width: 22rem) {
+        .breakdown {
+          gap: 4%;
+        }
+
+        .breakdown li {
+          gap: 0.375rem;
+        }
+
+        .spending h3 {
+          font-size: 1rem;
+        }
+      }
+
+      @container (max-width: 19rem) {
+        .browser-bar {
+          padding-inline: 0.75rem;
+        }
+
+        .audience .icon {
+          display: none;
+        }
+
+        .spending {
+          padding-inline: 0.75rem;
+        }
+
+        .itinerary li {
+          font-size: 0.8125rem;
+        }
+
+        .breakdown {
+          grid-template-columns: 43% 1fr;
+        }
+
+        .breakdown li {
+          gap: 0.25rem;
+          flex-wrap: wrap;
+        }
+
+        .breakdown li::before {
+          width: 0.5rem;
+          height: 0.5rem;
+        }
       }
 
       #architecture {
@@ -897,8 +1258,55 @@
         padding-block: clamp(3.5rem, 6vw, 5.5rem);
       }
 
+      #start h2,
       #start p {
-        max-width: 32rem;
+        text-align: center;
+      }
+
+      #start p {
+        margin-inline: auto;
+        text-wrap: balance;
+      }
+
+      .setup {
+        max-width: 55rem;
+        margin: 1.875rem auto 0;
+        padding: 1.5rem;
+        gap: 1.5rem;
+        background: var(--wash);
+        border: 1px solid var(--rule);
+        border-radius: 1.125rem;
+      }
+
+      #setup-prompt {
+        min-width: 0;
+        line-height: 1.65;
+        font-size: 1.0625rem;
+        font-weight: 500;
+        text-wrap: balance;
+        word-break: auto-phrase;
+      }
+
+      #setup-prompt a {
+        display: block;
+        width: fit-content;
+        margin-top: 0.5rem;
+        color: var(--text);
+        font: 0.875rem/1.55 var(--mono);
+        overflow-wrap: anywhere;
+        text-decoration: underline;
+        text-decoration-color: #bdb8ae;
+        text-underline-offset: 0.2em;
+      }
+
+      #setup-copy {
+        gap: 0.6rem;
+        min-width: 10rem;
+      }
+
+      #setup-prompt a:hover {
+        color: #a74000;
+        text-decoration-color: var(--orange);
       }
 
       footer {
@@ -916,7 +1324,7 @@
         a:not(.button):hover,
         summary:hover,
         .language:hover,
-        .arrows button:hover {
+        .examples [aria-pressed="false"]:hover {
           color: #a74000;
         }
 
@@ -924,8 +1332,9 @@
           background: #454038;
         }
 
-        .poll button:hover {
-          box-shadow: inset 0 0 0 1.5px #df8135;
+        .sample button[aria-pressed="false"]:hover {
+          background: #f5f5f5;
+          color: var(--ink);
         }
 
         .toolbar button:hover {
@@ -940,8 +1349,7 @@
 
         .link,
         .button,
-        .button svg,
-        .poll button {
+        .button svg {
           transition:
             color 160ms,
             background-color 160ms,
@@ -953,9 +1361,14 @@
           transform: translateX(2px);
         }
 
-        .button:active,
-        .poll button:active {
+        .button:active {
           transform: scale(0.98);
+        }
+      }
+
+      @media (min-width: 64rem) {
+        #prompt {
+          font-size: 1.125rem;
         }
       }
 
@@ -969,17 +1382,13 @@
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
-        .browser-bar::before {
-          display: none;
+        .demo {
+          gap: 0.5rem;
         }
 
-        .browser-bar {
-          justify-content: start;
-          padding-left: 1.25rem;
-        }
-
-        .sample {
-          padding-inline: 1.25rem;
+        .flow-arrow {
+          width: 1.5rem;
+          height: 1.5rem;
         }
 
         .command {
@@ -1062,21 +1471,56 @@
           padding-block: 3.5rem;
         }
 
+        #how {
+          padding-block: 3rem;
+        }
+
+        #how h2 {
+          margin-bottom: 1rem;
+        }
+
+        .examples {
+          margin-bottom: 1.25rem;
+        }
+
+        .examples button {
+          font-size: 0.9rem;
+          gap: 0.3rem;
+          padding-inline: clamp(0.4rem, 1.75vw, 1rem);
+        }
+
+        .demo {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .flow-arrow {
+          transform: rotate(90deg);
+        }
+
         .terminal {
-          padding: 0.5rem 1rem 1.25rem;
+          padding: 0.25rem 1rem 1rem;
+        }
+
+        .terminal p {
+          font-size: 0.875rem;
+          margin-bottom: 0.875rem;
         }
 
         .toolbar {
           gap: 1rem;
+          margin-bottom: 0.875rem;
         }
 
-        .sample {
-          padding-block: 1.5rem;
-          min-height: 16.875rem;
+        .terminal p + .command {
+          padding-bottom: 1rem;
         }
 
-        h3 {
-          font-size: 1.3125rem;
+        .terminal > .command {
+          padding-top: 0.75rem;
+        }
+
+        .browser-bar {
+          height: 2.75rem;
         }
 
         #faq h2 {
@@ -1088,10 +1532,20 @@
           font-size: 1rem;
         }
 
-        #start {
+        .setup {
           flex-direction: column;
-          align-items: start;
-          gap: 1.5rem;
+          align-items: stretch;
+          padding: 1.25rem;
+          margin-top: 1.5rem;
+          gap: 1.25rem;
+        }
+
+        #setup-prompt {
+          font-size: 1rem;
+        }
+
+        #setup-prompt a {
+          font-size: 0.8125rem;
         }
 
         footer {
@@ -1115,18 +1569,13 @@
           font-size: 0.8rem;
         }
 
-        .browser-bar {
-          padding-left: 0.875rem;
+        .examples .icon {
+          display: none;
         }
 
-        .sample {
-          padding-inline: 0.75rem;
-        }
-
-        .poll button {
-          gap: 0.375rem;
-          font-size: 0.9375rem;
+        .examples button {
           padding-inline: 0.625rem;
+          font-size: 0.85rem;
         }
       }
     </style>
@@ -1143,8 +1592,9 @@
         <symbol id="arrow" viewBox="0 0 24 24">
           <path d="M4 12h16m-7-7 7 7-7 7" />
         </symbol>
-        <symbol id="external" viewBox="0 0 24 24">
-          <path d="M6 18 18 6M7 6h11v11" />
+        <symbol id="clipboard" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="13" height="13" rx="2" />
+          <path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2" />
         </symbol>
       </defs>
     </svg>
@@ -1167,7 +1617,11 @@
         >
         <a class="link" href="https://github.com/upamune/yoyou/tree/main/docs">
           <span data-ja="ドキュメント" data-zh="文档">Docs</span>
-          <svg class="icon" aria-hidden="true"><use href="#external" /></svg>
+          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M8 4H5.5A2.5 2.5 0 0 0 3 6.5v8A2.5 2.5 0 0 0 5.5 17h8a2.5 2.5 0 0 0 2.5-2.5V12M12 3h5v5m0-5-8 8"
+            />
+          </svg>
         </a>
         <label class="language" hidden>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -1239,38 +1693,72 @@
             </a>
           </div>
         </div>
-        <img
-          class="flight"
-          src="./flight.svg"
-          width="620"
-          height="466"
-          alt=""
-          fetchpriority="high"
-        />
+        <div class="flight">
+          <img
+            src="./flight.webp"
+            width="1240"
+            height="932"
+            alt=""
+            fetchpriority="high"
+          />
+          <video
+            width="1240"
+            height="932"
+            aria-hidden="true"
+            muted
+            loop
+            playsinline
+          ></video>
+        </div>
       </section>
-      <section class="band" id="how">
-        <div class="wrap split">
-          <div>
-            <h2 data-ja="使い方" data-zh="用法">How it works</h2>
-            <p
-              id="cli-info"
-              hidden
-              data-ja="初期設定が済んだら、HTML や JavaScript の入ったフォルダを指定します。ビルドも設定ファイルも不要です。"
-              data-zh="配置好 yoyou 后，直接上传存放 HTML 和 JavaScript 的文件夹。无需构建，也无需配置文件。"
+      <section id="how" aria-labelledby="how-title">
+        <div class="wrap">
+          <h2 id="how-title" data-ja="使い方" data-zh="用法">How it works</h2>
+          <div
+            class="examples"
+            role="group"
+            aria-label="Choose an example"
+            data-ja="サンプルを選ぶ"
+            data-zh="选择示例"
+            hidden
+          >
+            <button
+              type="button"
+              aria-pressed="true"
+              data-example="trip"
+              data-visibility="invited"
             >
-              Once yoyou is set up, deploy a folder of HTML and JavaScript. No
-              build step or config files required.
-            </p>
-            <p id="agent-info">
-              <code>yoyou init</code
-              ><span
-                data-ja=" でスキルと MCP を設定したら、作りたいページと、誰に見せたいかを伝えます。"
-                data-zh=" 会安装技能并配置 MCP。接下来，告诉助手你想做什么页面、给谁看。"
-              >
-                sets up the skill and MCP tools. Then tell your coding agent
-                what to build and who should see it.</span
-              >
-            </p>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17" />
+              </svg>
+              <span data-ja="旅のしおり" data-zh="旅行计划">Trip plan</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed="false"
+              data-example="spend"
+              data-visibility="private"
+            >
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 3a9 9 0 1 0 11 11H10zM14 2v8h8a9 9 0 0 0-8-8Z" />
+              </svg>
+              <span data-ja="支出グラフ" data-zh="支出图表">Spending</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed="false"
+              data-example="talk"
+              data-visibility="public"
+            >
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M2 3h20M4 3v12q0 1 1 1h14q1 0 1-1V3M12 16v5m-5 1 5-4 5 4M8 8h8m-8 4h5"
+                />
+              </svg>
+              <span data-ja="登壇資料" data-zh="演示文稿">Slides</span>
+            </button>
+          </div>
+          <div class="demo">
             <div class="terminal">
               <div class="toolbar" hidden>
                 <button
@@ -1322,240 +1810,511 @@
                     data-ja="例をコピー"
                     data-zh="复制示例"
                   >
-                    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-                      <rect x="8" y="8" width="13" height="13" rx="2" />
-                      <path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2" />
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#clipboard" />
                     </svg>
                   </button>
                 </div>
               </div>
-              <div class="command">
-                <span aria-hidden="true" id="prefix">&gt;</span>
-                <code id="command" hidden>yoyou deploy ./lunch</code>
-                <span id="prompt">
-                  <span
-                    data-ja="ランチ投票を作って、招待した人だけに公開して。"
-                    data-zh="做一个午餐投票页面，只让受邀的人看。"
-                    >Build a lunch poll and publish it for invited guests
-                    only.</span
+              <div class="variants">
+                <div id="agent-info">
+                  <p>
+                    <code>yoyou init</code
+                    ><span
+                      data-ja=" を実行したら、作りたいページと公開範囲を伝えます。"
+                      data-zh=" 完成初始设置后，告诉 AI 助手你想做什么页面、给谁看。"
+                    >
+                      sets up your agent. Then tell it what to build and who
+                      should see it.</span
+                    >
+                  </p>
+                  <div class="command">
+                    <span aria-hidden="true">&gt;</span>
+                    <span class="variants" id="prompt">
+                      <span
+                        data-site="trip"
+                        data-ja="鎌倉旅行のメモを旅のしおりにまとめて。招待した友だちだけに見せたい。"
+                        data-zh="把我的镰仓旅行笔记整理成按天查看的行程表，只分享给受邀的朋友。"
+                        >Turn my Kamakura trip notes into a day-by-day
+                        itinerary. Share it only with friends I invite.</span
+                      >
+                      <span
+                        data-site="spend"
+                        data-ja="カード明細の CSV から、月ごとの支出を円グラフにして。自分だけが見られるようにして。"
+                        data-zh="用信用卡账单的 CSV 文件生成每月支出分类图表，只有我能查看。"
+                        inert
+                        >Chart my spending by month and category from this card
+                        statement CSV. Keep it private.</span
+                      >
+                      <span
+                        data-site="talk"
+                        data-ja="個人開発の発表メモをスマホで読めるスライドにして、一般公開して。"
+                        data-zh="把个人开发的演讲笔记做成适合手机阅读的幻灯片，公开给所有人查看。"
+                        inert
+                        >Turn my notes on side projects into slides that anyone
+                        can read on their phone. Make them public.</span
+                      >
+                    </span>
+                  </div>
+                </div>
+                <div id="cli-info" inert>
+                  <p
+                    data-ja="HTML が入ったフォルダをアップロードし、公開範囲を指定します。"
+                    data-zh="上传存放 HTML 文件的文件夹，然后设置谁可以查看页面。"
                   >
-                  <span
-                    data-ja="外出先でも開けるメモ帳を作って、非公開にして。"
-                    data-zh="做一个私密的便签页，让我出门时也能打开。"
-                    hidden
-                    >Make a private notes page I can open on my phone.</span
-                  >
-                  <span
-                    data-ja="みんなのカーソルが見えるボードを作って、誰でも見られるように公開して。"
-                    data-zh="做一个能看到大家光标的白板，公开发布。"
-                    hidden
-                    >Build a shared cursor board and let anyone view it.</span
-                  >
-                </span>
+                    Deploy your HTML folder, then choose who can view the page.
+                  </p>
+                  <div class="command">
+                    <span aria-hidden="true">$</span>
+                    <code id="command"></code>
+                  </div>
+                </div>
               </div>
               <div class="command">
                 <span aria-hidden="true">→</span>
-                <code id="url">https://lunch.example.com/</code>
+                <code id="url">https://trip.example.com/</code>
               </div>
             </div>
-          </div>
-          <div
-            class="browser"
-            role="group"
-            aria-label="Interactive examples"
-            data-ja="操作できるサンプル"
-            data-zh="交互示例"
-          >
-            <div class="row browser-bar">
-              <span id="domain" aria-live="polite">lunch.example.com</span>
-              <div class="arrows" hidden>
-                <button
-                  id="previous"
-                  type="button"
-                  aria-label="Previous example"
-                  data-ja="前のサンプル"
-                  data-zh="上一个示例"
-                >
-                  <svg class="icon" aria-hidden="true">
-                    <use href="#arrow" />
-                  </svg>
-                </button>
-                <button
-                  id="next"
-                  type="button"
-                  aria-label="Next example"
-                  data-ja="次のサンプル"
-                  data-zh="下一个示例"
-                >
-                  <svg class="icon" aria-hidden="true">
-                    <use href="#arrow" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div class="sample poll" data-site="lunch">
-              <h3 data-ja="今日のランチは？" data-zh="午饭吃什么？">
-                What’s for lunch?
-              </h3>
-              <button type="button" disabled style="--share: 43.75%">
-                <svg
-                  width="30"
-                  height="30"
-                  viewBox="0 0 32 32"
-                  fill="#ffbc51"
-                  stroke="#38271b"
-                  stroke-width="1.75"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <ellipse cx="16" cy="18" rx="14" ry="10" fill="white" />
-                  <path
-                    d="M6 19Q4 14 10 13q-1-6 8-6t8 7q4 3-1 7l-5 1Z"
-                    fill="#fff8e0"
-                  />
-                  <path
-                    d="M5 18q2-6 7-3 6-5 10 3 9 1 2 5-8 4-17-1Z"
-                    fill="#ed8b32"
-                  />
-                  <path d="m9 18 3 1m3 2 3-1m-2-4 2 1" stroke-linecap="round" />
-                </svg>
-                <span data-ja="スパイスカレー" data-zh="咖喱饭"
-                  >Spice curry</span
-                >
-                <span class="count" aria-live="polite">7</span>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12h14M12 5v14" />
-                </svg>
-              </button>
-              <button type="button" disabled style="--share: 31.25%">
-                <svg
-                  width="30"
-                  height="30"
-                  viewBox="0 0 32 32"
-                  fill="white"
-                  stroke="#38271b"
-                  stroke-width="1.75"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 15Q4 24 11 26l1 2h8l1-2q7-2 8-11Z" />
-                  <ellipse cx="16" cy="15" rx="13" ry="5" fill="#ffb448" />
-                  <path d="M9 15V7q0-3 3-3h4q2 0 2 3v8" fill="#ffdd78" />
-                  <path
-                    d="M12 6v9m3-10v10M9 6l19-3M9 8l19 1"
-                    stroke-linecap="round"
-                  />
-                  <ellipse cx="22" cy="14" rx="4.5" ry="3.5" />
-                  <circle
-                    cx="22.5"
-                    cy="14"
-                    r="1.6"
-                    fill="#ff8f24"
-                    stroke="none"
-                  />
-                </svg>
-                <span data-ja="醤油ラーメン" data-zh="酱油拉面"
-                  >Shoyu ramen</span
-                >
-                <span class="count" aria-live="polite">5</span>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12h14M12 5v14" />
-                </svg>
-              </button>
-              <button type="button" disabled style="--share: 25%">
-                <svg
-                  width="30"
-                  height="30"
-                  viewBox="0 0 32 32"
-                  fill="white"
-                  stroke="#38271b"
-                  stroke-width="1.75"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <ellipse cx="16" cy="18" rx="14" ry="10" />
-                  <path
-                    d="M6 20q2-4 6-5v-4q12 2 12 6l4-1-1 7-4-3q-9 5-17 0Z"
-                    fill="#eaaa59"
-                  />
-                  <path d="M10 18h1m5-3-2 4m5-3-2 4" stroke-linecap="round" />
-                  <path d="M9 13q1-7 7-5l-3 5Z" fill="#ffe076" />
-                </svg>
-                <span data-ja="焼き魚定食" data-zh="烤鱼套餐"
-                  >Grilled fish</span
-                >
-                <span class="count" aria-live="polite">4</span>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12h14M12 5v14" />
-                </svg>
-              </button>
-            </div>
-            <div class="sample" data-site="memo" hidden>
-              <h3 data-ja="メモ帳" data-zh="便签">Notes</h3>
-              <ul id="notes" aria-live="polite">
-                <li
-                  data-ja="金曜の打ち合わせは 15 時から"
-                  data-zh="周五的会议改到下午三点"
-                >
-                  Friday’s meeting moved to 3 pm
-                </li>
-                <li
-                  data-ja="ランチの投票ページを公開しました"
-                  data-zh="午餐投票已上线"
-                >
-                  The lunch poll is live
-                </li>
-              </ul>
-              <form class="row">
-                <input
-                  type="text"
-                  required
-                  maxlength="120"
-                  aria-label="New note"
-                  data-ja="新しいメモ"
-                  data-zh="新便签"
-                />
-                <button
-                  type="submit"
-                  class="button"
-                  data-ja="追加"
-                  data-zh="添加"
-                >
-                  Add
-                </button>
-              </form>
-            </div>
-            <div class="sample" data-site="cursors" hidden>
-              <h3 data-ja="カーソルを動かしてみよう" data-zh="试着移动光标">
-                Move your cursor
-              </h3>
-              <div
-                class="board"
-                tabindex="0"
-                role="group"
-                aria-label="Try the pointer or arrow keys"
-                data-ja="ポインターか矢印キーで操作"
-                data-zh="使用指针或方向键操作"
-              >
-                <div class="pointer">
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 18 18"
-                    aria-hidden="true"
-                  >
-                    <path d="M1 1 17 7 10 10 7 17Z" fill="currentColor" /></svg
-                  ><span><b>mika</b></span>
+            <svg class="icon flow-arrow" aria-hidden="true">
+              <use href="#arrow" />
+            </svg>
+            <div
+              class="browser"
+              role="group"
+              aria-label="Interactive preview"
+              data-ja="操作できるプレビュー"
+              data-zh="交互预览"
+            >
+              <div class="row browser-bar">
+                <span id="domain" aria-live="polite">trip.example.com</span>
+                <div class="variants audience">
+                  <span data-site="trip">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="9" cy="8" r="3.5" />
+                      <path
+                        d="M2 20a7 6 0 0 1 14 0M16 5a3 3 0 0 1 0 6m2 3a6 6 0 0 1 4 6"
+                      />
+                    </svg>
+                    <span data-ja="招待制" data-zh="仅限受邀者"
+                      >Invite only</span
+                    >
+                  </span>
+                  <span data-site="spend" inert>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="4" y="10" width="16" height="11" rx="3" />
+                      <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2" />
+                    </svg>
+                    <span data-ja="非公開" data-zh="仅自己">Private</span>
+                  </span>
+                  <span data-site="talk" inert>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9.5" />
+                      <ellipse cx="12" cy="12" rx="4" ry="9.5" />
+                      <path d="M2.5 12h19" />
+                    </svg>
+                    <span data-ja="一般公開" data-zh="公开">Public</span>
+                  </span>
                 </div>
-                <div class="pointer" id="you">
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 18 18"
-                    aria-hidden="true"
+              </div>
+              <div class="variants">
+                <div class="sample trip" data-site="trip">
+                  <div class="trip-cover">
+                    <svg
+                      class="coast"
+                      viewBox="0 0 300 110"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="horizon">
+                          <stop stop-color="#e5f5f8" />
+                          <stop
+                            offset=".92"
+                            stop-color="#e5f5f8"
+                            stop-opacity="0"
+                          />
+                        </linearGradient>
+                        <g
+                          id="train-car"
+                          stroke="#193f40"
+                          stroke-width="1.25"
+                          stroke-linejoin="round"
+                        >
+                          <rect
+                            width="77"
+                            height="26"
+                            y="2"
+                            rx="4"
+                            fill="#296955"
+                          />
+                          <path
+                            d="M1 6h75v12H1z"
+                            fill="#fff0c9"
+                            stroke="none"
+                          />
+                          <path
+                            d="M0 19h77"
+                            stroke="#efac54"
+                            stroke-width="2"
+                          />
+                          <path
+                            d="M6 2V0h64v2M10 28h5m42 0h5"
+                            stroke-width="2.5"
+                          />
+                          <path
+                            d="M4 8h7v8H4zM65 8h8v8h-8zM26 8h11v8H26zM40 8h11v8H40z"
+                            fill="#b4dfe2"
+                          />
+                          <path
+                            d="M14 25V7h9v18zm40 0V7h9v18z"
+                            fill="#388168"
+                          />
+                          <path
+                            d="M16 9h5v7h-5zm40 0h5v7h-5z"
+                            fill="#c8e5e6"
+                            stroke-width="0.7"
+                          />
+                          <path
+                            d="M5 21h4"
+                            stroke="#fff5be"
+                            stroke-linecap="round"
+                          />
+                        </g>
+                      </defs>
+                      <circle cx="217" cy="29" r="19" fill="#ffb372" />
+                      <path
+                        d="M54 40q2-6 11-5 6-16 18-4 11-3 16 9zm191-13q6-9 13-8 11-20 26-3 10-2 18 11z"
+                        fill="#fffdf4"
+                      />
+                      <path
+                        d="M49 65Q91 58 130 23l11 1q32 29 76 41"
+                        fill="#7cacc9"
+                      />
+                      <path
+                        d="m110 39 20-16 11 1 20 16-17-5 2 7-14-10-10 11 2-7z"
+                        fill="#fff"
+                      />
+                      <path
+                        d="M64 61Q97 47 119 57L151 54Q189 50 204 62L300 47V68H57"
+                        fill="#62999d"
+                      />
+                      <path d="M0 64H300v46H0z" fill="#81cdd0" />
+                      <path
+                        d="M59 73h42m5 0h16m-49 9h14m16 8h23m-47 10h45m64-31h19m-78 0h6"
+                        stroke="#eafff7"
+                        stroke-width="2.3"
+                        stroke-linecap="round"
+                      />
+                      <path
+                        d="M58 15q6 0 8 4 3-5 9-5m97 8q4-1 8 3 3-5 7-5m3-9q4-1 7 2 2-3 5-4"
+                        stroke="#375f6a"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
+                      />
+                      <path
+                        d="M252 75q-6-11 6-14-9-17 12-16 4-13 17-8 9-14 18-10v54Z"
+                        fill="#4d8861"
+                      />
+                      <path
+                        d="M97 43l205-5M109 39v53m-6-37h17m144-20v35M97 54l205-6"
+                        stroke="#385350"
+                        stroke-width="1.4"
+                      />
+                      <path d="M131 91h169v19H106z" fill="#306752" />
+                      <g transform="translate(141 61) rotate(-2)">
+                        <path
+                          d="m24 0 8-8 9 8m-16-8h16"
+                          stroke="#264c45"
+                          stroke-width="1.6"
+                        />
+                        <use href="#train-car" />
+                        <use href="#train-car" x="79" />
+                        <path
+                          d="M-12 30h175"
+                          stroke="#284245"
+                          stroke-width="4"
+                        />
+                      </g>
+                      <path
+                        d="M61 112q9-20 27-11 10-18 28-8 7-9 14 2 17-9 19 7 26-14 33 2 16-16 25-1 12-16 22-7 12-14 27-4 17-20 26-6 5-12 23-10v39Z"
+                        fill="#79ad62"
+                      />
+                      <path
+                        d="M137 111q23-17 32-2 10-8 22 1 14-20 29-6 11-13 26-6 12-22 26-5 3-9 17-4l12-7v32Z"
+                        fill="#407658"
+                      />
+                      <path d="M0 0h113v110H0z" fill="url(#horizon)" />
+                    </svg>
+                    <div>
+                      <span>05.17 — 05.18</span>
+                      <h3 data-ja="鎌倉の旅" data-zh="镰仓之旅">Kamakura</h3>
+                    </div>
+                  </div>
+                  <div
+                    class="days"
+                    role="group"
+                    aria-label="Trip day"
+                    data-ja="旅行の日程"
+                    data-zh="旅行日期"
                   >
-                    <path d="M1 1 17 7 10 10 7 17Z" fill="currentColor" /></svg
-                  ><span><b data-ja="自分" data-zh="你">You</b></span>
+                    <button
+                      type="button"
+                      aria-pressed="true"
+                      aria-controls="day-one"
+                      data-ja="1日目"
+                      data-zh="第 1 天"
+                      disabled
+                    >
+                      Day 1
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed="false"
+                      aria-controls="day-two"
+                      data-ja="2日目"
+                      data-zh="第 2 天"
+                      disabled
+                    >
+                      Day 2
+                    </button>
+                  </div>
+                  <div class="variants itinerary" aria-live="polite">
+                    <ol id="day-one">
+                      <li>
+                        <time>10:00</time
+                        ><span
+                          data-ja="鎌倉駅の東口で集合"
+                          data-zh="镰仓站东口集合"
+                          >Meet at Kamakura Station</span
+                        >
+                      </li>
+                      <li>
+                        <time>11:30</time
+                        ><span
+                          data-ja="小町通りでしらす丼"
+                          data-zh="在小町通吃吻仔鱼盖饭"
+                          >Lunch on Komachi Street</span
+                        >
+                      </li>
+                      <li>
+                        <time>14:00</time
+                        ><span
+                          data-ja="江ノ電に乗って長谷寺へ"
+                          data-zh="乘江之电去长谷寺"
+                          >Ride the Enoden to Hasedera</span
+                        >
+                      </li>
+                    </ol>
+                    <ol id="day-two" inert>
+                      <li>
+                        <time>09:30</time
+                        ><span
+                          data-ja="七里ヶ浜で海を見ながら朝食"
+                          data-zh="在七里滨看海吃早餐"
+                          >Breakfast by the sea</span
+                        >
+                      </li>
+                      <li>
+                        <time>11:00</time
+                        ><span data-ja="江の島を散策" data-zh="漫步江之岛"
+                          >Explore Enoshima</span
+                        >
+                      </li>
+                      <li>
+                        <time>15:30</time
+                        ><span
+                          data-ja="片瀬江ノ島駅で解散"
+                          data-zh="在片濑江之岛站解散"
+                          >Head home from Enoshima</span
+                        >
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+                <div class="sample spending" data-site="spend" inert>
+                  <div class="row">
+                    <h3 data-ja="カード利用額" data-zh="信用卡支出">
+                      Spending
+                    </h3>
+                    <div
+                      class="months"
+                      role="group"
+                      aria-label="Statement month"
+                      data-ja="明細の月"
+                      data-zh="账单月份"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed="false"
+                        data-amounts="18200,9600,6800,5400"
+                        data-ja="4月"
+                        data-zh="4月"
+                      >
+                        Apr
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed="false"
+                        data-amounts="15400,25800,5500,6100"
+                        data-ja="5月"
+                        data-zh="5月"
+                      >
+                        May
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed="true"
+                        data-amounts="22400,12800,7600,5200"
+                        data-ja="6月"
+                        data-zh="6月"
+                      >
+                        Jun
+                      </button>
+                    </div>
+                  </div>
+                  <div class="breakdown" aria-live="polite" aria-atomic="true">
+                    <div class="donut">
+                      <div>
+                        <span data-ja="合計" data-zh="合计">Total</span>
+                        <strong id="total"></strong>
+                      </div>
+                    </div>
+                    <ul>
+                      <li>
+                        <span data-ja="食費" data-zh="餐饮">Food</span><b></b>
+                      </li>
+                      <li>
+                        <span data-ja="買い物" data-zh="购物">Shopping</span
+                        ><b></b>
+                      </li>
+                      <li>
+                        <span data-ja="交通費" data-zh="交通">Transit</span
+                        ><b></b>
+                      </li>
+                      <li>
+                        <span data-ja="その他" data-zh="其他">Other</span
+                        ><b></b>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="sample talk" data-site="talk" inert>
+                  <div class="variants slides" aria-live="polite">
+                    <div id="slide-1">
+                      <h3
+                        data-ja="個人開発を続ける3つの工夫"
+                        data-zh="坚持做个人项目的三个诀窍"
+                      >
+                        3 ways to keep a side project going
+                      </h3>
+                      <img
+                        src="./stickers/sticker-laptop.png"
+                        alt=""
+                        width="274"
+                        height="296"
+                        loading="lazy"
+                      />
+                    </div>
+                    <div id="slide-2" inert>
+                      <div>
+                        <h3
+                          data-ja="自分の悩みから始める"
+                          data-zh="从自己的烦恼出发"
+                        >
+                          Start with your own problem
+                        </h3>
+                        <p
+                          data-ja="毎朝開く3つのサイトを、1ページにまとめたい。"
+                          data-zh="把每天早上看的三个网站放在同一页。"
+                        >
+                          I want my three morning reads on one page.
+                        </p>
+                      </div>
+                      <img
+                        src="./stickers/sticker-thinking.png"
+                        alt=""
+                        width="257"
+                        height="325"
+                        loading="lazy"
+                      />
+                    </div>
+                    <div id="slide-3" inert>
+                      <div>
+                        <h3 data-ja="機能をひとつに絞る" data-zh="只做一个功能">
+                          Pick one feature
+                        </h3>
+                        <p
+                          data-ja="まずは新着記事を並べるだけ。検索や通知はあとで。"
+                          data-zh="先列出最新文章，搜索和通知以后再加。"
+                        >
+                          List new articles first. Search and alerts can wait.
+                        </p>
+                      </div>
+                      <img
+                        src="./stickers/sticker-run.png"
+                        alt=""
+                        width="153"
+                        height="168"
+                        loading="lazy"
+                      />
+                    </div>
+                    <div id="slide-4" inert>
+                      <div>
+                        <h3 data-ja="友だちに見せる" data-zh="分享给朋友">
+                          Show a friend
+                        </h3>
+                        <p
+                          data-ja="URL を送って、翌朝も使いたいか聞いてみる。"
+                          data-zh="发给朋友链接，问问明早还想不想用。"
+                        >
+                          Send a link and ask if they’d use it again tomorrow.
+                        </p>
+                      </div>
+                      <img
+                        src="./stickers/sticker-ok.png"
+                        alt=""
+                        width="155"
+                        height="159"
+                        loading="lazy"
+                      />
+                    </div>
+                  </div>
+                  <div
+                    class="pages"
+                    role="group"
+                    aria-label="Choose a slide"
+                    data-ja="スライドを選ぶ"
+                    data-zh="选择幻灯片"
+                  >
+                    <button
+                      type="button"
+                      aria-controls="slide-1"
+                      aria-pressed="true"
+                    >
+                      1
+                    </button>
+                    <button
+                      type="button"
+                      aria-controls="slide-2"
+                      aria-pressed="false"
+                    >
+                      2
+                    </button>
+                    <button
+                      type="button"
+                      aria-controls="slide-3"
+                      aria-pressed="false"
+                    >
+                      3
+                    </button>
+                    <button
+                      type="button"
+                      aria-controls="slide-4"
+                      aria-pressed="false"
+                    >
+                      4
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1745,13 +2504,13 @@
               Can my app save data?
             </summary>
             <p
-              data-ja="はい。たとえばランチ投票の票数は、ページの JavaScript から保存できます。データベース、ファイル、AI、キーバリューストア、WebSocket、ユーザー情報の 6 つの API があり、ページに API キーを書く必要はありません。"
-              data-zh="可以。例如，页面的 JavaScript 就能记录午餐投票。网站可直接调用数据库、文件上传、AI、键值存储、WebSocket 和用户身份这六种 API，无需在页面里写入密钥。"
+              data-ja="はい。たとえば、旅のしおりに友だちが行きたい場所を書き込んで、みんなで共有する機能を追加できます。データベース、ファイル、AI、キーバリューストア、WebSocket、ユーザー情報の 6 つの API があり、ページに API キーを書く必要はありません。"
+              data-zh="可以。例如，你可以让受邀的朋友在旅行计划中添加想去的地方。网站可直接调用数据库、文件上传、AI、键值存储、WebSocket 和用户身份这六种 API，无需在页面里写入密钥。"
             >
-              Yes. A lunch poll can count votes directly from JavaScript. Your
-              site can use six built-in APIs for a database, file uploads, AI,
-              key-value storage, WebSockets and user identity without embedding
-              API keys.
+              Yes. For example, you can let invited friends add places they want
+              to visit to a shared itinerary. Your site can use six built-in
+              APIs for a database, file uploads, AI, key-value storage,
+              WebSockets and user identity without embedding API keys.
             </p>
             <a
               href="https://github.com/upamune/yoyou/blob/main/docs/PLATFORM.md"
@@ -1769,12 +2528,12 @@
             </summary>
             <p>
               <span
-                data-ja="デプロイごとにファイルが保存されます。管理画面から過去のバージョンを確認して戻せます。たとえば lunch をひとつ前に戻すコマンドは "
-                data-zh="每次部署都会保留快照。你可以在管理界面预览并恢复旧版本。将 lunch 回退到上一版的命令是 "
+                data-ja="デプロイごとにファイルが保存されます。管理画面から過去のバージョンを確認して戻せます。たとえば trip をひとつ前に戻すコマンドは "
+                data-zh="每次部署都会保留快照。你可以在管理界面预览并恢复旧版本。将 trip 回退到上一版的命令是 "
                 >Every deploy saves a snapshot. Preview and restore earlier
                 versions in the dashboard. To go back one version from the CLI,
                 run </span
-              ><code>yoyou rollback lunch</code
+              ><code>yoyou rollback trip</code
               ><span data-ja=" です。" data-zh="。">.</span>
             </p>
           </details>
@@ -1802,26 +2561,48 @@
         </div>
       </section>
 
-      <section class="wrap row" id="start">
-        <div>
-          <h2 data-ja="はじめる" data-zh="开始使用">Get started</h2>
-          <p
-            data-ja="Cloudflare のアカウントと、Cloudflare で DNS を管理するドメイン、Node.js 24.2 以上を用意してください。"
-            data-zh="准备好 Cloudflare 账户、使用 Cloudflare DNS 的域名和 Node.js 24.2 或更高版本。"
-          >
-            You’ll need a Cloudflare account, a domain on Cloudflare DNS and
-            Node.js 24.2 or later.
-          </p>
-        </div>
-        <a
-          class="button"
-          href="https://github.com/upamune/yoyou/blob/main/docs/SETUP.md"
+      <section class="wrap" id="start" aria-labelledby="start-title">
+        <h2 id="start-title" data-ja="はじめる" data-zh="开始使用">
+          Get started
+        </h2>
+        <p
+          data-ja="AI エージェントにそのまま送れます。"
+          data-zh="把这条提示发给你的 AI 助手。"
         >
-          <span data-ja="セットアップ手順を見る" data-zh="阅读部署指南"
-            >Read the setup guide</span
-          >
-          <svg class="icon" aria-hidden="true"><use href="#external" /></svg>
-        </a>
+          Send this prompt to your AI agent.
+        </p>
+        <div class="setup row">
+          <div id="setup-prompt">
+            <span
+              data-ja="この手順に沿って、私の Cloudflare アカウントに yoyou をセットアップして。"
+              data-zh="请按这份指南在我的 Cloudflare 账户中部署 yoyou。"
+              >Follow this guide to set up yoyou in my Cloudflare account.</span
+            >
+            <a href="https://github.com/upamune/yoyou/blob/main/docs/SETUP.md"
+              >https://github.com/upamune/<wbr />yoyou/blob/main/docs/SETUP.md</a
+            >
+          </div>
+          <button class="button" type="button" id="setup-copy" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#clipboard" /></svg>
+            <span role="status">
+              <span id="setup-label" data-ja="コピー" data-zh="复制">Copy</span>
+              <span
+                id="setup-copied"
+                data-ja="コピー済み"
+                data-zh="已复制"
+                hidden
+                >Copied</span
+              >
+              <span
+                id="setup-failed"
+                data-ja="コピー失敗"
+                data-zh="复制失败"
+                hidden
+                >Copy failed</span
+              >
+            </span>
+          </button>
+        </div>
       </section>
     </main>
     <footer class="wrap row">
@@ -1889,6 +2670,41 @@
           }
         });
 
+        function setupFlight() {
+          const video = document.querySelector(".flight video");
+          if (
+            !video.canPlayType("video/mp4") ||
+            !("IntersectionObserver" in window)
+          )
+            return;
+          const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+          let inView = false;
+
+          function update() {
+            if (!motion.matches || !inView || document.hidden) {
+              video.pause();
+              return;
+            }
+            if (!video.src) video.src = "./flight.mp4";
+            video.play().catch(() => {
+              // Leave the still image visible if autoplay is blocked.
+              video.classList.remove("ready");
+            });
+          }
+
+          video.addEventListener("playing", () => video.classList.add("ready"));
+          video.addEventListener("error", () =>
+            video.classList.remove("ready")
+          );
+          motion.addEventListener("change", update);
+          document.addEventListener("visibilitychange", update);
+          new IntersectionObserver(([entry]) => {
+            inView = entry.isIntersecting;
+            update();
+          }).observe(video.parentElement);
+        }
+        setupFlight();
+
         // Keep section links from earlier versions and the 404 page useful.
         function openQuestion() {
           const target = document.getElementById(location.hash.slice(1));
@@ -1898,126 +2714,123 @@
         window.addEventListener("hashchange", openQuestion);
 
         const command = document.getElementById("command");
-        const prompt = document.getElementById("prompt");
+        const agentInfo = document.getElementById("agent-info");
+        const cliInfo = document.getElementById("cli-info");
         const cli = document.getElementById("cli");
         const agent = document.getElementById("agent");
         const samples = document.querySelectorAll("[data-site]");
-        let current = 0;
 
-        function showSample(index) {
-          current = (index + samples.length) % samples.length;
-          samples.forEach((sample, i) => {
-            sample.hidden = i !== current;
-            prompt.children[i].hidden = i !== current;
+        function bindCopy(prefix, readText) {
+          const button = document.getElementById(prefix + "copy");
+          const label = document.getElementById(prefix + "label");
+          const copied = document.getElementById(prefix + "copied");
+          const failed = document.getElementById(prefix + "failed");
+          let timer;
+          function reset() {
+            clearTimeout(timer);
+            if (label) label.hidden = false;
+            copied.hidden = true;
+            failed.hidden = true;
+          }
+          button.hidden = false;
+          button.addEventListener("click", async () => {
+            reset();
+            try {
+              await navigator.clipboard.writeText(readText());
+              copied.hidden = false;
+            } catch {
+              failed.hidden = false;
+            }
+            if (label) label.hidden = true;
+            timer = setTimeout(reset, 1800);
           });
-          const site = samples[current].dataset.site;
-          const domain = site + ".example.com";
-          command.textContent = "yoyou deploy ./" + site;
+          return reset;
+        }
+
+        const resetCopy = bindCopy("", () => {
+          const example = cliInfo.hasAttribute("inert")
+            ? document.querySelector("#prompt [data-site]:not([inert])")
+            : command;
+          return example.textContent.trim();
+        });
+
+        const setup = document.getElementById("setup-prompt");
+        bindCopy("setup-", () =>
+          [
+            setup.querySelector("span").textContent.trim(),
+            setup.querySelector("a").href,
+          ].join("\n")
+        );
+
+        function showSample(selected) {
+          resetCopy();
+          const { example, visibility } = selected.dataset;
+          samples.forEach((sample) => {
+            sample.toggleAttribute("inert", sample.dataset.site !== example);
+          });
+          const domain = example + ".example.com";
+          command.textContent = `yoyou deploy ./${example} &&\nyoyou visibility set ${example} ${visibility}`;
           document.getElementById("domain").textContent = domain;
           document.getElementById("url").textContent =
             "https://" + domain + "/";
         }
-        document
-          .getElementById("previous")
-          .addEventListener("click", () => showSample(current - 1));
-        document
-          .getElementById("next")
-          .addEventListener("click", () => showSample(current + 1));
-        document.querySelector(".arrows").hidden = false;
+        setupChoices("[data-example]", showSample);
+        document.querySelector(".examples").hidden = false;
 
         function showAgent(enabled) {
+          resetCopy();
           cli.setAttribute("aria-pressed", String(!enabled));
           agent.setAttribute("aria-pressed", String(enabled));
-          command.hidden = enabled;
-          prompt.hidden = !enabled;
-          document.getElementById("prefix").textContent = enabled ? ">" : "$";
-          document.getElementById("cli-info").hidden = enabled;
-          document.getElementById("agent-info").hidden = !enabled;
+          cliInfo.toggleAttribute("inert", enabled);
+          agentInfo.toggleAttribute("inert", !enabled);
         }
         cli.addEventListener("click", () => showAgent(false));
         agent.addEventListener("click", () => showAgent(true));
         document.querySelector(".toolbar").hidden = false;
 
-        let resetCopy;
-        const copied = document.getElementById("copied");
-        const failed = document.getElementById("failed");
-        document.getElementById("copy").addEventListener("click", async () => {
-          const example = prompt.hidden ? command : prompt.children[current];
-          try {
-            await navigator.clipboard.writeText(example.textContent.trim());
-            copied.hidden = false;
-            failed.hidden = true;
-          } catch {
-            copied.hidden = true;
-            failed.hidden = false;
-          }
-          clearTimeout(resetCopy);
-          resetCopy = setTimeout(() => {
-            copied.hidden = true;
-            failed.hidden = true;
-          }, 1800);
-        });
-
-        // These demos run entirely in this tab.
-        const choices = Array.from(document.querySelectorAll(".poll button"));
-        const counts = choices.map((choice) => choice.querySelector(".count"));
-        choices.forEach((choice, index) => {
-          choice.disabled = false;
-          choice.addEventListener("click", () => {
-            counts[index].textContent = String(
-              Number(counts[index].textContent) + 1
-            );
-            const total = counts.reduce(
-              (sum, count) => sum + Number(count.textContent),
-              0
-            );
-            choices.forEach((button, i) => {
-              button.style.setProperty(
-                "--share",
-                (Number(counts[i].textContent) / total) * 100 + "%"
-              );
+        // Each group changes only its own panels and keeps its selection.
+        function setupChoices(selector, show) {
+          const buttons = document.querySelectorAll(selector);
+          function selectOption(selected) {
+            buttons.forEach((button) => {
+              const active = button === selected;
+              button.setAttribute("aria-pressed", String(active));
+              const panel = button.getAttribute("aria-controls");
+              if (panel)
+                document
+                  .getElementById(panel)
+                  .toggleAttribute("inert", !active);
             });
+            show?.(selected);
+          }
+          buttons.forEach((button) => {
+            button.disabled = false;
+            button.addEventListener("click", () => selectOption(button));
           });
-        });
-
-        const form = document.querySelector("form");
-        const input = form.querySelector("input");
-        form.addEventListener("submit", (event) => {
-          event.preventDefault();
-          const text = input.value.trim();
-          if (!text) return;
-          const notes = document.getElementById("notes");
-          const note = document.createElement("li");
-          note.textContent = text;
-          notes.prepend(note);
-          notes.scrollTop = 0;
-          input.value = "";
-          input.focus();
-        });
-
-        const board = document.querySelector(".board");
-        const cursor = document.getElementById("you");
-        function moveCursor(x, y) {
-          board.style.setProperty("--x", (100 * x) / board.clientWidth + "%");
-          board.style.setProperty("--y", (100 * y) / board.clientHeight + "%");
+          show?.(document.querySelector(selector + '[aria-pressed="true"]'));
         }
-        function followPointer(event) {
-          const rect = board.getBoundingClientRect();
-          moveCursor(event.clientX - rect.left, event.clientY - rect.top);
-        }
-        board.addEventListener("pointermove", followPointer);
-        board.addEventListener("pointerdown", followPointer);
-        board.addEventListener("keydown", (event) => {
-          const moves = {
-            ArrowLeft: [-12, 0],
-            ArrowRight: [12, 0],
-            ArrowUp: [0, -12],
-            ArrowDown: [0, 12],
-          };
-          const move = moves[event.key];
-          if (!move) return;
-          event.preventDefault();
-          moveCursor(cursor.offsetLeft + move[0], cursor.offsetTop + move[1]);
+        setupChoices(".days button");
+        setupChoices(".pages button");
+
+        const categories = document.querySelectorAll(".breakdown li");
+        const yen = (amount) => "¥" + amount.toLocaleString("ja-JP");
+        setupChoices(".months button", (month) => {
+          const values = month.dataset.amounts.split(",").map(Number);
+          const total = values.reduce((sum, value) => sum + value, 0);
+          document.getElementById("total").textContent = yen(total);
+          const slices = [];
+          let start = 0;
+          categories.forEach((category, index) => {
+            const amount = values[index];
+            category.querySelector("b").textContent = yen(amount);
+            const end = start + (amount / total) * 100;
+            slices.push(
+              `var(--slice-${index}) ${start}% ${end - 0.6}%, white 0 ${end}%`
+            );
+            start = end;
+          });
+          document.querySelector(".donut").style.background =
+            "conic-gradient(" + slices.join(",") + ")";
         });
       })();
     </script>

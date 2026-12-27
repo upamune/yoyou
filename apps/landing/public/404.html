@@ -617,6 +617,12 @@
         transition-timing-function: var(--ease-out);
       }
 
+      .footer-links a[target="_blank"] {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+      }
+
       .footer-links a:hover {
         color: var(--fg-strong);
       }
@@ -927,7 +933,22 @@
               target="_blank"
               rel="noopener noreferrer"
             >
-              GitHub ↗
+              GitHub
+              <svg
+                width="1em"
+                height="1em"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 4H5.5A2.5 2.5 0 0 0 3 6.5v8A2.5 2.5 0 0 0 5.5 17h8a2.5 2.5 0 0 0 2.5-2.5V12M12 3h5v5m0-5-8 8"
+                />
+              </svg>
             </a>
           </div>
         </div>

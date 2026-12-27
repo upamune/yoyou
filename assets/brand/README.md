@@ -13,6 +13,10 @@ The yoyou symbol: a leaping fox drawn as a single sweeping shape.
 - `png/logo-dark.png` — white symbol on the dark background
 - `brand.json` — color and geometry definitions
 
+## 3D mascot
+
+[yoyou.blend](3d/yoyou.blend) is a Blender 5.2 scene of the fox riding a paper plane. Play frames 1–150 at 30 fps for a five-second loop. The fox and plane share the `Flight` parent in collection 05. To isolate the fox, keep collections 01–04 and hide the `Glider` hierarchy and collections 06–07. See the [landing page instructions](../../apps/landing/README.md) to export the WebP and MP4.
+
 ## Colors
 
 - Ink: `#17191D`
