@@ -46,13 +46,14 @@ Personal values such as your domain and account ID are never written into the re
 
 ## Usage
 
-The CLI is `@upamune/yoyou` on npm (requires [Node.js](https://nodejs.org/) 24, version 24.2 or later).
+Install [`@upamune/yoyou`](https://www.npmjs.com/package/@upamune/yoyou) with [Node.js](https://nodejs.org/) 24.2 or later.
 
 ```bash
-npm install -g @upamune/yoyou     # once published; or run without installing via npx @upamune/yoyou <command>
+npm install -g @upamune/yoyou
+yoyou --version
 ```
 
-It has not been published to npm yet. Until then, run it from the repository (`alias yoyou="node $PWD/packages/cli/src/cli.ts"`; see [docs/RELEASE.md](docs/RELEASE.md#公開前に手元で使う) for other ways).
+For a one-off command, use `npx @upamune/yoyou <command>`.
 
 ```bash
 yoyou login --api https://api.example.com    # saves the token to ~/.config/yoyou/config.json

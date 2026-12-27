@@ -59,14 +59,14 @@ npm run configure                       # → workers/*/wrangler.local.jsonc・a
 
 ## 使う
 
-CLI は npm の `@upamune/yoyou`（実行には [Node.js](https://nodejs.org/) 24（24.2 以上）が要る）。
+CLI は npm の [`@upamune/yoyou`](https://www.npmjs.com/package/@upamune/yoyou) で配布している。[Node.js](https://nodejs.org/) 24.2 以上が必要。
 
 ```bash
-npm install -g @upamune/yoyou     # 公開後。入れずに使うなら npx @upamune/yoyou <コマンド>
+npm install -g @upamune/yoyou
+yoyou --version
 ```
 
-npm にはまだ公開していない。それまではリポジトリから動かす（`alias yoyou="node $PWD/packages/cli/src/cli.ts"`、
-ほかの方法は [docs/RELEASE.md](docs/RELEASE.md#公開前に手元で使う)）。
+一度だけ実行するなら `npx @upamune/yoyou <コマンド>` で使える。
 
 ```bash
 yoyou login --api https://api.example.com    # トークンを ~/.config/yoyou/config.json に保存

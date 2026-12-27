@@ -3,8 +3,8 @@
 `packages/cli`（npm の `@upamune/yoyou`、コマンド名 `yoyou`）。管理 API（[API.md](API.md)）の薄いクライアントで、
 人が使う CLI と、エージェントが使う MCP サーバー（`yoyou mcp`）を 1 つのパッケージで提供する。
 実行には [Node.js](https://nodejs.org/) 24（24.2 以上）が要る（npm には esbuild で束ねた 1 ファイルの JS を配布する）。
-公開後は `npm install -g @upamune/yoyou` で入れるか、`npx @upamune/yoyou <コマンド>` で入れずに使う。
-npm にはまだ公開していないので、それまではリポジトリから動かす（[RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う)）。
+`npm install -g @upamune/yoyou` でインストールするか、`npx @upamune/yoyou <コマンド>` で直接実行する。
+開発中の版をリポジトリから動かす場合は [RELEASE.md の「公開前に手元で使う」](RELEASE.md#公開前に手元で使う) を参照。
 版付けと公開の手順も [RELEASE.md](RELEASE.md)。
 
 | コマンド                    | 内容                                          |

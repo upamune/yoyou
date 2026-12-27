@@ -207,5 +207,5 @@ const res = await quick.ai.chat([
 
 ## 5. 決定済みリソース
 
-- プロジェクト名：**yoyou**（2026-11-15 決定）。リポジトリは `upamune/yoyou`、CLI は npm `@upamune/yoyou`（リポジトリは作成済み。npm は公開の準備まで済んでいて未公開。手順は [RELEASE.md](RELEASE.md)）
+- プロジェクト名：**yoyou**（2026-11-15 決定）。リポジトリは `upamune/yoyou`、CLI は npm の [`@upamune/yoyou`](https://www.npmjs.com/package/@upamune/yoyou) で配布する。公開手順は [RELEASE.md](RELEASE.md) を参照。
 - ドメイン：**yoyou.win**（2026-11-15、ユーザーが Cloudflare Registrar で取得）。サイトは `*.yoyou.win` のサブドメインで配信する
